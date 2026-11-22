@@ -99,6 +99,12 @@ const (
 	PlaybackStatusReady      = "ready"
 	PlaybackStatusFailed     = "failed"
 
+	// 图片画布缩略图状态：空串/"none" = 无需单独缩略图（已足够小或动图/非图片）。
+	ThumbnailStatusNone       = "none"
+	ThumbnailStatusProcessing = "processing"
+	ThumbnailStatusReady      = "ready"
+	ThumbnailStatusFailed     = "failed"
+
 	ResourceDeletionStatusPending    ResourceDeletionStatus = "pending"
 	ResourceDeletionStatusProcessing ResourceDeletionStatus = "processing"
 

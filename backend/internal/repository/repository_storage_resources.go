@@ -254,6 +254,37 @@ func (r *Repository) ResetStuckPlaybackTranscodes() error {
 		Updates(map[string]any{"playback_status": "", "playback_error": ""}).Error
 }
 
+// ThumbnailPendingImages 返回本地存储、就绪但尚未生成画布缩略图的图片，按最新优先回填。
+func (r *Repository) ThumbnailPendingImages(limit int) ([]model.Resource, error) {
+	var resources []model.Resource
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	err := r.db.Where("kind = ? AND status = ? AND provider = ? AND (thumbnail_status = ? OR thumbnail_status IS NULL)",
+		"image", model.ResourceStatusReady, "local", "").
+		Order("created_at desc, id desc").Limit(limit).Find(&resources).Error
+	return resources, err
+}
+
+// ClaimImageThumbnail 原子地把待生成缩略图的本地图片置为 processing，避免上传、按需访问与启动回填并发重复处理。
+func (r *Repository) ClaimImageThumbnail(id string) (bool, error) {
+	res := r.db.Model(&model.Resource{}).
+		Where("id = ? AND kind = ? AND status = ? AND provider = ? AND (thumbnail_status = ? OR thumbnail_status IS NULL)",
+			id, "image", model.ResourceStatusReady, "local", "").
+		Updates(map[string]any{"thumbnail_status": model.ThumbnailStatusProcessing})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// ResetStuckImageThumbnails 服务重启时把卡在 processing 的缩略图任务重置回待处理。
+func (r *Repository) ResetStuckImageThumbnails() error {
+	return r.db.Model(&model.Resource{}).
+		Where("thumbnail_status = ?", model.ThumbnailStatusProcessing).
+		Updates(map[string]any{"thumbnail_status": ""}).Error
+}
+
 func (r *Repository) ResourceCleanupCandidates(incompleteBefore time.Time, readyBefore time.Time, limit int) ([]model.Resource, error) {
 	var resources []model.Resource
 	if limit <= 0 || limit > 500 {

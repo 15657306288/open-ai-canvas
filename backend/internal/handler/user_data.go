@@ -249,15 +249,18 @@ func registerAccountResourceExtras(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"sync": result})
 	})
 	publicResourceHandler := func(c *gin.Context) {
-		delivery, err := svc.PreparePublicResourceDelivery(c.Param("id"), c.Query("expires"), c.Query("signature"), resourceAccessOptions(c), c.GetHeader("Range"))
+		options := resourceAccessOptions(c)
+		delivery, err := svc.PreparePublicResourceDelivery(c.Param("id"), c.Query("expires"), c.Query("signature"), options, c.GetHeader("Range"))
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		serveResourceDelivery(c, delivery, "public, max-age=0, must-revalidate", "")
+		serveResourceDelivery(c, delivery, publicResourceCacheControl(delivery, options, time.Now().UTC()), "")
 	}
 	r.GET("/public/resources/:id/file", publicResourceHandler)
+	r.HEAD("/public/resources/:id/file", publicResourceHandler)
 	r.GET("/public/resources/:id/file/:filename", publicResourceHandler)
+	r.HEAD("/public/resources/:id/file/:filename", publicResourceHandler)
 }
 
 func registerWorkspaceResourceFiles(r *gin.RouterGroup, svc *service.Service) {
@@ -362,10 +365,7 @@ func registerWorkspaceResourceFiles(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		cache := "private, no-cache"
-		if c.Param("teamId") != "" {
-			cache = "private, no-store"
-		}
+		cache := workspaceResourceCacheControl(c.Param("teamId"), delivery, options)
 		serveResourceDelivery(c, delivery, cache, "")
 	}
 	r.GET("/resources/:id/file", fileHandler)

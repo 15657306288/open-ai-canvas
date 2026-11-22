@@ -1,10 +1,11 @@
 import { getActiveUserScope } from "@/lib/user-scope";
 
-const MAX_ACTIVE_IMAGE_PREPARATIONS = 4;
+const MAX_ACTIVE_IMAGE_PREPARATIONS = 8;
 const IMAGE_PREPARATION_TIMEOUT_MS = 60_000;
-const MAX_CACHED_IMAGES = 48;
-const MAX_CACHED_PIXELS = 16_000_000;
-const IMAGE_CACHE_TTL_MS = 60_000;
+const MAX_CACHED_IMAGES = 160;
+const MAX_CACHED_PIXELS = 96_000_000;
+const MAX_SINGLE_CACHED_IMAGE_PIXELS = 24_000_000;
+const IMAGE_CACHE_TTL_MS = 15 * 60_000;
 
 type SharedPreparation = { controller: AbortController; promise: Promise<HTMLImageElement>; consumers: number };
 const preparations = new Map<string, SharedPreparation>();
@@ -31,6 +32,7 @@ export function prepareCanvasImage(src: string, signal: AbortSignal, timeoutMs =
     }
     const cached = preparedImages.get(src);
     if (cached) {
+        cached.expiresAt = Date.now() + IMAGE_CACHE_TTL_MS;
         preparedImages.delete(src);
         preparedImages.set(src, cached);
         return Promise.resolve(cached.image);
@@ -43,7 +45,7 @@ export function prepareCanvasImage(src: string, signal: AbortSignal, timeoutMs =
             .then((image) => {
                 if (controller.signal.aborted || scope !== getActiveUserScope() || preparations.get(src) !== entry) throw abortError();
                 const pixels = image.naturalWidth * image.naturalHeight;
-                if (pixels > 0 && pixels <= MAX_CACHED_PIXELS && !src.startsWith("blob:")) {
+                if (pixels > 0 && pixels <= MAX_SINGLE_CACHED_IMAGE_PIXELS && pixels <= MAX_CACHED_PIXELS && !src.startsWith("blob:")) {
                     while (preparedImages.size >= MAX_CACHED_IMAGES || preparedPixels + pixels > MAX_CACHED_PIXELS) {
                         const oldest = preparedImages.keys().next().value;
                         if (oldest === undefined) break;

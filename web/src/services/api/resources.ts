@@ -157,17 +157,35 @@ const accessRequests = new Map<string, Promise<ResourceAccess>>();
 const pendingResourceAccess = new Map<string, PendingResourceAccess>();
 let resourceAccessBatchTimer: ReturnType<typeof setTimeout> | undefined;
 const PERSISTED_DISPLAY_ACCESS_PREFIX = "resource-access-v1:";
+const SESSION_LOCAL_DISPLAY_ACCESS_PREFIX = "yingce:local-display-access-v1:";
+const THUMBNAIL_FALLBACK_CACHE_TTL_MS = 30_000;
 
 function persistedDisplayAccessKey(resourceId: string, variant: ResourceAccessVariant) {
     return `${PERSISTED_DISPLAY_ACCESS_PREFIX}${resourceId}:${variant}`;
 }
 
+function sessionLocalDisplayAccessKey(scope: string, resourceId: string, variant: ResourceAccessVariant) {
+    return `${SESSION_LOCAL_DISPLAY_ACCESS_PREFIX}${scope}:${resourceId}:${variant}`;
+}
+
+function isThumbnailFallbackAccess(value: ResourceAccess) {
+    return value.requestedVariant === "thumbnail" && value.actualVariant !== "thumbnail";
+}
+
 function shouldPersistDisplayAccess(value: ResourceAccess) {
-    // 只跨页面缓存 OSS/CDN 直连地址；平台本地/代理地址仍只在内存中保留，避免把平台签名凭据落到持久存储。
-    return value.delivery === "cdn" || value.delivery === "origin";
+    // 只跨页面缓存 OSS/CDN 直连地址；平台本地/代理地址不写入持久磁盘，且缩略图回落原件不做长缓存。
+    return !isThumbnailFallbackAccess(value) && (value.delivery === "cdn" || value.delivery === "origin");
+}
+
+function shouldSessionCacheLocalDisplayAccess(value: ResourceAccess) {
+    // 平台本地签名地址仅在当前标签页 sessionStorage 复用（同步命中，关页即清，不落持久盘）。
+    return !isThumbnailFallbackAccess(value) && value.delivery === "platform-local";
 }
 
 function resourceAccessCacheExpiry(value: ResourceAccess, now = Date.now()) {
+    if (isThumbnailFallbackAccess(value)) {
+        return now + THUMBNAIL_FALLBACK_CACHE_TTL_MS;
+    }
     const expiresAt = value.expiresAt ? new Date(value.expiresAt).getTime() : Number.NaN;
     if (Number.isFinite(expiresAt) && expiresAt <= now + 1_000) return now;
     const refreshAt = value.refreshAt ? new Date(value.refreshAt).getTime() : Number.NaN;
@@ -176,7 +194,64 @@ function resourceAccessCacheExpiry(value: ResourceAccess, now = Date.now()) {
     return now + 5 * 60_000;
 }
 
+function readSessionLocalDisplayAccess(scope: string, resourceId: string, variant: ResourceAccessVariant): CachedResourceAccess | undefined {
+    try {
+        if (typeof sessionStorage === "undefined") return undefined;
+        const key = sessionLocalDisplayAccessKey(scope, resourceId, variant);
+        const raw = sessionStorage.getItem(key);
+        if (!raw) return undefined;
+        const parsed = JSON.parse(raw) as Partial<CachedResourceAccess>;
+        if (!parsed.value?.url || !shouldSessionCacheLocalDisplayAccess(parsed.value) || typeof parsed.expiresAt !== "number") {
+            sessionStorage.removeItem(key);
+            return undefined;
+        }
+        const actualExpiresAt = parsed.value.expiresAt ? new Date(parsed.value.expiresAt).getTime() : Number.NaN;
+        if (parsed.expiresAt <= Date.now() || (Number.isFinite(actualExpiresAt) && actualExpiresAt <= Date.now() + 1_000)) {
+            sessionStorage.removeItem(key);
+            return undefined;
+        }
+        return parsed as CachedResourceAccess;
+    } catch {
+        return undefined;
+    }
+}
+
+function writeSessionLocalDisplayAccess(scope: string, resourceId: string, variant: ResourceAccessVariant, entry: CachedResourceAccess) {
+    if (!shouldSessionCacheLocalDisplayAccess(entry.value) || entry.expiresAt <= Date.now()) return;
+    try {
+        if (typeof sessionStorage === "undefined") return;
+        sessionStorage.setItem(sessionLocalDisplayAccessKey(scope, resourceId, variant), JSON.stringify(entry));
+    } catch {
+        // sessionStorage 满或不可用时静默回退到内存缓存。
+    }
+}
+
+function removeSessionLocalDisplayAccess(scope: string, resourceId: string, variant: ResourceAccessVariant) {
+    try {
+        if (typeof sessionStorage === "undefined") return;
+        sessionStorage.removeItem(sessionLocalDisplayAccessKey(scope, resourceId, variant));
+    } catch {
+        // 忽略清理异常。
+    }
+}
+
+function clearSessionLocalDisplayAccess() {
+    try {
+        if (typeof sessionStorage === "undefined") return;
+        const keys: string[] = [];
+        for (let index = 0; index < sessionStorage.length; index += 1) {
+            const key = sessionStorage.key(index);
+            if (key?.startsWith(SESSION_LOCAL_DISPLAY_ACCESS_PREFIX)) keys.push(key);
+        }
+        keys.forEach((key) => sessionStorage.removeItem(key));
+    } catch {
+        // 忽略清理异常。
+    }
+}
+
 async function readPersistedDisplayAccess(scope: string, resourceId: string, variant: ResourceAccessVariant): Promise<CachedResourceAccess | undefined> {
+    const sessionCached = readSessionLocalDisplayAccess(scope, resourceId, variant);
+    if (sessionCached) return sessionCached;
     try {
         const raw = await localForageStorageForScope(scope).getItem(persistedDisplayAccessKey(resourceId, variant));
         if (!raw) return undefined;
@@ -195,7 +270,12 @@ async function readPersistedDisplayAccess(scope: string, resourceId: string, var
 }
 
 async function persistDisplayAccess(scope: string, resourceId: string, variant: ResourceAccessVariant, entry: CachedResourceAccess) {
-    if (!shouldPersistDisplayAccess(entry.value) || entry.expiresAt <= Date.now()) return;
+    if (entry.expiresAt <= Date.now()) return;
+    if (shouldSessionCacheLocalDisplayAccess(entry.value)) {
+        writeSessionLocalDisplayAccess(scope, resourceId, variant, entry);
+        return;
+    }
+    if (!shouldPersistDisplayAccess(entry.value)) return;
     try {
         await localForageStorageForScope(scope).setItem(persistedDisplayAccessKey(resourceId, variant), JSON.stringify(entry));
     } catch {
@@ -223,6 +303,7 @@ export function clearResourceAccessCache() {
     resourceCache.clear();
     resourceRequests.clear();
     missingResourceIds.clear();
+    clearSessionLocalDisplayAccess();
 }
 
 export function resourceStorageKey(id: string) {
@@ -529,6 +610,7 @@ export async function getResourceAccess(storageKey: string | undefined, purpose:
         const inFlightRefresh = accessRequests.get(key);
         if (inFlightRefresh) return inFlightRefresh;
         if (purpose === "display") {
+            removeSessionLocalDisplayAccess(scope, id, variant);
             try {
                 await localForageStorageForScope(scope).removeItem(persistedDisplayAccessKey(id, variant));
             } catch {
@@ -538,6 +620,13 @@ export async function getResourceAccess(storageKey: string | undefined, purpose:
     }
     const cached = accessCache.get(key);
     if (cached && cached.expiresAt > Date.now()) return cached.value;
+    if (purpose === "display") {
+        const sessionCached = readSessionLocalDisplayAccess(scope, id, variant);
+        if (sessionCached) {
+            accessCache.set(key, sessionCached);
+            return sessionCached.value;
+        }
+    }
     const pending = accessRequests.get(key);
     if (pending) return pending;
     let request!: Promise<ResourceAccess>;

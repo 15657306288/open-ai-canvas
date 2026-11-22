@@ -261,6 +261,46 @@ func TestResolveAccessAcceptsThumbnailVariantWithOriginalFallback(t *testing.T) 
 	}
 }
 
+func TestResolveAccessServesReadyLocalThumbnailWithOriginalDimensions(t *testing.T) {
+	now := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	resource := testReadyResource("local")
+	resource.Kind = "image"
+	resource.Width = 2400
+	resource.Height = 1600
+	resource.ThumbnailStatus = model.ThumbnailStatusReady
+	resource.ThumbnailMimeType = "image/jpeg"
+	resource.ThumbnailWidth = 1024
+	resource.ThumbnailHeight = 683
+	resource.ThumbnailSize = 84000
+
+	var variants []ResourceVariant
+	access, err := ResolveAccess(resource, storage.Settings{}, AccessOptions{Purpose: PurposeDisplay, Variant: VariantThumbnail}, now, testPlatformURL(&variants))
+	if err != nil {
+		t.Fatalf("ResolveAccess() error = %v", err)
+	}
+	if access.RequestedVariant != VariantThumbnail || access.ActualVariant != VariantThumbnail || access.FallbackReason != "" {
+		t.Fatalf("thumbnail access = %#v", access)
+	}
+	if access.OriginalWidth != 2400 || access.OriginalHeight != 1600 {
+		t.Fatalf("original dimensions = %dx%d, want 2400x1600", access.OriginalWidth, access.OriginalHeight)
+	}
+	if len(variants) != 1 || variants[0] != VariantThumbnail {
+		t.Fatalf("platform URL variants = %#v, want thumbnail", variants)
+	}
+
+	// 下载与模型输入仍强制走原件。
+	for _, purpose := range []AccessPurpose{PurposeDownload, PurposeCopy, PurposeProvider} {
+		var pVariants []ResourceVariant
+		pAccess, err := ResolveAccess(resource, storage.Settings{}, AccessOptions{Purpose: purpose, Variant: VariantThumbnail}, now, testPlatformURL(&pVariants))
+		if err != nil {
+			t.Fatalf("ResolveAccess(%s) error = %v", purpose, err)
+		}
+		if pAccess.ActualVariant != VariantOriginal || len(pVariants) != 1 || pVariants[0] != VariantOriginal {
+			t.Fatalf("%s must force original variant, got access=%#v variants=%#v", purpose, pAccess, pVariants)
+		}
+	}
+}
+
 func mustQuery(t *testing.T, raw string) url.Values {
 	t.Helper()
 	parsed, err := url.Parse(raw)

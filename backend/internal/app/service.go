@@ -127,6 +127,9 @@ type Service struct {
 	// dramaTails 跟踪调度循环之外的尾帧抽取；dramaBackgroundRunner 为空时用后台 worker，测试替换为同步执行。
 	dramaTails            dramaTailWorker
 	dramaBackgroundRunner func(fn func()) bool
+	thumbnailQueueOnce    sync.Once
+	thumbnailQueue        chan string
+	thumbnailQueued       sync.Map
 }
 
 const taskWorkerConcurrency = 3
@@ -213,6 +216,7 @@ func (s *Service) StartWorker() {
 	s.taskWorker().start(ctx)
 	s.startResourceDeletionWorker(ctx)
 	s.startResourceOffloadWorker()
+	s.startImageThumbnailWorkers()
 	s.startSkillSyncWorker(ctx)
 	s.startEcommerceSkillSyncWorker(ctx)
 	s.startPaymentWorker(ctx)

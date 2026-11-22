@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"time"
 
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/service"
@@ -92,4 +93,43 @@ func serveResourceDelivery(c *gin.Context, delivery *service.ResourceDelivery, c
 		return
 	}
 	c.DataFromReader(stream.StatusCode, stream.ContentLength, mimeType, stream.Body, nil)
+}
+
+// publicResourceCacheControl 为带时间窗签名的公开资源地址生成浏览器缓存头：
+// 同一签名窗内 URL 逐字节稳定且资源 ID 不可变，浏览器可直接命中本地磁盘缓存；
+// 缩略图回落原件或显式下载时仍回退为 no-cache，避免把临时回落长时间钉死在缓存里。
+func publicResourceCacheControl(delivery *service.ResourceDelivery, options service.ResourceAccessOptions, now time.Time) string {
+	if delivery == nil || delivery.Access == nil {
+		return "private, no-cache"
+	}
+	if options.Purpose == assets.PurposeDownload {
+		return "private, no-cache"
+	}
+	if options.Variant == assets.VariantThumbnail && delivery.Access.ActualVariant != assets.VariantThumbnail {
+		return "private, no-cache"
+	}
+	if delivery.Access.ExpiresAt == nil {
+		return "private, no-cache"
+	}
+	remaining := int64(delivery.Access.ExpiresAt.Sub(now).Seconds())
+	if remaining > 86400 {
+		remaining = 86400
+	}
+	if remaining < 60 {
+		return "private, no-cache"
+	}
+	return fmt.Sprintf("private, max-age=%d, immutable", remaining)
+}
+
+func workspaceResourceCacheControl(teamID string, delivery *service.ResourceDelivery, options service.ResourceAccessOptions) string {
+	if teamID != "" {
+		return "private, no-store"
+	}
+	if delivery == nil || delivery.Access == nil || options.Purpose == assets.PurposeDownload {
+		return "private, no-cache"
+	}
+	if options.Variant == assets.VariantThumbnail && delivery.Access.ActualVariant != assets.VariantThumbnail {
+		return "private, no-cache"
+	}
+	return "private, max-age=3600"
 }

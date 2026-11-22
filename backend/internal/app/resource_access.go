@@ -71,7 +71,27 @@ func (s *Service) resolveResourceAccess(resource *model.Resource, options Resour
 			return nil, assets.AccessError(409, "resource_not_ready", "资源尚未上传完成")
 		}
 		now := time.Now().UTC()
-		return &ResourceAccess{ResourceID: resource.ID, RequestedVariant: options.Variant, ActualVariant: assets.VariantOriginal, Delivery: assets.DeliveryProxy, IssuedAt: now, RefreshAt: now.Add(time.Hour), Revision: resource.ETag, URL: "/api/teams/" + url.PathEscape(teamID) + "/workspace/resources/" + url.PathEscape(resource.ID) + "/file"}, nil
+		actualVariant := assets.VariantOriginal
+		fallbackReason := ""
+		resourceURL := "/api/teams/" + url.PathEscape(teamID) + "/workspace/resources/" + url.PathEscape(resource.ID) + "/file"
+		if options.Variant == assets.VariantThumbnail {
+			if resource.Provider == "local" && resource.ThumbnailStatus == model.ThumbnailStatusReady && resource.ThumbnailMimeType != "" {
+				actualVariant = assets.VariantThumbnail
+				resourceURL += "?variant=thumbnail"
+			} else {
+				fallbackReason = "thumbnail_not_ready"
+				s.maybeStartImageThumbnail(resource)
+			}
+		}
+		access := &ResourceAccess{ResourceID: resource.ID, RequestedVariant: options.Variant, ActualVariant: actualVariant, Delivery: assets.DeliveryProxy, IssuedAt: now, RefreshAt: now.Add(time.Hour), Revision: resource.ETag + ":" + resource.ThumbnailStatus, FallbackReason: fallbackReason, URL: resourceURL}
+		if resource.Width > 0 && resource.Height > 0 {
+			access.OriginalWidth = resource.Width
+			access.OriginalHeight = resource.Height
+		}
+		return access, nil
+	}
+	if options.Variant == assets.VariantThumbnail && resource.Provider == "local" && resource.Kind == "image" && resource.ThumbnailStatus == "" {
+		s.maybeStartImageThumbnail(resource)
 	}
 	var setting ossSettingValue
 	if resource.Provider != "local" {
@@ -132,6 +152,13 @@ func (s *Service) prepareResourceDelivery(userID string, resource *model.Resourc
 	}
 	if access.ActualVariant == assets.VariantPlayback {
 		delivery.Stream, err = s.OpenResourcePlaybackRange(userID, resource.ID)
+	} else if access.ActualVariant == assets.VariantThumbnail {
+		var fellBack bool
+		delivery.Stream, fellBack, err = s.OpenResourceThumbnailRange(userID, resource)
+		if err == nil && fellBack {
+			access.ActualVariant = assets.VariantOriginal
+			access.FallbackReason = "thumbnail_not_ready"
+		}
 	} else {
 		delivery.Stream, err = s.openResourceRange(userID, resource, rangeHeader)
 	}

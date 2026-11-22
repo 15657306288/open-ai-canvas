@@ -94,3 +94,52 @@ func TestServeResourceDeliveryStreamsPlatformBytesAndRangeMetadata(t *testing.T)
 		t.Fatalf("content-disposition = %q", recorder.Header().Get("Content-Disposition"))
 	}
 }
+
+func TestPublicAndWorkspaceResourceCacheControl(t *testing.T) {
+	now := time.Date(2026, time.November, 22, 8, 0, 0, 0, time.UTC)
+	exp3h := now.Add(3 * time.Hour)
+	exp30s := now.Add(30 * time.Second)
+	exp48h := now.Add(48 * time.Hour)
+
+	thumbReady := &service.ResourceDelivery{Access: &assets.ResourceAccess{
+		RequestedVariant: assets.VariantThumbnail,
+		ActualVariant:    assets.VariantThumbnail,
+		ExpiresAt:        &exp3h,
+	}}
+	if got := publicResourceCacheControl(thumbReady, service.ResourceAccessOptions{Purpose: assets.PurposeDisplay, Variant: assets.VariantThumbnail}, now); got != "private, max-age=10800, immutable" {
+		t.Fatalf("ready thumbnail cache-control = %q", got)
+	}
+
+	thumbFallback := &service.ResourceDelivery{Access: &assets.ResourceAccess{
+		RequestedVariant: assets.VariantThumbnail,
+		ActualVariant:    assets.VariantOriginal,
+		ExpiresAt:        &exp3h,
+	}}
+	if got := publicResourceCacheControl(thumbFallback, service.ResourceAccessOptions{Purpose: assets.PurposeDisplay, Variant: assets.VariantThumbnail}, now); got != "private, no-cache" {
+		t.Fatalf("fallback thumbnail cache-control = %q, want private, no-cache", got)
+	}
+
+	if got := publicResourceCacheControl(thumbReady, service.ResourceAccessOptions{Purpose: assets.PurposeDownload, Variant: assets.VariantOriginal}, now); got != "private, no-cache" {
+		t.Fatalf("download cache-control = %q, want private, no-cache", got)
+	}
+
+	shortExp := &service.ResourceDelivery{Access: &assets.ResourceAccess{ActualVariant: assets.VariantOriginal, ExpiresAt: &exp30s}}
+	if got := publicResourceCacheControl(shortExp, service.ResourceAccessOptions{Purpose: assets.PurposeDisplay, Variant: assets.VariantOriginal}, now); got != "private, no-cache" {
+		t.Fatalf("near-expiry cache-control = %q, want private, no-cache", got)
+	}
+
+	longExp := &service.ResourceDelivery{Access: &assets.ResourceAccess{ActualVariant: assets.VariantOriginal, ExpiresAt: &exp48h}}
+	if got := publicResourceCacheControl(longExp, service.ResourceAccessOptions{Purpose: assets.PurposeDisplay, Variant: assets.VariantOriginal}, now); got != "private, max-age=86400, immutable" {
+		t.Fatalf("capped cache-control = %q, want 86400 cap", got)
+	}
+
+	if got := workspaceResourceCacheControl("team-1", thumbReady, service.ResourceAccessOptions{Purpose: assets.PurposeDisplay, Variant: assets.VariantThumbnail}); got != "private, no-store" {
+		t.Fatalf("team cache-control = %q, want private, no-store", got)
+	}
+	if got := workspaceResourceCacheControl("", thumbReady, service.ResourceAccessOptions{Purpose: assets.PurposeDisplay, Variant: assets.VariantThumbnail}); got != "private, max-age=3600" {
+		t.Fatalf("personal workspace cache-control = %q, want private, max-age=3600", got)
+	}
+	if got := workspaceResourceCacheControl("", thumbFallback, service.ResourceAccessOptions{Purpose: assets.PurposeDisplay, Variant: assets.VariantThumbnail}); got != "private, no-cache" {
+		t.Fatalf("personal fallback cache-control = %q, want private, no-cache", got)
+	}
+}

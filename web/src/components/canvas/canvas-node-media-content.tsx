@@ -859,7 +859,7 @@ export function useNearViewport(ref: RefObject<Element | null>, enabled = true) 
 export function BatchPreviewImage({ node }: { node: CanvasNodeData }) {
     const ref = useRef<HTMLDivElement>(null);
     const nearViewport = useNearViewport(ref);
-    const { url } = useNodeResourceUrl(node, nearViewport);
+    const { url } = useNodeResourceUrl(node, nearViewport, "thumbnail");
     return (
         <div ref={ref} className="h-full w-full overflow-hidden rounded-[inherit]">
             {url ? <img src={url} alt={`子图预览：${node.title}`} className="h-full w-full object-contain" draggable={false} /> : null}
