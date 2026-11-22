@@ -1,7 +1,8 @@
-// 本地图片画布缩略图生成、启动回填与分发读取。
+// 本地与云端（COS/OSS/S3 等）图片画布缩略图生成、启动回填与分发读取。
 //
 // 画布展示节点默认请求 variant=thumbnail；不透明大图压为 1024px JPEG，含透明通道的 PNG/WebP
 // 保留 Alpha 通道压为 1024px PNG；已足够小的原图或动图标记 none，直接走原件。
+// 云端缩略图对象键固定由 assets.ThumbnailObjectKey(ObjectKey, ThumbnailMimeType) 派生，不单独持久化。
 
 package app
 
@@ -29,16 +30,18 @@ import (
 )
 
 const (
-	thumbnailDirName          = "thumbnails"
-	thumbnailMaxEdge          = 1024
-	thumbnailJPEGQuality      = 82
-	thumbnailSkipSizeBytes    = 180 * 1024
-	thumbnailMaxDecodePixels  = 100_000_000
-	thumbnailQueueCapacity    = 512
-	thumbnailWorkerCount      = 2
-	thumbnailBackfillDelay    = 5 * time.Second
-	thumbnailBackfillPause    = 30 * time.Millisecond
-	thumbnailBackfillBatchLen = 20
+	thumbnailDirName            = "thumbnails"
+	thumbnailMaxEdge            = 1024
+	thumbnailJPEGQuality        = 82
+	thumbnailSkipSizeBytes      = 180 * 1024
+	thumbnailMaxDecodePixels    = 100_000_000
+	thumbnailCloudMaxDownloadMB = 64
+	thumbnailCloudOpTimeout     = 2 * time.Minute
+	thumbnailQueueCapacity      = 512
+	thumbnailWorkerCount        = 2
+	thumbnailBackfillDelay      = 5 * time.Second
+	thumbnailBackfillPause      = 30 * time.Millisecond
+	thumbnailBackfillBatchLen   = 20
 )
 
 type generatedImageThumbnail struct {
@@ -49,17 +52,7 @@ type generatedImageThumbnail struct {
 	ThumbHeight   int
 	ThumbSize     int64
 	ThumbMimeType string
-}
-
-func thumbnailFileExtension(mimeType string) string {
-	switch strings.ToLower(strings.TrimSpace(mimeType)) {
-	case "image/png":
-		return ".png"
-	case "image/jpeg", "image/jpg":
-		return ".jpg"
-	default:
-		return ""
-	}
+	Bytes         []byte
 }
 
 func thumbnailLocalPath(dataDir, resourceID, mimeType string) (string, error) {
@@ -67,7 +60,7 @@ func thumbnailLocalPath(dataDir, resourceID, mimeType string) (string, error) {
 	if validID == "" {
 		return "", errors.New("资源 ID 无效")
 	}
-	ext := thumbnailFileExtension(mimeType)
+	ext := assets.ThumbnailFileExtension(mimeType)
 	if ext == "" {
 		return "", fmt.Errorf("不支持的缩略图类型 %q", mimeType)
 	}
@@ -108,12 +101,15 @@ func (s *Service) startImageThumbnailWorkers() {
 	})
 }
 
-// maybeStartImageThumbnail 将本地待处理的图片加入有界缩略图队列；队列满或已排队时直接跳过，不阻塞主链路。
+// maybeStartImageThumbnail 将本地或云端待处理的图片加入有界缩略图队列；队列满或已排队时直接跳过，不阻塞主链路。
 func (s *Service) maybeStartImageThumbnail(resource *model.Resource) {
-	if s == nil || s.repo == nil || s.dataDir == "" || resource == nil {
+	if s == nil || s.repo == nil || resource == nil {
 		return
 	}
-	if resource.Provider != "local" || resource.Kind != "image" || resource.Status != model.ResourceStatusReady {
+	if resource.Kind != "image" || resource.Status != model.ResourceStatusReady {
+		return
+	}
+	if resource.Provider == "local" && s.dataDir == "" {
 		return
 	}
 	if resource.ThumbnailStatus != "" {
@@ -134,7 +130,7 @@ func (s *Service) maybeStartImageThumbnail(resource *model.Resource) {
 }
 
 func (s *Service) processImageThumbnailByID(resourceID string) {
-	if s == nil || s.repo == nil || s.dataDir == "" || resourceID == "" {
+	if s == nil || s.repo == nil || resourceID == "" {
 		return
 	}
 	claimed, err := s.repo.ClaimImageThumbnail(resourceID)
@@ -159,12 +155,21 @@ func (s *Service) generateAndPersistImageThumbnail(resource *model.Resource) str
 		}
 	}()
 
-	srcPath := filepath.Join(s.dataDir, "resources", filepath.FromSlash(resource.ObjectKey))
-	dstDir := filepath.Join(s.dataDir, thumbnailDirName)
-	result, err := generateLocalImageThumbnail(srcPath, resource.MimeType, dstDir, resource.ID)
+	var (
+		result *generatedImageThumbnail
+		err    error
+	)
+	if resource.Provider == "local" {
+		srcPath := filepath.Join(s.dataDir, "resources", filepath.FromSlash(resource.ObjectKey))
+		dstDir := filepath.Join(s.dataDir, thumbnailDirName)
+		result, err = generateLocalImageThumbnail(srcPath, resource.MimeType, dstDir, resource.ID)
+	} else {
+		result, err = s.generateCloudImageThumbnail(resource)
+	}
+
 	updates := map[string]any{}
 	if err != nil {
-		slog.Warn("image thumbnail generation failed", "resourceId", resource.ID, "mimeType", resource.MimeType, "error", err)
+		slog.Warn("image thumbnail generation failed", "resourceId", resource.ID, "provider", resource.Provider, "mimeType", resource.MimeType, "error", err)
 		updates["thumbnail_status"] = model.ThumbnailStatusFailed
 		_, _ = s.repo.UpdateResourceThumbnail(resource.UserID, resource.ID, updates)
 		return model.ThumbnailStatusFailed
@@ -194,9 +199,57 @@ func (s *Service) generateAndPersistImageThumbnail(resource *model.Resource) str
 	return status
 }
 
-// BackfillImageThumbnails 在服务启动后低优先级顺序回填存量本地图片缩略图（最新优先，每张间歇让出磁盘 IO）。
+func (s *Service) generateCloudImageThumbnail(resource *model.Resource) (*generatedImageThumbnail, error) {
+	normalizedMime := strings.ToLower(strings.TrimSpace(resource.MimeType))
+	if normalizedMime == "image/svg+xml" || normalizedMime == "image/gif" {
+		return &generatedImageThumbnail{Skip: true}, nil
+	}
+	// 已知尺寸且体积已足够小的小图直接标记 none，免去一次云端下载回源流量。
+	if resource.Width > 0 && resource.Height > 0 && maxInt(resource.Width, resource.Height) <= thumbnailMaxEdge &&
+		resource.Size > 0 && resource.Size <= thumbnailSkipSizeBytes {
+		return &generatedImageThumbnail{Skip: true, OrigWidth: resource.Width, OrigHeight: resource.Height}, nil
+	}
+	maxBytes := int64(thumbnailCloudMaxDownloadMB) << 20
+	if resource.Size > maxBytes {
+		return nil, fmt.Errorf("云端图片超过 %dMB，跳过缩略图生成", thumbnailCloudMaxDownloadMB)
+	}
+	setting, err := s.ossSettingForResource(resource.UserID, resource)
+	if err != nil {
+		return nil, err
+	}
+	setting = s.storageSettingWithRuntimePolicy(setting)
+	stream, err := getOriginOSSObjectRange(setting, resource.ObjectKey, "")
+	if err != nil {
+		return nil, err
+	}
+	defer stream.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(stream.Body, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("云端图片超过 %dMB，跳过缩略图生成", thumbnailCloudMaxDownloadMB)
+	}
+	result, err := generateImageThumbnailFromBytes(data, resource.MimeType)
+	if err != nil || result.Skip {
+		return result, err
+	}
+	thumbKey := assets.ThumbnailObjectKey(resource.ObjectKey, result.ThumbMimeType)
+	if thumbKey == "" {
+		return &generatedImageThumbnail{Skip: true, OrigWidth: result.OrigWidth, OrigHeight: result.OrigHeight}, nil
+	}
+	uploadCtx, cancel := context.WithTimeout(context.Background(), thumbnailCloudOpTimeout)
+	defer cancel()
+	if _, err := putOSSObjectContext(uploadCtx, setting, thumbKey, result.ThumbMimeType, result.ThumbSize, bytes.NewReader(result.Bytes)); err != nil {
+		return nil, err
+	}
+	result.Bytes = nil
+	return result, nil
+}
+
+// BackfillImageThumbnails 在服务启动后低优先级顺序回填存量本地/云端图片缩略图（最新优先，每张间歇让出磁盘 IO）。
 func (s *Service) BackfillImageThumbnails(ctx context.Context) {
-	if s == nil || s.repo == nil || s.dataDir == "" {
+	if s == nil || s.repo == nil {
 		return
 	}
 	if err := s.repo.ResetStuckImageThumbnails(); err != nil {
@@ -322,26 +375,55 @@ func generateLocalImageThumbnail(srcPath, mimeType, dstDir, resourceID string) (
 	if validID == "" {
 		return nil, errors.New("资源 ID 无效")
 	}
-	info, err := os.Stat(srcPath)
+	data, err := os.ReadFile(srcPath)
 	if err != nil {
 		return nil, err
 	}
-	origSize := info.Size()
+	result, err := generateImageThumbnailFromBytes(data, mimeType)
+	if err != nil || result.Skip {
+		return result, err
+	}
+
+	if err := os.MkdirAll(dstDir, 0o750); err != nil {
+		return nil, err
+	}
+	ext := assets.ThumbnailFileExtension(result.ThumbMimeType)
+	finalPath := filepath.Join(dstDir, validID+ext)
+	tmpPath := finalPath + ".tmp"
+	if err := os.WriteFile(tmpPath, result.Bytes, 0o640); err != nil {
+		_ = os.Remove(tmpPath)
+		return nil, err
+	}
+	if err := os.Rename(tmpPath, finalPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return nil, err
+	}
+	// 若此前存在另一后缀的旧缩略图文件，顺手清理避免孤儿文件。
+	otherExt := ".png"
+	if ext == ".png" {
+		otherExt = ".jpg"
+	}
+	_ = os.Remove(filepath.Join(dstDir, validID+otherExt))
+	result.Bytes = nil
+	return result, nil
+}
+
+func generateImageThumbnailFromBytes(data []byte, mimeType string) (*generatedImageThumbnail, error) {
+	normalizedMime := strings.ToLower(strings.TrimSpace(mimeType))
+	if normalizedMime == "image/svg+xml" || normalizedMime == "image/gif" {
+		return &generatedImageThumbnail{Skip: true}, nil
+	}
+	origSize := int64(len(data))
 	if origSize <= 0 {
 		return &generatedImageThumbnail{Skip: true}, nil
 	}
 
 	orientation := 1
 	if normalizedMime == "image/jpeg" || normalizedMime == "image/jpg" {
-		orientation = readJPEGExifOrientation(srcPath)
+		orientation = readJPEGExifOrientationBytes(data)
 	}
 
-	cfgFile, err := os.Open(srcPath)
-	if err != nil {
-		return nil, err
-	}
-	cfg, _, cfgErr := image.DecodeConfig(cfgFile)
-	_ = cfgFile.Close()
+	cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(data))
 	if cfgErr != nil {
 		return nil, cfgErr
 	}
@@ -359,12 +441,7 @@ func generateLocalImageThumbnail(srcPath, mimeType, dstDir, resourceID string) (
 		return &generatedImageThumbnail{Skip: true, OrigWidth: origW, OrigHeight: origH}, nil
 	}
 
-	srcFile, err := os.Open(srcPath)
-	if err != nil {
-		return nil, err
-	}
-	decoded, _, decodeErr := image.Decode(srcFile)
-	_ = srcFile.Close()
+	decoded, _, decodeErr := image.Decode(bytes.NewReader(data))
 	if decodeErr != nil {
 		return nil, decodeErr
 	}
@@ -396,27 +473,6 @@ func generateLocalImageThumbnail(srcPath, mimeType, dstDir, resourceID string) (
 		return &generatedImageThumbnail{Skip: true, OrigWidth: origW, OrigHeight: origH}, nil
 	}
 
-	if err := os.MkdirAll(dstDir, 0o750); err != nil {
-		return nil, err
-	}
-	ext := thumbnailFileExtension(outMime)
-	finalPath := filepath.Join(dstDir, validID+ext)
-	tmpPath := finalPath + ".tmp"
-	if err := os.WriteFile(tmpPath, buf.Bytes(), 0o640); err != nil {
-		_ = os.Remove(tmpPath)
-		return nil, err
-	}
-	if err := os.Rename(tmpPath, finalPath); err != nil {
-		_ = os.Remove(tmpPath)
-		return nil, err
-	}
-	// 若此前存在另一后缀的旧缩略图文件，顺手清理避免孤儿文件。
-	otherExt := ".png"
-	if ext == ".png" {
-		otherExt = ".jpg"
-	}
-	_ = os.Remove(filepath.Join(dstDir, validID+otherExt))
-
 	return &generatedImageThumbnail{
 		OrigWidth:     origW,
 		OrigHeight:    origH,
@@ -424,6 +480,7 @@ func generateLocalImageThumbnail(srcPath, mimeType, dstDir, resourceID string) (
 		ThumbHeight:   outH,
 		ThumbSize:     int64(buf.Len()),
 		ThumbMimeType: outMime,
+		Bytes:         buf.Bytes(),
 	}, nil
 }
 
@@ -467,7 +524,17 @@ func readJPEGExifOrientation(path string) int {
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, 128*1024))
-	if err != nil || len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 {
+	if err != nil {
+		return 1
+	}
+	return readJPEGExifOrientationBytes(data)
+}
+
+func readJPEGExifOrientationBytes(data []byte) int {
+	if len(data) > 128*1024 {
+		data = data[:128*1024]
+	}
+	if len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 {
 		return 1
 	}
 	pos := 2

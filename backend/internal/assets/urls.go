@@ -1,6 +1,9 @@
 package assets
 
-import "strings"
+import (
+	"path"
+	"strings"
+)
 
 func FileURL(id string) string {
 	return "/api/resources/" + id + "/file"
@@ -46,4 +49,38 @@ func ValidID(value string) string {
 		}
 	}
 	return value
+}
+
+func ThumbnailFileExtension(mimeType string) string {
+	switch strings.ToLower(strings.TrimSpace(mimeType)) {
+	case "image/png":
+		return ".png"
+	case "image/jpeg", "image/jpg":
+		return ".jpg"
+	default:
+		return ""
+	}
+}
+
+// ThumbnailObjectKey 由原图对象键和缩略图 MIME 派生固定的云端缩略图对象键，
+// 例如 open-ai-canvas/users/u1/image/2026/11/22/abc.png -> open-ai-canvas/users/u1/image/2026/11/22/thumbs/abc.jpg。
+func ThumbnailObjectKey(objectKey string, thumbnailMimeType string) string {
+	ext := ThumbnailFileExtension(thumbnailMimeType)
+	cleaned := strings.TrimLeft(strings.TrimSpace(objectKey), "/")
+	if cleaned == "" || ext == "" {
+		return ""
+	}
+	dir := path.Dir(cleaned)
+	base := path.Base(cleaned)
+	if base == "" || base == "." || base == "/" {
+		return ""
+	}
+	stem := strings.TrimSuffix(base, path.Ext(base))
+	if stem == "" {
+		stem = base
+	}
+	if dir == "." || dir == "/" || dir == "" {
+		return path.Join("thumbs", stem+ext)
+	}
+	return path.Join(dir, "thumbs", stem+ext)
 }

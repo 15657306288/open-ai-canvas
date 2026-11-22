@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"yingce/backend/internal/model"
 )
 
 func TestGenerateLocalImageThumbnailOpaquePNGProducesCompactJPEG(t *testing.T) {
@@ -185,4 +187,29 @@ func injectExifOrientation(jpegData []byte, orientation uint16) []byte {
 	out.Write(payload)
 	out.Write(jpegData[2:])
 	return out.Bytes()
+}
+
+func TestCloudResourceDeletionJobsIncludeDerivedThumbnail(t *testing.T) {
+	res := &model.Resource{
+		ID:                "rescloud001",
+		UserID:            "user-1",
+		Kind:              "image",
+		Provider:          "tencent",
+		Endpoint:          "https://cos.yingce.cc.cd",
+		Bucket:            "yingce-canvas-1302187878",
+		ObjectKey:         "open-ai-canvas/users/user-1/image/2026/11/22/hero.png",
+		ThumbnailStatus:   model.ThumbnailStatusReady,
+		ThumbnailMimeType: "image/jpeg",
+	}
+	jobs := resourceDeletionJobs("user-1", map[string]*model.Resource{"k1": res})
+	if len(jobs) != 2 {
+		t.Fatalf("deletion jobs = %d, want 2 (original + derived thumb)", len(jobs))
+	}
+	keys := map[string]bool{}
+	for _, j := range jobs {
+		keys[j.ObjectKey] = true
+	}
+	if !keys["open-ai-canvas/users/user-1/image/2026/11/22/hero.png"] || !keys["open-ai-canvas/users/user-1/image/2026/11/22/thumbs/hero.jpg"] {
+		t.Fatalf("unexpected deletion job keys: %#v", keys)
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 
 	"gorm.io/gorm"
@@ -17,7 +18,8 @@ import (
 // 资源 ID 和访问链接不变；本地文件在切换后保留一段时间再删，避免打断正在进行的读取。
 const (
 	resourceOffloadInterval       = 30 * time.Second
-	resourceOffloadBatch          = 10
+	resourceOffloadBatch          = 25
+	resourceOffloadDrainPause     = 200 * time.Millisecond
 	resourceOffloadLease          = 15 * time.Minute
 	resourceOffloadUploadTimeout  = 10 * time.Minute
 	resourceOffloadLocalRetention = 15 * time.Minute
@@ -40,8 +42,16 @@ func (s *Service) startResourceOffloadWorker() {
 		ticker := time.NewTicker(resourceOffloadInterval)
 		defer ticker.Stop()
 		for {
-			s.drainResourceOffloadJobs(ctx, resourceOffloadBatch)
+			drained := s.drainResourceOffloadJobs(ctx, resourceOffloadBatch)
 			s.cleanupOffloadedLocalFiles()
+			if drained >= resourceOffloadBatch {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(resourceOffloadDrainPause):
+					continue
+				}
+			}
 			select {
 			case <-ctx.Done():
 				return
@@ -51,24 +61,27 @@ func (s *Service) startResourceOffloadWorker() {
 	})
 }
 
-func (s *Service) drainResourceOffloadJobs(ctx context.Context, limit int) {
+func (s *Service) drainResourceOffloadJobs(ctx context.Context, limit int) int {
 	owner := s.workerID
 	if owner == "" {
 		owner = newID()
 	}
 	// 同一轮里某个存储位置写入失败后，不再对它发起新的上传，只顺延剩余任务。
 	blocked := map[string]bool{}
+	processed := 0
 	for index := 0; index < limit && ctx.Err() == nil; index++ {
 		job, err := s.repo.ClaimNextResourceOffloadJob(owner, resourceOffloadLease)
 		if err != nil {
 			slog.Warn("resource offload claim failed", "error", err)
-			return
+			return processed
 		}
 		if job == nil {
-			return
+			return processed
 		}
+		processed++
 		s.processResourceOffloadJob(ctx, job, owner, blocked)
 	}
+	return processed
 }
 
 func offloadTargetKey(job *model.ResourceOffloadJob) string {
@@ -126,7 +139,8 @@ func (s *Service) processResourceOffloadJob(ctx context.Context, job *model.Reso
 	}
 	started := time.Now()
 	uploadCtx, cancel := context.WithTimeout(ctx, resourceOffloadUploadTimeout)
-	etag, err := putOSSObjectContext(uploadCtx, s.storageSettingWithRuntimePolicy(setting), job.TargetObjectKey, resource.MimeType, resource.Size, file)
+	runtimeSetting := s.storageSettingWithRuntimePolicy(setting)
+	etag, err := putOSSObjectContext(uploadCtx, runtimeSetting, job.TargetObjectKey, resource.MimeType, resource.Size, file)
 	cancel()
 	_ = file.Close()
 	mediaStorageBreaker.record(key, err)
@@ -136,6 +150,31 @@ func (s *Service) processResourceOffloadJob(ctx context.Context, job *model.Reso
 		s.retryResourceOffload(job, owner, failure.Label(), err.Error())
 		s.logResourceOffload(job, resource, started, err)
 		return
+	}
+	// 若本地已生成缩略图，顺手同步上传到派生的云端缩略图路径，切换后画布零中断继续秒开缩略图。
+	resetThumbAfterSwitch := false
+	if resource.Kind == "image" && resource.ThumbnailStatus == model.ThumbnailStatusReady && resource.ThumbnailMimeType != "" {
+		if thumbKey := assets.ThumbnailObjectKey(job.TargetObjectKey, resource.ThumbnailMimeType); thumbKey != "" {
+			thumbPath, pathErr := thumbnailLocalPath(s.dataDir, resource.ID, resource.ThumbnailMimeType)
+			if pathErr != nil {
+				resetThumbAfterSwitch = true
+			} else if thumbFile, openErr := os.Open(thumbPath); openErr == nil {
+				thumbSize := resource.ThumbnailSize
+				if st, statErr := thumbFile.Stat(); statErr == nil {
+					thumbSize = st.Size()
+				}
+				thumbCtx, thumbCancel := context.WithTimeout(ctx, resourceOffloadUploadTimeout)
+				_, thumbErr := putOSSObjectContext(thumbCtx, runtimeSetting, thumbKey, resource.ThumbnailMimeType, thumbSize, thumbFile)
+				thumbCancel()
+				_ = thumbFile.Close()
+				if thumbErr != nil {
+					slog.Warn("resource offload thumbnail upload failed", "jobId", job.ID, "resourceId", job.ResourceID, "error", thumbErr)
+					resetThumbAfterSwitch = true
+				}
+			} else {
+				resetThumbAfterSwitch = true
+			}
+		}
 	}
 	switched, err := s.repo.SwitchResourceToObjectStorage(job, etag)
 	if err != nil {
@@ -149,6 +188,24 @@ func (s *Service) processResourceOffloadJob(ctx context.Context, job *model.Reso
 		}
 		s.cancelResourceOffload(job, owner, latest, "上传完成时资源已变化")
 		return
+	}
+	if resetThumbAfterSwitch {
+		if _, resetErr := s.repo.UpdateResourceThumbnail(resource.UserID, resource.ID, map[string]any{
+			"thumbnail_status":    "",
+			"thumbnail_mime_type": "",
+			"thumbnail_size":      int64(0),
+			"thumbnail_width":     0,
+			"thumbnail_height":    0,
+		}); resetErr == nil {
+			switchedResource := *resource
+			switchedResource.Provider = job.TargetProvider
+			switchedResource.Endpoint = job.TargetEndpoint
+			switchedResource.Bucket = job.TargetBucket
+			switchedResource.StorageSettingID = job.TargetStorageSettingID
+			switchedResource.ObjectKey = job.TargetObjectKey
+			switchedResource.ThumbnailStatus = ""
+			s.maybeStartImageThumbnail(&switchedResource)
+		}
 	}
 	deleteAfter := time.Now().Add(resourceOffloadLocalRetention)
 	if err := s.repo.FinishResourceOffloadJob(job.ID, owner, model.ResourceOffloadStatusDone, map[string]any{"local_playback_key": resource.PlaybackObjectKey, "local_delete_after": &deleteAfter, "last_error_code": "", "last_error": ""}); err != nil {
@@ -207,6 +264,9 @@ func (s *Service) cleanupOffloadedLocalFiles() {
 		}
 		// 仍有资源行引用本地文件时保留文件，只结束清理，避免反复检查。
 		if referenced || s.removeUnreferencedLocalObject(job.LocalObjectKey, job.LocalPlaybackKey) {
+			if !referenced {
+				s.deleteLocalThumbnailFiles(job.ResourceID)
+			}
 			if err := s.repo.MarkResourceOffloadLocalDeleted(job.ID); err != nil {
 				slog.Warn("resource offload cleanup mark failed", "jobId", job.ID, "error", err)
 			}

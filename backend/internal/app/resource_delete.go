@@ -278,6 +278,17 @@ func resourceDeletionJobs(userID string, physicalObjects map[string]*model.Resou
 				Status: model.ResourceDeletionStatusPending, NextAttemptAt: now,
 			})
 		}
+		// 云端缩略图同样是独立对象，删除原件时通过 outbox 同步清理避免孤儿对象。
+		if resource.Provider != "local" && resource.ThumbnailStatus == model.ThumbnailStatusReady && resource.ThumbnailMimeType != "" {
+			if thumbKey := assets.ThumbnailObjectKey(resource.ObjectKey, resource.ThumbnailMimeType); thumbKey != "" && thumbKey != resource.ObjectKey {
+				jobs = append(jobs, model.ResourceDeletionJob{
+					ID: newID(), UserID: userID, ResourceID: resource.ID,
+					Provider: resource.Provider, Endpoint: resource.Endpoint, Bucket: resource.Bucket,
+					StorageSettingID: resource.StorageSettingID, ObjectKey: thumbKey,
+					Status: model.ResourceDeletionStatusPending, NextAttemptAt: now,
+				})
+			}
+		}
 	}
 	return jobs
 }

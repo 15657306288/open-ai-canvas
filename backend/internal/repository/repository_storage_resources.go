@@ -254,23 +254,23 @@ func (r *Repository) ResetStuckPlaybackTranscodes() error {
 		Updates(map[string]any{"playback_status": "", "playback_error": ""}).Error
 }
 
-// ThumbnailPendingImages 返回本地存储、就绪但尚未生成画布缩略图的图片，按最新优先回填。
+// ThumbnailPendingImages 返回就绪但尚未生成画布缩略图的本地与云端图片，按最新优先回填。
 func (r *Repository) ThumbnailPendingImages(limit int) ([]model.Resource, error) {
 	var resources []model.Resource
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
-	err := r.db.Where("kind = ? AND status = ? AND provider = ? AND (thumbnail_status = ? OR thumbnail_status IS NULL)",
-		"image", model.ResourceStatusReady, "local", "").
+	err := r.db.Where("kind = ? AND status = ? AND (thumbnail_status = ? OR thumbnail_status IS NULL)",
+		"image", model.ResourceStatusReady, "").
 		Order("created_at desc, id desc").Limit(limit).Find(&resources).Error
 	return resources, err
 }
 
-// ClaimImageThumbnail 原子地把待生成缩略图的本地图片置为 processing，避免上传、按需访问与启动回填并发重复处理。
+// ClaimImageThumbnail 原子地把待生成缩略图的图片置为 processing，避免上传、按需访问与启动回填并发重复处理。
 func (r *Repository) ClaimImageThumbnail(id string) (bool, error) {
 	res := r.db.Model(&model.Resource{}).
-		Where("id = ? AND kind = ? AND status = ? AND provider = ? AND (thumbnail_status = ? OR thumbnail_status IS NULL)",
-			id, "image", model.ResourceStatusReady, "local", "").
+		Where("id = ? AND kind = ? AND status = ? AND (thumbnail_status = ? OR thumbnail_status IS NULL)",
+			id, "image", model.ResourceStatusReady, "").
 		Updates(map[string]any{"thumbnail_status": model.ThumbnailStatusProcessing})
 	if res.Error != nil {
 		return false, res.Error

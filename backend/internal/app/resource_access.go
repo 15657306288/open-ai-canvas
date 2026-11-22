@@ -90,7 +90,7 @@ func (s *Service) resolveResourceAccess(resource *model.Resource, options Resour
 		}
 		return access, nil
 	}
-	if options.Variant == assets.VariantThumbnail && resource.Provider == "local" && resource.Kind == "image" && resource.ThumbnailStatus == "" {
+	if options.Variant == assets.VariantThumbnail && resource.Kind == "image" && resource.ThumbnailStatus == "" {
 		s.maybeStartImageThumbnail(resource)
 	}
 	var setting ossSettingValue

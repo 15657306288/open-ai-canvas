@@ -145,9 +145,17 @@ func ResolveAccess(resource *model.Resource, setting storage.Settings, options A
 			access.FallbackReason = "playback_not_ready"
 		}
 	}
+	objectKey := resource.ObjectKey
 	if options.Variant == VariantThumbnail {
-		if resource.Provider == "local" && resource.ThumbnailStatus == model.ThumbnailStatusReady && resource.ThumbnailMimeType != "" {
-			access.ActualVariant = VariantThumbnail
+		if resource.ThumbnailStatus == model.ThumbnailStatusReady && resource.ThumbnailMimeType != "" {
+			if resource.Provider == "local" {
+				access.ActualVariant = VariantThumbnail
+			} else if thumbKey := ThumbnailObjectKey(resource.ObjectKey, resource.ThumbnailMimeType); thumbKey != "" {
+				access.ActualVariant = VariantThumbnail
+				objectKey = thumbKey
+			} else {
+				access.FallbackReason = "thumbnail_not_ready"
+			}
 		} else {
 			access.FallbackReason = "thumbnail_not_ready"
 		}
@@ -180,7 +188,7 @@ func ResolveAccess(resource *model.Resource, setting storage.Settings, options A
 		access.URL, err = storage.SignedOriginObjectDownloadURL(setting, resource.ObjectKey, expires, options.DownloadName)
 		access.Delivery = DeliveryOrigin
 	} else if storage.CDNEnabled(setting) {
-		access.URL, err = storage.SignCDNURL(setting, resource.ObjectKey, expires)
+		access.URL, err = storage.SignCDNURL(setting, objectKey, expires)
 		access.Delivery = DeliveryCDN
 		if setting.Delivery.CDNAuthMode == "public" {
 			access.ExpiresAt = nil
@@ -189,9 +197,9 @@ func ResolveAccess(resource *model.Resource, setting storage.Settings, options A
 		return nil, AccessError(503, "resource_cdn_unconfigured", "CDN 访问鉴权未配置，请检查存储分发设置")
 	} else if storage.PublicOrigin(setting) {
 		if signedAt.IsZero() {
-			access.URL, err = storage.SignedOriginObjectURL(setting, resource.ObjectKey, expires)
+			access.URL, err = storage.SignedOriginObjectURL(setting, objectKey, expires)
 		} else {
-			access.URL, err = storage.SignedOriginObjectDisplayURL(setting, resource.ObjectKey, signedAt, expires)
+			access.URL, err = storage.SignedOriginObjectDisplayURL(setting, objectKey, signedAt, expires)
 		}
 		access.Delivery = DeliveryOrigin
 		if setting.CDNBaseURL != "" {

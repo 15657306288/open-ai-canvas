@@ -301,6 +301,62 @@ func TestResolveAccessServesReadyLocalThumbnailWithOriginalDimensions(t *testing
 	}
 }
 
+func TestResolveAccessServesReadyCloudThumbnailWithDerivedKeyAndOriginalDimensions(t *testing.T) {
+	outboundtest.PublicDNS(t, "cos.yingce.cc.cd")
+	now := time.Now().UTC().Truncate(time.Hour)
+	resource := testReadyResource("tencent")
+	resource.Kind = "image"
+	resource.ObjectKey = "open-ai-canvas/users/u1/image/2026/11/22/hero.png"
+	resource.Width = 2048
+	resource.Height = 2048
+	resource.ThumbnailStatus = model.ThumbnailStatusReady
+	resource.ThumbnailMimeType = "image/jpeg"
+	resource.ThumbnailWidth = 1024
+	resource.ThumbnailHeight = 1024
+	resource.ThumbnailSize = 95000
+
+	setting := storage.Settings{
+		Provider: "tencent", Region: "ap-hongkong", Endpoint: "https://cos.yingce.cc.cd",
+		Bucket: "yingce-canvas-1302187878", AccessKeyID: "ak-test", AccessKeySecret: "sk-test",
+	}
+
+	access, err := ResolveAccess(resource, setting, AccessOptions{Purpose: PurposeDisplay, Variant: VariantThumbnail}, now, testPlatformURL(&[]ResourceVariant{}))
+	if err != nil {
+		t.Fatalf("ResolveAccess() error = %v", err)
+	}
+	if access.Delivery != DeliveryOrigin || access.ActualVariant != VariantThumbnail || access.FallbackReason != "" {
+		t.Fatalf("cloud thumbnail access = %#v", access)
+	}
+	if access.OriginalWidth != 2048 || access.OriginalHeight != 2048 {
+		t.Fatalf("original dimensions = %dx%d, want 2048x2048", access.OriginalWidth, access.OriginalHeight)
+	}
+	parsed, err := url.Parse(access.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Host != "cos.yingce.cc.cd" || parsed.Path != "/open-ai-canvas/users/u1/image/2026/11/22/thumbs/hero.jpg" {
+		t.Fatalf("cloud thumbnail URL = %q", access.URL)
+	}
+	if cc := parsed.Query().Get("response-cache-control"); !strings.Contains(cc, "immutable") {
+		t.Fatalf("cloud thumbnail response-cache-control = %q", cc)
+	}
+
+	// 下载与模型输入仍使用原图对象键。
+	for _, purpose := range []AccessPurpose{PurposeDownload, PurposeProvider} {
+		origAccess, err := ResolveAccess(resource, setting, AccessOptions{Purpose: purpose, Variant: VariantThumbnail}, now, testPlatformURL(&[]ResourceVariant{}))
+		if err != nil {
+			t.Fatalf("ResolveAccess(%s) error = %v", purpose, err)
+		}
+		origParsed, err := url.Parse(origAccess.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if origAccess.ActualVariant != VariantOriginal || origParsed.Path != "/open-ai-canvas/users/u1/image/2026/11/22/hero.png" {
+			t.Fatalf("%s must use original object key, got %q", purpose, origAccess.URL)
+		}
+	}
+}
+
 func mustQuery(t *testing.T, raw string) url.Values {
 	t.Helper()
 	parsed, err := url.Parse(raw)
