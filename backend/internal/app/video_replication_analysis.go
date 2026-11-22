@@ -332,6 +332,7 @@ func (s *Service) analyzeVideoReplicationBase(ctx context.Context, userID, proje
 			}
 			item.DurationMs, item.Width, item.Height, item.FPS, item.HasAudio = probe.DurationMs, probe.Width, probe.Height, probe.FPS, probe.HasAudio
 			progress(fmt.Sprintf("准备完整视频与音轨 %d/%d", videoIndex+1, len(videos)), 10+videoIndex*20/len(videos))
+			analysisPath := path
 			switch visionMode {
 			case "inline":
 				// 只收公网视频链接的渠道：境外回源下载国内存储会超时，改为内嵌画面与音轨。
@@ -341,11 +342,13 @@ func (s *Service) analyzeVideoReplicationBase(ctx context.Context, userID, proje
 				}
 				inlineMedia = append(inlineMedia, media)
 			case "video":
-				fullVideo, err := prepareVideoReplicationVisionVideo(ctx, ffmpegBin, path, probe, videoReplicationVisionTotalBytes/int64(len(videos)))
+				visionPath := filepath.Join(filepath.Dir(path), "vision-video.mp4")
+				fullVideo, err := prepareVideoReplicationVisionVideoAt(ctx, ffmpegBin, path, probe, videoReplicationVisionTotalBytes/int64(len(videos)), visionPath)
 				if err != nil {
 					return err
 				}
 				fullVideos = append(fullVideos, fullVideo)
+				analysisPath = visionPath
 			default:
 				// 通用多模态文字模型：只传按时间抽取的画面，不使用兼容性不稳定的 video_url 内容块。
 				media, err := prepareVideoReplicationInlineMedia(ctx, ffmpegBin, path, probe, framesPerVideo)
@@ -354,7 +357,12 @@ func (s *Service) analyzeVideoReplicationBase(ctx context.Context, userID, proje
 				}
 				sampledFrames = append(sampledFrames, media.Frames...)
 			}
-			cuts, err := detectVideoReplicationCuts(ctx, ffmpegBin, path)
+			if analysisPath == path {
+				if proxyPath, proxyErr := prepareVideoReplicationAnalysisProxy(ctx, ffmpegBin, path, probe, filepath.Join(filepath.Dir(path), "analysis-proxy.mp4")); proxyErr == nil {
+					analysisPath = proxyPath
+				}
+			}
+			cuts, err := detectVideoReplicationCuts(ctx, ffmpegBin, analysisPath)
 			if err != nil {
 				return err
 			}
@@ -367,7 +375,7 @@ func (s *Service) analyzeVideoReplicationBase(ctx context.Context, userID, proje
 			for shotIndex, span := range spans {
 				shot := VideoReplicationSourceShot{Index: shotIndex, StartMs: span.StartMs, EndMs: span.EndMs}
 				output := filepath.Join(filepath.Dir(path), fmt.Sprintf("frame-%02d.jpg", shotIndex))
-				if err := extractVideoReplicationFrame(ctx, ffmpegBin, path, (span.StartMs+span.EndMs)/2, output); err != nil {
+				if err := extractVideoReplicationFrame(ctx, ffmpegBin, analysisPath, (span.StartMs+span.EndMs)/2, output); err != nil {
 					return err
 				}
 				saved, err := s.saveVideoReplicationFile(userID, output, fmt.Sprintf("%s-镜头%02d.jpg", video.Label, shotIndex+1), "image", 0, 0, 0, "video-replication-frame:"+video.ID+":"+identity+":"+fmt.Sprint(shotIndex))

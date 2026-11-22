@@ -36,7 +36,9 @@ describe("video generation resolution options", () => {
         expect(defaultModelCapabilityConfig("gemini-veo").video?.resolutions).toEqual(["720p", "1080p"]);
     });
 
-    test("火山方舟默认开启全模态参考模式", () => {
+    test("火山方舟与 NewAPI 视频协议默认开启全模态参考模式", () => {
         expect(defaultModelCapabilityConfig("volcengine-ark-video").video?.operations).toEqual(expect.arrayContaining(["reference_to_video", "audio_to_video"]));
+        expect(defaultModelCapabilityConfig("newapi-channel-1").video?.operations).toEqual(expect.arrayContaining(["reference_to_video", "audio_to_video"]));
+        expect(defaultModelCapabilityConfig("newapi-channel-2").video?.operations).toEqual(expect.arrayContaining(["reference_to_video", "audio_to_video"]));
     });
 });

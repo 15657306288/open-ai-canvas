@@ -542,11 +542,11 @@ export function defaultModelCapabilityConfig(protocol?: ModelProtocol, model = "
         video.references.maxVideoDurationSeconds = 15;
         video.references.maxAudioDurationSeconds = 15;
         video.generateAudio = { supported: true, default: true };
+        video.operations.push("reference_to_video", "audio_to_video");
     }
     if (protocol === "volcengine-ark-video" || protocol === "volcengine-ark-agent-plan-video" || protocol === "newapi-channel-1") video.resolutions = ["480p", "720p", "1080p"];
     if (protocol === "volcengine-ark-video" || protocol === "volcengine-ark-agent-plan-video") {
         video.watermark = { supported: true, default: false };
-        video.operations.push("reference_to_video", "audio_to_video");
     }
     if (protocol === "newapi") video.references.maxImages = 1;
     if (protocol === "novita-video") {

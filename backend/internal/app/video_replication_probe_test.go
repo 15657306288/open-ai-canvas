@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -48,5 +49,42 @@ func TestVideoReplicationProbeUnavailableMapsTo503(t *testing.T) {
 	appErr, ok := videoReplicationProbeUserError(errMediaProbeUnavailable).(*AppError)
 	if !ok || appErr.Status != 503 || !appErr.Retryable {
 		t.Fatalf("expected retryable 503, got %#v", videoReplicationProbeUserError(errMediaProbeUnavailable))
+	}
+}
+
+func TestVideoReplicationFFmpegErrorNeverLeavesBlankReason(t *testing.T) {
+	timeoutCtx, cancelTimeout := context.WithTimeout(context.Background(), -time.Second)
+	defer cancelTimeout()
+	if err := videoReplicationFFmpegError(timeoutCtx, "抽取关键帧", nil, errors.New("signal: killed")); !strings.Contains(err.Error(), "抽取关键帧失败：处理超时") {
+		t.Fatalf("timeout error = %q", err.Error())
+	}
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := videoReplicationFFmpegError(canceledCtx, "抽取关键帧", []byte("   "), errors.New("signal: killed")); !strings.Contains(err.Error(), "抽取关键帧失败：处理已取消") {
+		t.Fatalf("canceled error = %q", err.Error())
+	}
+
+	if err := videoReplicationFFmpegError(context.Background(), "抽取关键帧", nil, errors.New("signal: killed")); err.Error() != "抽取关键帧失败：signal: killed" {
+		t.Fatalf("fallback error = %q", err.Error())
+	}
+
+	if err := videoReplicationFFmpegError(context.Background(), "抽取关键帧", []byte("Invalid data found\n"), errors.New("exit status 1")); err.Error() != "抽取关键帧失败：Invalid data found" {
+		t.Fatalf("stderr error = %q", err.Error())
+	}
+}
+
+func TestPrepareVideoReplicationAnalysisProxySkipsStandardVideo(t *testing.T) {
+	for _, probe := range []videoReplicationProbe{
+		{Width: 720, Height: 1280, FPS: 30},
+		{Width: 1080, Height: 1920, FPS: 30},
+	} {
+		got, err := prepareVideoReplicationAnalysisProxy(context.Background(), "nonexistent-ffmpeg", "/tmp/input.mp4", probe, "/tmp/proxy.mp4")
+		if err != nil {
+			t.Fatalf("%dx%d@%.0f unexpected error: %v", probe.Width, probe.Height, probe.FPS, err)
+		}
+		if got != "/tmp/input.mp4" {
+			t.Fatalf("%dx%d@%.0f proxy path = %q, want original path", probe.Width, probe.Height, probe.FPS, got)
+		}
 	}
 }

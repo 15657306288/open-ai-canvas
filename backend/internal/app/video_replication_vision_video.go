@@ -75,15 +75,20 @@ func videoReplicationVisionFrameBudget(cfg ecommerceProviderConfig, videos int) 
 }
 
 func prepareVideoReplicationVisionVideo(ctx context.Context, ffmpegBin, source string, probe videoReplicationProbe, budget int64) (string, error) {
-	if budget <= 0 || probe.DurationMs <= 0 {
-		return "", fmt.Errorf("视频理解的时长或大小预算无效")
-	}
 	dir, err := os.MkdirTemp("", "yingce-video-vision-")
 	if err != nil {
 		return "", err
 	}
 	defer os.RemoveAll(dir)
-	path := filepath.Join(dir, "full-video.mp4")
+	return prepareVideoReplicationVisionVideoAt(ctx, ffmpegBin, source, probe, budget, filepath.Join(dir, "full-video.mp4"))
+}
+
+// prepareVideoReplicationVisionVideoAt 将完整视频压缩为 640p/15fps 且 1 秒短 GOP 的 H.264 文件写入 path 并返回 data URL；
+// 调用方在同一临时目录内可直接复用该文件做镜头检测与关键帧抽取，避免重复软解 4K 原片。
+func prepareVideoReplicationVisionVideoAt(ctx context.Context, ffmpegBin, source string, probe videoReplicationProbe, budget int64, path string) (string, error) {
+	if budget <= 0 || probe.DurationMs <= 0 {
+		return "", fmt.Errorf("视频理解的时长或大小预算无效")
+	}
 	// Reserve room for audio, MP4 overhead and bitrate variability. Never trim
 	// or drop the audio to force a clip under the request limit.
 	bits := budget * 8 * 1000 / probe.DurationMs
@@ -91,14 +96,14 @@ func prepareVideoReplicationVisionVideo(ctx context.Context, ffmpegBin, source s
 	if videoBits < 96000 {
 		return "", fmt.Errorf("完整视频超过当前内联请求容量，请减少参考视频数量")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	callCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", source,
 		"-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=640:640:force_original_aspect_ratio=decrease:force_divisible_by=2", "-r", "15",
-		"-c:v", "libx264", "-preset", "veryfast", "-b:v", strconv.FormatInt(videoBits, 10), "-maxrate", strconv.FormatInt(videoBits, 10), "-bufsize", strconv.FormatInt(videoBits*2, 10),
+		"-c:v", "libx264", "-preset", "veryfast", "-g", "15", "-b:v", strconv.FormatInt(videoBits, 10), "-maxrate", strconv.FormatInt(videoBits, 10), "-bufsize", strconv.FormatInt(videoBits*2, 10),
 		"-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", path}
-	if output, err := exec.CommandContext(ctx, ffmpegBin, args...).CombinedOutput(); err != nil {
-		return "", fmt.Errorf("完整视频预处理失败：%s", clipText(string(output), 300))
+	if output, err := exec.CommandContext(callCtx, ffmpegBin, args...).CombinedOutput(); err != nil {
+		return "", videoReplicationFFmpegError(callCtx, "完整视频预处理", output, err)
 	}
 	normalized, err := probeVideoReplicationFile(ctx, path)
 	if err != nil {

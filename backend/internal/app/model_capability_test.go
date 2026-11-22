@@ -274,6 +274,21 @@ func TestDefaultVolcengineArkVideoCapabilitySupportsFullModalReference(t *testin
 	}
 }
 
+func TestDefaultNewAPIVideoChannelsSupportFullModalReference(t *testing.T) {
+	for _, protocol := range []string{"newapi-channel-1", "newapi-channel-2"} {
+		profile := DefaultModelCapabilityConfigForModel(protocol, "seedance2.0-fast")
+		if profile == nil || profile.Video == nil {
+			t.Fatalf("%s video profile = nil", protocol)
+		}
+		if !containsCapabilityString(profile.Video.Operations, "reference_to_video") || !containsCapabilityString(profile.Video.Operations, "audio_to_video") {
+			t.Fatalf("%s operations = %v, want reference_to_video and audio_to_video", protocol, profile.Video.Operations)
+		}
+		if profile.Video.References.MaxImages != 9 || profile.Video.References.MaxVideos != 3 || profile.Video.References.MaxAudios != 3 {
+			t.Fatalf("%s reference limits = %#v", protocol, profile.Video.References)
+		}
+	}
+}
+
 func TestDefaultVolcengineArkSeedance25CapabilityUsesOfficialLimits(t *testing.T) {
 	profile := DefaultModelCapabilityConfigForModel("volcengine-ark-seedance-25", "doubao-seedance-2-5-260628")
 	if profile == nil || profile.Video == nil {

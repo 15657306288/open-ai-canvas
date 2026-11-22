@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -121,34 +120,23 @@ func trimVideoReplicationFile(ctx context.Context, ffmpegBin, input string, star
 		"-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
 		"-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-y", output)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		detail := strings.TrimSpace(string(out))
-		// 进程被 context 超时 / 取消时 ffmpeg 往往没有任何输出，detail 为空会让错误提示只剩“失败：”一片空白。
-		if detail == "" {
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				detail = "裁剪超时（视频分辨率过高或时长过长）"
-			} else if ctx.Err() != nil {
-				detail = "裁剪被取消：" + ctx.Err().Error()
-			} else {
-				detail = err.Error()
-			}
-		}
-		return "", fmt.Errorf("裁剪参考视频失败：%s", clipText(detail, 300))
+		return "", videoReplicationFFmpegError(ctx, "裁剪参考视频", out, err)
 	}
 	return output, nil
 }
 
 // drawVideoReplicationRegions 抽取原视频 atMs 处的一帧并画上红框，供识图模型识别要替换的目标。
 func drawVideoReplicationRegions(ctx context.Context, ffmpegBin, input string, atMs int64, regions []VideoReplicationRegion, output string) error {
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	filters := []string{"scale='if(gt(iw,ih),min(1024,iw),-2)':'if(gt(iw,ih),-2,min(1024,ih))'"}
 	for _, region := range regions {
 		filters = append(filters, fmt.Sprintf("drawbox=x=iw*%.4f:y=ih*%.4f:w=iw*%.4f:h=ih*%.4f:color=red@0.95:t=4", region.X, region.Y, region.W, region.H))
 	}
 	cmd := exec.CommandContext(ctx, ffmpegBin, "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", fmt.Sprintf("%.3f", float64(atMs)/1000), "-i", input,
-		"-frames:v", "1", "-vf", strings.Join(filters, ","), "-q:v", "3", "-y", output)
+		"-frames:v", "1", "-vf", strings.Join(filters, ","), "-q:v", "3", "-update", "1", "-y", output)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("抽取框选画面失败：%s", clipText(strings.TrimSpace(string(out)), 300))
+		return videoReplicationFFmpegError(ctx, "抽取框选画面", out, err)
 	}
 	return nil
 }

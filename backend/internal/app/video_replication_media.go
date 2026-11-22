@@ -260,6 +260,42 @@ func videoReplicationExt(mime string) string {
 
 var sceneTimePattern = regexp.MustCompile(`pts_time:([0-9]+(?:\.[0-9]+)?)`)
 
+// videoReplicationFFmpegError 统一格式化 ffmpeg 失败原因；超时或被信号结束时 stderr 常为空，
+// 不能丢弃 err 导致用户只看到“失败：”一片空白。
+func videoReplicationFFmpegError(ctx context.Context, action string, output []byte, err error) error {
+	detail := strings.TrimSpace(string(output))
+	if detail == "" {
+		switch {
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			detail = "处理超时（视频分辨率或帧率较高，或服务器正忙，请稍后重试）"
+		case ctx.Err() != nil:
+			detail = "处理已取消：" + ctx.Err().Error()
+		default:
+			detail = err.Error()
+		}
+	}
+	return fmt.Errorf("%s失败：%s", action, clipText(detail, 300))
+}
+
+// prepareVideoReplicationAnalysisProxy 为超 1080p（长边 >1920）或高帧率（>35fps）参考视频生成轻量 H.264 分析代理，
+// 让镜头检测与逐镜头抽帧只需软解一次原片并拥有 1 秒短 GOP，避免 4K 60fps HEVC 反复跨长 GOP 解码超时。
+func prepareVideoReplicationAnalysisProxy(ctx context.Context, ffmpegBin, source string, probe videoReplicationProbe, output string) (string, error) {
+	if max(probe.Width, probe.Height) <= 1920 && probe.FPS <= 35 {
+		return source, nil
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(callCtx, ffmpegBin, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+		"-i", source, "-an",
+		"-vf", "scale='if(gt(iw,ih),min(768,iw),-2)':'if(gt(iw,ih),-2,min(768,ih))'",
+		"-r", "15", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-g", "15", "-pix_fmt", "yuv420p",
+		"-movflags", "+faststart", output)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", videoReplicationFFmpegError(callCtx, "参考视频预处理", out, err)
+	}
+	return output, nil
+}
+
 // detectVideoReplicationCuts 返回场景切换点（毫秒，升序，不含 0 与结尾）。
 func detectVideoReplicationCuts(ctx context.Context, ffmpegBin, path string) ([]int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -269,7 +305,7 @@ func detectVideoReplicationCuts(ctx context.Context, ffmpegBin, path string) ([]
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("镜头检测失败：%s", clipText(strings.TrimSpace(stderr.String()), 300))
+		return nil, videoReplicationFFmpegError(ctx, "镜头检测", stderr.Bytes(), err)
 	}
 	var cuts []int64
 	for _, match := range sceneTimePattern.FindAllStringSubmatch(stderr.String(), -1) {
@@ -323,24 +359,24 @@ func videoReplicationSpans(cuts []int64, durationMs int64) []videoReplicationSpa
 
 // extractVideoReplicationFrame 抽取 atMs 处的一帧，缩放到长边 768 内并输出 JPEG。
 func extractVideoReplicationFrame(ctx context.Context, ffmpegBin, input string, atMs int64, output string) error {
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	at := fmt.Sprintf("%.3f", float64(atMs)/1000)
 	cmd := exec.CommandContext(ctx, ffmpegBin, "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", at, "-i", input, "-frames:v", "1",
-		"-vf", "scale='if(gt(iw,ih),min(768,iw),-2)':'if(gt(iw,ih),-2,min(768,ih))'", "-q:v", "4", "-y", output)
+		"-vf", "scale='if(gt(iw,ih),min(768,iw),-2)':'if(gt(iw,ih),-2,min(768,ih))'", "-q:v", "4", "-update", "1", "-y", output)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("抽取关键帧失败：%s", clipText(strings.TrimSpace(string(out)), 300))
+		return videoReplicationFFmpegError(ctx, "抽取关键帧", out, err)
 	}
 	return nil
 }
 
 // extractVideoReplicationAudio 抽出单声道 AAC 音轨，供分析记录与后续配音参考。
 func extractVideoReplicationAudio(ctx context.Context, ffmpegBin, input, output string) error {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, ffmpegBin, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", input, "-vn", "-ac", "1", "-ar", "44100", "-c:a", "aac", "-b:a", "96k", "-y", output)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("抽取音轨失败：%s", clipText(strings.TrimSpace(string(out)), 300))
+		return videoReplicationFFmpegError(ctx, "抽取音轨", out, err)
 	}
 	return nil
 }
@@ -360,9 +396,9 @@ func (s *Service) videoReplicationImageDataURL(ctx context.Context, userID, reso
 		callCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(callCtx, ffmpegBin, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", input, "-frames:v", "1",
-			"-vf", "scale='if(gt(iw,ih),min(1024,iw),-2)':'if(gt(iw,ih),-2,min(1024,ih))'", "-q:v", "4", "-y", output)
+			"-vf", "scale='if(gt(iw,ih),min(1024,iw),-2)':'if(gt(iw,ih),-2,min(1024,ih))'", "-q:v", "4", "-update", "1", "-y", output)
 		if out, runErr := cmd.CombinedOutput(); runErr != nil {
-			return fmt.Errorf("读取图片失败：%s", clipText(strings.TrimSpace(string(out)), 300))
+			return videoReplicationFFmpegError(callCtx, "读取图片", out, runErr)
 		}
 		data, readErr := os.ReadFile(output)
 		if readErr != nil {

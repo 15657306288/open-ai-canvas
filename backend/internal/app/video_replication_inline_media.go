@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // 视频理解的「内嵌画面 + 音轨」输入：只接受公网视频链接的渠道（部分 OpenAI 兼容接口）由模型服务回源下载视频，
@@ -52,8 +53,10 @@ func prepareVideoReplicationInlineMedia(ctx context.Context, ffmpegBin, source s
 	}
 	defer os.RemoveAll(dir)
 	scale := fmt.Sprintf("fps=%s,scale=%d:%d:force_original_aspect_ratio=decrease", strconv.FormatFloat(fps, 'f', 4, 64), videoReplicationInlineFrameEdge, videoReplicationInlineFrameEdge)
-	if output, err := exec.CommandContext(ctx, ffmpegBin, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", source, "-vf", scale, "-q:v", "6", filepath.Join(dir, "frame-%04d.jpg")).CombinedOutput(); err != nil {
-		return media, fmt.Errorf("抽取参考视频画面失败：%s", clipText(string(output), 300))
+	frameCtx, frameCancel := context.WithTimeout(ctx, 4*time.Minute)
+	defer frameCancel()
+	if output, err := exec.CommandContext(frameCtx, ffmpegBin, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", source, "-vf", scale, "-q:v", "6", filepath.Join(dir, "frame-%04d.jpg")).CombinedOutput(); err != nil {
+		return media, videoReplicationFFmpegError(frameCtx, "抽取参考视频画面", output, err)
 	}
 	names, _ := filepath.Glob(filepath.Join(dir, "frame-*.jpg"))
 	sort.Strings(names)
@@ -72,8 +75,10 @@ func prepareVideoReplicationInlineMedia(ctx context.Context, ffmpegBin, source s
 	}
 	if probe.HasAudio {
 		audioPath := filepath.Join(dir, "audio.mp3")
-		if output, err := exec.CommandContext(ctx, ffmpegBin, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", source, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", audioPath).CombinedOutput(); err != nil {
-			return media, fmt.Errorf("提取参考视频音轨失败：%s", clipText(string(output), 300))
+		audioCtx, audioCancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer audioCancel()
+		if output, err := exec.CommandContext(audioCtx, ffmpegBin, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", source, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", audioPath).CombinedOutput(); err != nil {
+			return media, videoReplicationFFmpegError(audioCtx, "提取参考视频音轨", output, err)
 		}
 		data, err := os.ReadFile(audioPath)
 		if err != nil {
