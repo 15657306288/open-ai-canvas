@@ -612,7 +612,7 @@ CANVAS_BACKEND_DATA_DIR=/明确的数据目录 ./migrate-schema repair-canvas-re
 
 文本模型额外返回 `textWire`（`chat-completion` / `responses` / `claude-api`），由协议插件的 `create.path` 识别，不看协议 ID；识别不出时省略。浏览器直连系统代理的提示词优化、编辑器助手和美术点评按它选择 `/chat/completions`、`/responses` 或 `/messages`。`GET /plugins/catalog` 的 provider 同样返回 `textWire`，并在插件 `auth.secretField` 指向 Secret Key 时返回 `requiresSecretKey: true`。系统渠道代理只放行内置合同或插件声明的 POST 路径，出站鉴权按插件 `auth` 声明写，详见 [统一插件运行时](/docs/backend/protocol-plugins)。
 
-`GET /plugins/catalog?scope=admin.system-channel` 在 provider 的 `releases[]` 返回已安装的可选发行版，包含 `pluginId`、`version`、`sha256`、`current`、创建与轮询路径，以及该版声明的图片参数、工作流、`videoModes`、`videoOutputs`。管理端保存、测试或导入渠道模型使用 `protocol` 和 `protocolRelease`（完整 SHA-256）。同一渠道可同时绑定多个版本。系统任务创建时由服务端从所选模型解析版本。
+`GET /plugins/catalog?scope=admin.system-channel` 在 provider 的 `releases[]` 返回已安装的可选发行版，包含 `pluginId`、`version`、`sha256`、`current`、创建与轮询路径，以及该版声明的图片参数、工作流、`videoModes`、`videoOutputs`。管理端保存、测试或导入渠道模型使用 `protocol` 和可选的 `protocolRelease`（完整 SHA-256）；未提供版本时按当前启用发行版解析。系统任务创建时由服务端从所选模型解析版本并写入任务绑定，明确填写的旧版摘要保持不变。
 
 渠道模型创建、更新、管理列表、公开目录和会话模型价格信息均使用 `description` 表达模型描述。服务端去除首尾空白后限制为 500 字，允许空字符串清除描述；无管理员权限或超长内容拒绝保存。创作端二级选项常驻展示该字段，不依赖悬浮 Tooltip；未填写的系统模型不按名称生成宣传文案。
 
@@ -757,7 +757,7 @@ Token 报价的 `estimated` 为 `true`，`quantity` 是预留 Token 数。`inten
 
 打开画布时，旧浏览器缓存与云端更新按会话原基线合并，再同时更新编辑器与缓存。不能先把最新云端版本设为基线、再直接提交旧缓存，否则其他设备或 Agent 新增而缓存中没有的节点会被误判为删除。已落盘的明确删除请求仍按原 journal 重放。operations 明确返回字段冲突后，客户端读取最新基线，保留当前本地编辑的字段，合入云端无关变化，再以新 mutationId 提交；响应未知时仍重放原 ID/body。已删除对象不复活，旧任务观察值不能覆盖云端的新任务绑定及较新结果。对于没有可验证内容哈希、又与云端不同的旧缓存，合并前在当前账号的 localforage 中保存最多三份恢复副本（`yingce:canvas-unverified-recovery:<canvasId>`）；副本落盘失败时不替换本地内容、不发送推导删除。
 
-云端 Agent、媒体生成终态回写、预演台、创作提交以及 LibTV/TapNow 导入都复用同一 operations 服务。Agent 事件中的 `canvasPatch` 只是一种有界通知；过大、删除或无法完整表达的变更使用 `requiresRefresh: true`，客户端重新读取后按未确认请求继续重放。用户界面不提供版本记录、加载云端版、覆盖云端或手动重试入口，不弹出同步报错；失败请求由后台自动重放，未确认时不显示已同步。同账号同输入框并发输入按共同基线的文字增删合并；租约只约束服务端写入，客户端保持可编辑，每批保存确认后释放凭据供另一端接手。存在未确认请求时，先重放 receipt，再合入后续输入，避免响应丢失后重复插入本机文字。
+云端 Agent、媒体生成终态回写、世界引擎、创作提交以及 LibTV/TapNow 导入都复用同一 operations 服务。Agent 事件中的 `canvasPatch` 只是一种有界通知；过大、删除或无法完整表达的变更使用 `requiresRefresh: true`，客户端重新读取后按未确认请求继续重放。用户界面不提供版本记录、加载云端版、覆盖云端或手动重试入口，不弹出同步报错；失败请求由后台自动重放，未确认时不显示已同步。同账号同输入框并发输入按共同基线的文字增删合并；租约只约束服务端写入，客户端保持可编辑，每批保存确认后释放凭据供另一端接手。存在未确认请求时，先重放 receipt，再合入后续输入，避免响应丢失后重复插入本机文字。
 
 平移和缩放只持久化浏览器视口，不生成远端 operations。保存日志记录请求/链路 ID、画布/用户 ID、版本、节点数量变化及 HTTP 状态；operations 拒绝时额外记录 `canvas operations rejected`，区分请求解析和业务写入阶段，包含业务错误原因及 JSON 字段类型/位置等安全诊断，不记录正文、字段值、提示词、媒体 URL 或凭据。空白创建示例和日志字段见[画布 operations 同步协议](./canvas-operations-sync)。
 
@@ -1296,7 +1296,7 @@ install 的 Base URL、协议、能力和成本全部从服务端快照读取，
 
 ### 精修画布
 
-短剧是事实源与调度方，关联的画布是精修台：前端按需把设定、剧情段与成片投送到画布（节点 `metadata.dramaRef` 回指短剧对象），写回只经显式采用（设定参考图走 `PUT …/cast/:castId/image`，段视频走 `PUT …/segments/:index/video`），没有双向自动同步。
+从制作台顶栏打开精修画布时，前端读取当前集的剧情段并按段登记素材。参考图按卡片顺序显示，`sent` 决定到视频的连线，`firstFrameResourceId` 决定首帧。尚无剧情段时按类别补入已有设定图。画布节点通过 `metadata.dramaRef` 回指短剧对象，`castRole` 区分作品设定和段内参考图。用户显式采用时才写回短剧，设定参考图走 `PUT …/cast/:castId/image`，段视频走 `PUT …/segments/:index/video`。
 
 - 预算口径：`GET /dramas/:id` 的 `production.spentMicrocredits` 是作品总花费，含关联画布上生成任务的花费；其中画布部分为 `canvasSpentMicrocredits`。画布花费在读取时汇总：任务的 `project_id` 是关联到作品的画布，按其计费订单下单金额计（已退款除外，在途订单也计入），口径与流水线一致。派发、继续制作与修改设置都按总花费判断预算；关联画布上创建生成任务时作品预算已用完返回 400 `drama_budget_exhausted`。
 - 资源保护：短剧表直接持有的资源（设定参考图、剧情段视频与尾帧、成片以及全部版本记录）在资源引用快照里记为 `短剧` 引用，素材“彻底删除”与 24 小时孤儿资源清理都会保留它们。
