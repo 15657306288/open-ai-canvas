@@ -2442,42 +2442,6 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                         ]}
                     />
                 </div>
-                <EcommerceOutputGallery
-                    config={config}
-                    draft={project ? projectDraft(project) : draft}
-                    plan={plan}
-                    tasks={tasks}
-                    imageModels={imageModels}
-                    qualityIssues={qualityIssues}
-                    selected={selectedExportIds}
-                    onSelect={(id) =>
-                        setSelectedExportIds((current) => {
-                            const next = new Set(current);
-                            if (next.has(id)) next.delete(id);
-                            else next.add(id);
-                            return next;
-                        })
-                    }
-                    onDownload={downloadOne}
-                    onRemove={removeResult}
-                    onRegenerate={regenerateWithPreview}
-                    onRetry={(image) => void retryImage(image)}
-                    generationPending={busy || Boolean(activeImages)}
-                    regeneratingIds={regeneratingIds}
-                    regenerationPreviews={regenerationPreviews}
-                    historyHasMore={historyHasMore}
-                    historyLoading={historyLoading}
-                    onLoadMoreHistory={() => void loadMoreHistory()}
-                    stage={stagePanel}
-                    stageActive={stageActive}
-                    nextStep={nextStep}
-                    exportCount={exportItems.length}
-                    exportDisabled={busy}
-                    onExport={() => runExport("zip")}
-                    preparedDownload={preparedDownload}
-                    progress={ecommerceEnabled ? <CommerceFlowSteps steps={flowSteps} /> : null}
-                    onMakeVideo={productVideoAvailable ? makeProductVideo : undefined}
-                />
                 <aside className="ecs-composer" aria-label="电商创作面板">
                     <header className="ecs-composer-head">
                         {kindSwitch}
@@ -2770,6 +2734,42 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                         </Button>
                     </footer>
                 </aside>
+                <EcommerceOutputGallery
+                    config={config}
+                    draft={project ? projectDraft(project) : draft}
+                    plan={plan}
+                    tasks={tasks}
+                    imageModels={imageModels}
+                    qualityIssues={qualityIssues}
+                    selected={selectedExportIds}
+                    onSelect={(id) =>
+                        setSelectedExportIds((current) => {
+                            const next = new Set(current);
+                            if (next.has(id)) next.delete(id);
+                            else next.add(id);
+                            return next;
+                        })
+                    }
+                    onDownload={downloadOne}
+                    onRemove={removeResult}
+                    onRegenerate={regenerateWithPreview}
+                    onRetry={(image) => void retryImage(image)}
+                    generationPending={busy || Boolean(activeImages)}
+                    regeneratingIds={regeneratingIds}
+                    regenerationPreviews={regenerationPreviews}
+                    historyHasMore={historyHasMore}
+                    historyLoading={historyLoading}
+                    onLoadMoreHistory={() => void loadMoreHistory()}
+                    stage={stagePanel}
+                    stageActive={stageActive}
+                    nextStep={nextStep}
+                    exportCount={exportItems.length}
+                    exportDisabled={busy}
+                    onExport={() => runExport("zip")}
+                    preparedDownload={preparedDownload}
+                    progress={ecommerceEnabled ? <CommerceFlowSteps steps={flowSteps} /> : null}
+                    onMakeVideo={productVideoAvailable ? makeProductVideo : undefined}
+                />
             </div>
             <EcommerceProjectHistory open={historyOpen} tasks={tasks} activeProjectId={project?.id} deletionDisabled={busy || uploading || restoring} onClose={() => setHistoryOpen(false)} onOpen={openProject} onDeleted={onHistoryDeleted} />
             <CompactEcommerceHistory
