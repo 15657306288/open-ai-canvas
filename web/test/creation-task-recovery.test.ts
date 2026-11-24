@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
-import { creationMessageNeedsResultSync, reconcileCreationTaskMessages, type PersistedCreationTask } from "@/pages/create/creation-conversations";
+import { attachCreationTaskContexts, bindDiscoveredCreationTasks, creationMessageNeedsResultSync, markUnlinkedCreationMessagesInterrupted, reconcileCreationTaskMessages, type PersistedCreationTask } from "@/pages/create/creation-conversations";
 import type { CreationConversation, CreationMessage } from "@/pages/create/creation-types";
-import { pendingCreationTaskIds } from "@/services/creation-conversation-store";
+import { pendingCreationTaskIds, unlinkedCreationMessages } from "@/services/creation-conversation-store";
 import { recoverCreationTextTask } from "@/services/creation-text-task-recovery";
 
 const runtime = { recoverCreationTextTask } as unknown as Parameters<typeof reconcileCreationTaskMessages>[0];
@@ -100,5 +100,86 @@ describe("首页创作恢复监听范围", () => {
             },
         ];
         expect(pendingCreationTaskIds(stored)).toEqual(["task-pending", "task-sync", "task-legacy"]);
+    });
+
+    test("提交阶段未写回 taskIds 的 pending 消息可按 (conversationId, messageId) 反查并完整恢复结果", () => {
+        const orphan = assistant({ mode: "image", status: "pending", taskIds: undefined, settings: { ratio: "1:1", seconds: "", quality: "auto", videoQuality: "", count: "1" } });
+        const source = conversations(orphan);
+        expect(pendingCreationTaskIds(source)).toEqual([]);
+        expect(unlinkedCreationMessages(source)).toEqual([{ conversationId: "conversation-1", messageId: "assistant-1", status: "pending", createdAt: at, expectedTaskCount: 1, existingTaskIds: [] }]);
+
+        // 1) /api/tasks 列表摘要带回 clientContext，重新绑定 taskIds。
+        const summaryTask = task({
+            id: "task-orphan-1",
+            type: "canvas_image",
+            status: "succeeded",
+            clientContext: { conversationId: "conversation-1", messageId: "assistant-1", batchIndex: 0, batchCount: 1 },
+        });
+        const bound = bindDiscoveredCreationTasks(source, [summaryTask]);
+        expect(bound.discoveredTaskIds).toEqual(["task-orphan-1"]);
+        expect(messageOf(bound.conversations).taskIds).toEqual(["task-orphan-1"]);
+        expect(pendingCreationTaskIds(bound.conversations)).toEqual(["task-orphan-1"]);
+
+        // 2) /api/tasks/:id 详情只返回 inputJson（无 clientContext）时仍保留批次与会话归属并收敛到完成态。
+        const detailTask = task({
+            id: "task-orphan-1",
+            type: "canvas_image",
+            status: "succeeded",
+            inputJson: JSON.stringify({ metadata: { source: "create-page", conversationId: "conversation-1", messageId: "assistant-1", batchIndex: 0, batchCount: 1 } }),
+            creationResultStorageKeys: ["resource:img-1"],
+        });
+        const contextual = attachCreationTaskContexts([detailTask], bound.conversations) as PersistedCreationTask[];
+        expect(contextual[0].clientContext).toMatchObject({ conversationId: "conversation-1", messageId: "assistant-1", batchIndex: 0, batchCount: 1 });
+        const reconciled = messageOf(reconcileCreationTaskMessages(runtime, bound.conversations, contextual));
+        expect(reconciled).toMatchObject({ status: "done", content: "图片已生成", resultStorageKeys: ["resource:img-1"], taskIds: ["task-orphan-1"] });
+    });
+
+    test("多图批量只绑定了部分 taskIds 时，反查补齐其余任务并按 batchIndex 排序", () => {
+        const partial = assistant({
+            mode: "image",
+            status: "pending",
+            taskIds: ["task-b"],
+            settings: { ratio: "1:1", seconds: "", quality: "auto", videoQuality: "", count: "2" },
+        });
+        const source = conversations(partial);
+        expect(unlinkedCreationMessages(source)).toMatchObject([{ messageId: "assistant-1", expectedTaskCount: 2, existingTaskIds: ["task-b"] }]);
+
+        const bound = bindDiscoveredCreationTasks(source, [
+            task({ id: "task-b", type: "canvas_image", status: "running", stage: "上游生成中", progress: 30, clientContext: { conversationId: "conversation-1", messageId: "assistant-1", batchIndex: 1, batchCount: 2 } }),
+            task({ id: "task-a", type: "canvas_image", status: "running", stage: "排队中", progress: 10, clientContext: { conversationId: "conversation-1", messageId: "assistant-1", batchIndex: 0, batchCount: 2 } }),
+        ]);
+        expect(bound.discoveredTaskIds).toEqual(["task-a"]);
+        expect(messageOf(bound.conversations)).toMatchObject({ taskIds: ["task-a", "task-b"], generationStatus: "running", generationStage: "排队中", generationProgress: 10 });
+    });
+
+    test("反查绑定到进行中任务时同步写入 taskIds，且后端已确认失败的消息不会被覆盖", () => {
+        const unlinkedRunning = conversations(assistant({ mode: "image", status: "pending", taskIds: undefined, syncInterrupted: true }));
+        const runningTask = task({
+            id: "task-running-1",
+            type: "canvas_image",
+            status: "running",
+            stage: "上游生成中",
+            progress: 55,
+            clientContext: { conversationId: "conversation-1", messageId: "assistant-1", batchIndex: 0, batchCount: 1 },
+        });
+        const observed = messageOf(reconcileCreationTaskMessages(runtime, unlinkedRunning, [runningTask]));
+        expect(observed).toMatchObject({ status: "pending", taskIds: ["task-running-1"], generationStage: "上游生成中", generationProgress: 55 });
+        expect(observed.syncInterrupted).toBeUndefined();
+
+        const terminalFailed = conversations(assistant({ mode: "image", status: "error", errorKind: "task", taskIds: undefined }));
+        expect(unlinkedCreationMessages(terminalFailed)).toEqual([]);
+        const untouched = bindDiscoveredCreationTasks(terminalFailed, [runningTask]);
+        expect(untouched.discoveredTaskIds).toEqual([]);
+        expect(untouched.conversations).toBe(terminalFailed);
+    });
+
+    test("长时间查不到后台任务的无 taskIds pending 消息会标记 syncInterrupted，已有 taskIds 的消息不受影响", () => {
+        const unlinked = assistant({ id: "msg-unlinked", mode: "image", status: "pending", taskIds: undefined });
+        const linked = assistant({ id: "msg-linked", mode: "image", status: "pending", taskIds: ["task-1"] });
+        const source: CreationConversation[] = [{ id: "conversation-1", title: "图", updatedAt: at, messages: [unlinked, linked] }];
+        const next = markUnlinkedCreationMessagesInterrupted(source, new Set(["msg-unlinked", "msg-linked"]));
+        expect(next[0].messages[0].syncInterrupted).toBe(true);
+        expect(next[0].messages[1].syncInterrupted).toBeUndefined();
+        expect(markUnlinkedCreationMessagesInterrupted(next, new Set(["msg-unlinked"]))).toBe(next);
     });
 });

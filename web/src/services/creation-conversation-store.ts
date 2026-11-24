@@ -8,13 +8,25 @@ type PendingCreationMessage = {
     role: "user" | "assistant";
     mode?: string;
     status?: string;
+    createdAt?: string;
     taskIds?: string[];
     errorKind?: string;
+    syncInterrupted?: boolean;
+    settings?: { count?: string };
 };
 
 export type StoredCreationConversation = {
     id: string;
     messages: PendingCreationMessage[];
+};
+
+export type UnlinkedCreationMessageTarget = {
+    conversationId: string;
+    messageId: string;
+    status: string;
+    createdAt?: string;
+    expectedTaskCount: number;
+    existingTaskIds: string[];
 };
 
 export function updateCreationConversationSnapshot<T extends { id: string }>(conversations: T[], conversationId: string, updater: (conversation: T) => T) {
@@ -33,10 +45,45 @@ export function removeCreationConversationSnapshot<T extends { id: string }>(con
  * 媒体消息的前端等待可能先于后端结束（轮询中断、长视频），消息曾被判失败但任务其实已经成功。
  * 失败态一并纳入恢复：任务成功就把结果补回消息；后端已确认失败（errorKind=task）的不再反复订阅。
  */
-function isRecoverableCreationMessage(message: PendingCreationMessage) {
-    if (message.role !== "assistant" || !message.taskIds?.length) return false;
+function isRecoverableCreationStatus(message: PendingCreationMessage) {
+    if (message.role !== "assistant") return false;
     if (message.mode === "text") return message.status === "streaming" || message.status === "pending";
     return message.status === "pending" || (message.status === "error" && message.errorKind !== "task");
+}
+
+function isRecoverableCreationMessage(message: PendingCreationMessage) {
+    return isRecoverableCreationStatus(message) && Boolean(message.taskIds?.length);
+}
+
+export function expectedCreationMessageTaskCount(message: Pick<PendingCreationMessage, "mode" | "settings">) {
+    if (message.mode !== "image") return 1;
+    const count = Math.floor(Number(message.settings?.count));
+    return Number.isFinite(count) && count > 1 ? Math.min(15, count) : 1;
+}
+
+/**
+ * 提交 /api/tasks 时若页面切换、刷新或网关超时（499/504），后端可能已建出任务并完成生成，
+ * 但前端消息还未写入 taskIds（或批量生成只回写了部分 taskIds）。这类消息需要按 (conversationId, messageId) 反查任务。
+ */
+export function unlinkedCreationMessages(conversations: StoredCreationConversation[]): UnlinkedCreationMessageTarget[] {
+    const targets: UnlinkedCreationMessageTarget[] = [];
+    for (const conversation of conversations) {
+        for (const message of conversation.messages) {
+            if (!isRecoverableCreationStatus(message) || !message.status) continue;
+            const existingTaskIds = Array.from(new Set((message.taskIds || []).filter(Boolean)));
+            const expectedTaskCount = expectedCreationMessageTaskCount(message);
+            if (existingTaskIds.length >= expectedTaskCount) continue;
+            targets.push({
+                conversationId: conversation.id,
+                messageId: message.id,
+                status: message.status,
+                createdAt: message.createdAt,
+                expectedTaskCount,
+                existingTaskIds,
+            });
+        }
+    }
+    return targets;
 }
 
 export function pendingCreationTaskKey(conversations: StoredCreationConversation[]) {
