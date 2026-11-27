@@ -1,11 +1,11 @@
-import { workspacePath, workspaceTeamId } from "@/lib/workspace-routes";
+import { WORKSPACE_HOME_RESET_EVENT, workspacePath, workspaceTeamId, type WorkspaceHomeRouteState } from "@/lib/workspace-routes";
 import { captureSkillLibraryAccess, hasSkillLibraryAccess, isSkillLibraryAccessCurrent, useSkillLibraryAccess } from "@/lib/skill-access";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Spin } from "antd";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { History, Maximize2, PenLine } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 
 import type { AssetLibraryPickerItem } from "@/components/assets/asset-library-picker-modal";
@@ -155,8 +155,11 @@ export default function CreatePage() {
     const [agentMode, setAgentMode] = useState(false);
     const [surface, setSurface] = useState<HomeSurface>("generate");
     const { message: toast, modal } = App.useApp();
+    const location = useLocation();
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
+    const searchParamsRef = useRef(searchParams);
+    searchParamsRef.current = searchParams;
     const homeHandoffConsumedRef = useRef("");
     const [openingCanvas, setOpeningCanvas] = useState(false);
     const openingCanvasRef = useRef(false);
@@ -182,20 +185,42 @@ export default function CreatePage() {
     // 一次可选张数按账号同时任务数，硬上限仍为 15；每张图仍拆成独立任务提交。
     const imageBatchLimit = Math.min(15, useGenerationBatchLimit());
     const activeConversationScope = getActiveUserScope();
-    const initialConversationSnapshot = userSessionHydrated ? readCreationConversationSnapshot<CreationConversation>(activeConversationScope) : null;
-    const [conversations, setConversations] = useState<CreationConversation[]>(() => initialConversationSnapshot || []);
-    const conversationsRef = useRef<CreationConversation[]>(initialConversationSnapshot || []);
-    const [activeId, setActiveId] = useState(() => initialConversationSnapshot?.[0]?.id || "");
+    const [initialHomeState] = useState(() => {
+        const snapshot = userSessionHydrated ? readCreationConversationSnapshot<CreationConversation>(activeConversationScope) : null;
+        const requested = searchParams.get("conversation");
+        if (!workspaceTeamId && !requested) {
+            const existingEmpty = snapshot?.find((item) => item.messages.length === 0);
+            if (existingEmpty && snapshot) {
+                return { conversations: snapshot, activeId: existingEmpty.id, isLocalEmpty: false, hasSnapshot: true };
+            }
+            if (snapshot?.length) {
+                const fresh = newConversation();
+                return { conversations: [fresh, ...snapshot], activeId: fresh.id, isLocalEmpty: true, hasSnapshot: true };
+            }
+        }
+        const matched = requested && requested !== "new" ? snapshot?.find((item) => item.id === requested) : undefined;
+        return {
+            conversations: snapshot || [],
+            activeId: matched?.id || snapshot?.[0]?.id || "",
+            isLocalEmpty: false,
+            hasSnapshot: Boolean(snapshot),
+        };
+    });
+    const [conversations, setConversations] = useState<CreationConversation[]>(() => initialHomeState.conversations);
+    const conversationsRef = useRef<CreationConversation[]>(initialHomeState.conversations);
+    const [activeId, setActiveId] = useState(() => initialHomeState.activeId);
     const activeIdRef = useRef(activeId);
-    const [hydrated, setHydrated] = useState(() => Boolean(initialConversationSnapshot?.length));
+    const [hydrated, setHydrated] = useState(() => Boolean(initialHomeState.conversations.length));
     const [conversationStorageReady, setConversationStorageReady] = useState(false);
     const [conversationStorageError, setConversationStorageError] = useState("");
     const [conversationLoadAttempt, setConversationLoadAttempt] = useState(0);
     const historySessionRef = useRef<CreationHistorySync | null>(null);
     const historyTimerRef = useRef<number | null>(null);
-    const remoteHistorySnapshots = useRef(new WeakSet<CreationConversation[]>());
+    const remoteHistorySnapshots = useRef(new WeakSet<CreationConversation[]>(initialHomeState.isLocalEmpty ? [initialHomeState.conversations] : []));
+    const hasInitializedActiveRef = useRef(false);
+    const selectConversationRouteRef = useRef<(id: string) => void>(() => undefined);
     const [historySync, setHistorySync] = useState<HistorySyncStatus>({ phase: "local" });
-    const [conversationScope, setConversationScope] = useState<string | null>(() => (initialConversationSnapshot ? activeConversationScope : null));
+    const [conversationScope, setConversationScope] = useState<string | null>(() => (initialHomeState.hasSnapshot ? activeConversationScope : null));
     const [mode, setMode] = useState<CreationMode>(() => (workspaceTeamId ? "text" : initialComposerPreferences.mode || defaultCreationMode));
     const [prompt, setPrompt] = useState("");
     const [attachments, setAttachments] = useState<CreationAttachment[]>([]);
@@ -502,14 +527,49 @@ export default function CreatePage() {
         setConversationStorageReady(false);
         setConversationStorageError("");
         setHydrated(false);
+        hasInitializedActiveRef.current = false;
         const display = (items: CreationConversation[]) => {
             if (!active()) return;
-            const next = items.length ? items.map((item) => ({ ...item, messages: item.messages.map(restoreHistoryMedia) })) : [newConversation()];
+            const loaded = items.length ? items.map((item) => ({ ...item, messages: item.messages.map(restoreHistoryMedia) })) : [newConversation()];
+            const requestedConversation = searchParamsRef.current.get("conversation");
+            let next = loaded;
+            let nextActiveId = loaded[0].id;
+
+            if (!hasInitializedActiveRef.current) {
+                hasInitializedActiveRef.current = true;
+                if (requestedConversation && requestedConversation !== "new" && loaded.some((item) => item.id === requestedConversation)) {
+                    nextActiveId = requestedConversation;
+                } else if (!workspaceTeamId) {
+                    const existingEmpty = loaded.find((item) => item.messages.length === 0);
+                    const currentEmpty = conversationsRef.current.find((item) => item.id === activeIdRef.current && item.messages.length === 0);
+                    if (existingEmpty) {
+                        nextActiveId = existingEmpty.id;
+                    } else {
+                        const draft = currentEmpty || newConversation();
+                        next = [draft, ...loaded];
+                        nextActiveId = draft.id;
+                    }
+                } else {
+                    nextActiveId = loaded.some((item) => item.id === activeIdRef.current) ? activeIdRef.current : loaded[0].id;
+                }
+            } else {
+                const currentActive = conversationsRef.current.find((item) => item.id === activeIdRef.current);
+                if (currentActive && loaded.some((item) => item.id === currentActive.id)) {
+                    nextActiveId = currentActive.id;
+                } else if (currentActive && currentActive.messages.length === 0) {
+                    next = [currentActive, ...loaded];
+                    nextActiveId = currentActive.id;
+                } else {
+                    nextActiveId = loaded[0].id;
+                }
+            }
+
             remoteHistorySnapshots.current.add(next);
             conversationsRef.current = next;
             writeCreationConversationSnapshot(scope, next);
             setConversations(next);
-            setActiveId((current) => (next.some((item) => item.id === current) ? current : next[0].id));
+            activeIdRef.current = nextActiveId;
+            setActiveId(nextActiveId);
             setConversationScope(scope);
         };
         const session = new CreationHistorySync({
@@ -1309,6 +1369,9 @@ export default function CreatePage() {
             updatedAt: new Date().toISOString(),
             messages: [...conversation.messages, userMessage, assistantMessage],
         }));
+        if (!searchParamsRef.current.get("conversation")) {
+            selectConversationRouteRef.current(originConversationId);
+        }
         setPrompt("");
         setAttachments([]);
         setDraftReferences([]);
@@ -1526,15 +1589,35 @@ export default function CreatePage() {
 
     const startNewConversation = () => {
         if (busy || openingCanvas || !conversationStorageReady) return activeId;
-        const next = newConversation();
+        setSurface("generate");
         setAgentMode(false);
+        setHistoryOpen(false);
+        setLaunchpadCondensed(false);
+        const currentActive = conversationsRef.current.find((item) => item.id === activeIdRef.current);
+        if (currentActive && currentActive.messages.length === 0) {
+            setPrompt("");
+            setAttachments([]);
+            setDraftReferences([]);
+            return currentActive.id;
+        }
+        const reusableEmpty = conversationsRef.current.find((item) => item.messages.length === 0);
+        if (reusableEmpty) {
+            followLatestMessageRef.current = true;
+            activeIdRef.current = reusableEmpty.id;
+            setActiveId(reusableEmpty.id);
+            setPrompt("");
+            setAttachments([]);
+            setDraftReferences([]);
+            return reusableEmpty.id;
+        }
+        const next = newConversation();
         followLatestMessageRef.current = true;
         setConversations((current) => [next, ...current]);
+        activeIdRef.current = next.id;
         setActiveId(next.id);
         setPrompt("");
         setAttachments([]);
         setDraftReferences([]);
-        setHistoryOpen(false);
         return next.id;
     };
 
@@ -1605,6 +1688,71 @@ export default function CreatePage() {
         },
         onNew: startNewConversation,
     });
+    selectConversationRouteRef.current = selectConversationRoute;
+
+    const returnToHome = useCallback(() => {
+        setSurface("generate");
+        setAgentMode(false);
+        setHistoryOpen(false);
+        setLaunchpadCondensed(false);
+        if (!busy && !openingCanvas) {
+            const currentList = conversationsRef.current;
+            const currentActive = currentList.find((item) => item.id === activeIdRef.current);
+            if (!currentActive || currentActive.messages.length > 0) {
+                const reusableEmpty = currentList.find((item) => item.messages.length === 0);
+                if (reusableEmpty) {
+                    activeIdRef.current = reusableEmpty.id;
+                    setActiveId(reusableEmpty.id);
+                } else {
+                    const fresh = newConversation();
+                    const nextList = [fresh, ...currentList];
+                    remoteHistorySnapshots.current.add(nextList);
+                    conversationsRef.current = nextList;
+                    setConversations(nextList);
+                    activeIdRef.current = fresh.id;
+                    setActiveId(fresh.id);
+                }
+                followLatestMessageRef.current = true;
+                setPrompt("");
+                setAttachments([]);
+                setDraftReferences([]);
+            }
+            if (searchParamsRef.current.has("conversation")) {
+                selectConversationRouteRef.current("");
+            }
+        }
+        window.requestAnimationFrame(() => {
+            threadScrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
+        });
+    }, [busy, openingCanvas]);
+
+    const lastHomeResetRef = useRef<number | null>(null);
+    const homeResetToken = (location.state as WorkspaceHomeRouteState | null)?.homeReset ?? null;
+    useEffect(() => {
+        if (!homeResetToken || lastHomeResetRef.current === homeResetToken) return;
+        lastHomeResetRef.current = homeResetToken;
+        returnToHome();
+    }, [homeResetToken, returnToHome]);
+
+    useEffect(() => {
+        const handleHomeReset = () => returnToHome();
+        window.addEventListener(WORKSPACE_HOME_RESET_EVENT, handleHomeReset);
+        return () => window.removeEventListener(WORKSPACE_HOME_RESET_EVENT, handleHomeReset);
+    }, [returnToHome]);
+
+    const hadConversationParamRef = useRef(Boolean(searchParams.get("conversation")));
+    useEffect(() => {
+        const currentParam = searchParams.get("conversation");
+        if (currentParam) {
+            hadConversationParamRef.current = true;
+            return;
+        }
+        if (hadConversationParamRef.current) {
+            hadConversationParamRef.current = false;
+            returnToHome();
+        }
+    }, [searchParams, returnToHome]);
+
     const startNewConversationFromHistory = () => selectConversationRoute(startNewConversation());
     const selectConversationFromHistory = (conversation: CreationConversation) => {
         if (busy || openingCanvas || !conversationStorageReady) return;

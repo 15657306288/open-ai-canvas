@@ -7,7 +7,7 @@ import { listTeams } from "@/services/api/teams";
 import { useUserStore } from "@/stores/use-user-store";
 import { openSpaceDirectory } from "./team-space-directory";
 
-export function TeamSpaceSwitcher({ collapsed, onNavigate }: { collapsed: boolean; onNavigate: () => void }) {
+export function TeamSpaceSwitcher({ collapsed = false, compact = false, onNavigate }: { collapsed?: boolean; compact?: boolean; onNavigate: () => void }) {
     const userId = useUserStore((state) => state.user?.id || "");
     const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
     const { pathname } = useLocation();
@@ -16,7 +16,25 @@ export function TeamSpaceSwitcher({ collapsed, onNavigate }: { collapsed: boolea
     const list = useQuery({ queryKey: teamKeys.list(userId), queryFn: ({ signal }) => listTeams(signal), enabled: Boolean(userId && teamId) && !creditsEnabled, staleTime: 15_000 });
     const team = creditsEnabled ? !overview.isError && overview.data?.spaces.find((space) => space.teamId === teamId) : !list.isError && list.data?.find((space) => space.id === teamId);
     const label = teamId ? (team && team.name) || "团队空间" : "个人空间";
+    const title = team && team.parentName ? `切换空间：${team.parentName} / ${label}` : `切换空间：${label}`;
     const Icon = teamId ? UsersRound : UserRound;
+    if (compact) {
+        return (
+            <button
+                type="button"
+                className="product-icon-button app-workspace-space-trigger"
+                aria-label={`切换空间：${label}`}
+                aria-haspopup="dialog"
+                title={title}
+                onClick={() => {
+                    onNavigate();
+                    openSpaceDirectory();
+                }}
+            >
+                <Icon aria-hidden />
+            </button>
+        );
+    }
     return (
         <button
             type="button"

@@ -23,3 +23,19 @@ export function isSpatialWorkbenchPath(pathname: string) {
     const canvasEditor = /^\/canvas\/[^/]+(?:\/|$)/.test(workspacePagePath(pathname));
     return !canvasEditor && !pathname.startsWith("/admin");
 }
+
+export const WORKSPACE_HOME_RESET_EVENT = "workspace:home-reset";
+
+export type WorkspaceHomeRouteState = {
+    homeReset?: number;
+};
+
+export function createWorkspaceHomeState(): WorkspaceHomeRouteState {
+    return { homeReset: Date.now() };
+}
+
+export function dispatchWorkspaceHomeReset() {
+    if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event(WORKSPACE_HOME_RESET_EVENT));
+    }
+}

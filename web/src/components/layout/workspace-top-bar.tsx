@@ -17,6 +17,7 @@ import { useWalletBalance } from "@/hooks/use-wallet-balance";
 import { useSpaceCreditOverview } from "@/hooks/use-space-credit-overview";
 import { openWorkspaceWallet } from "@/lib/workspace-wallet";
 import { workspacePageTitleKey } from "@/lib/workspace-page-title";
+import { createWorkspaceHomeState, dispatchWorkspaceHomeReset } from "@/lib/workspace-routes";
 import { teamCredits, teamIdFromPath } from "@/lib/team-query-keys";
 import { openTeamInvitations } from "./team-invitation-center";
 import { openSpaceDirectory } from "./team-space-directory";
@@ -51,7 +52,13 @@ export function WorkspaceTopBar({ sidebarOpen, onToggleSidebar }: { sidebarOpen:
                 {sidebarOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
             </button>
             <nav className="app-workspace-topbar-breadcrumb" aria-label={t("shell.breadcrumb")}>
-                <Link to="/" className="font-medium text-foreground/65 transition-colors hover:text-foreground">
+                <Link
+                    to="/"
+                    state={createWorkspaceHomeState()}
+                    onClick={dispatchWorkspaceHomeReset}
+                    title={t("shell.brandHome", { brand: brandName })}
+                    className="font-medium text-foreground/65 transition-colors hover:text-foreground"
+                >
                     {brandName}
                 </Link>
                 <ChevronRight aria-hidden />

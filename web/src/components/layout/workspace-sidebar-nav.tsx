@@ -27,6 +27,7 @@ import { trackSiteTrafficAction } from "@/services/site-traffic";
 import { WorkspaceSidebarHistory } from "./workspace-sidebar-history";
 import { TeamSpaceSwitcher } from "./team-space-switcher";
 import { teamIdFromPath } from "@/lib/team-query-keys";
+import { createWorkspaceHomeState, dispatchWorkspaceHomeReset } from "@/lib/workspace-routes";
 import "./workspace-sidebar-history.css";
 
 export type WorkspaceNavItem = {
@@ -68,7 +69,6 @@ function buildNav(features: FeatureAvailability, t: TFunction, canUseSkills: boo
             items: [
                 { ...toolItem("create", "/", t), id: "home", title: t("nav.sidebar.home") },
                 { id: "ai-video-templates", title: "视频模板", icon: Film, to: "/ai-video-templates" },
-                { id: "inspirations", title: "灵感广场", icon: Sparkles, to: "/inspirations" },
                 { ...toolItem("assets", "/assets", t), title: t("nav.sidebar.assets") },
                 { ...toolItem("canvas", "/canvas", t), title: t("nav.sidebar.canvas") },
                 ...(features.teamsEnabled ? [{ id: "teams", title: "公司与团队", icon: Users, to: "/teams" }] : []),
@@ -79,6 +79,7 @@ function buildNav(features: FeatureAvailability, t: TFunction, canUseSkills: boo
         {
             heading: t("nav.sidebar.headingTools"),
             items: [
+                { id: "inspirations", title: "灵感广场", icon: Sparkles, to: "/inspirations" },
                 ...(features.imageWorkbenchEnabled ? [{ id: "toolbox-image", title: t("nav.sidebar.toolboxImage"), icon: ImageIcon, to: "/toolbox/image" }] : []),
                 ...(features.videoWorkbenchEnabled ? [{ id: "toolbox-video", title: t("nav.sidebar.toolboxVideo"), icon: Video, to: "/toolbox/video" }] : []),
                 ...(canUseSkills ? [{ ...toolItem("skills", "/skills", t), title: t("nav.sidebar.skills") }] : []),
@@ -162,14 +163,21 @@ function WorkspaceSwitcher({ collapsed, onNavigate, onExpand, onCollapse }: { co
     );
     return (
         <div className={cn("app-workspace-sidebar-brand-row relative shrink-0", collapsed && "is-collapsed")}>
-            {user && teamsEnabled ? (
-                <TeamSpaceSwitcher collapsed={collapsed} onNavigate={onNavigate} />
-            ) : (
-                <Link to="/" onClick={onNavigate} className="app-workspace-sidebar-brand-button group" aria-label={t("shell.brandHome", { brand: appearance.brandName })}>
-                    {mark}
-                    {!collapsed ? <span className="app-workspace-brand-wordmark truncate">{appearance.brandName}</span> : null}
-                </Link>
-            )}
+            <Link
+                to="/"
+                state={createWorkspaceHomeState()}
+                onClick={() => {
+                    dispatchWorkspaceHomeReset();
+                    onNavigate();
+                }}
+                className="app-workspace-sidebar-brand-button group"
+                aria-label={t("shell.brandHome", { brand: appearance.brandName })}
+                title={t("shell.brandHome", { brand: appearance.brandName })}
+            >
+                {mark}
+                {!collapsed ? <span className="app-workspace-brand-wordmark truncate">{appearance.brandName}</span> : null}
+            </Link>
+            {!collapsed && user && teamsEnabled ? <TeamSpaceSwitcher compact onNavigate={onNavigate} /> : null}
             <button
                 type="button"
                 className="product-icon-button app-workspace-brand-toggle"
@@ -255,19 +263,24 @@ function NavItem({
             setIsOpen((open) => !open);
             return;
         }
-        if (item.to === "/" || item.to === "/create") trackSiteTrafficAction("open_create");
+        if (item.to === "/" || item.to === "/create") {
+            trackSiteTrafficAction("open_create");
+            dispatchWorkspaceHomeReset();
+        }
         if (item.to === "/ecommerce") trackSiteTrafficAction("open_ecommerce");
         onSelect(item.id);
     };
 
     // 局部 const：闭包内 TS 保留窄化，供 preload 回调使用。
     const linkTo = item.to;
+    const linkState = linkTo === "/" || linkTo === "/create" ? createWorkspaceHomeState() : undefined;
 
     return (
         <div className="flex w-full flex-col">
             {linkTo ? (
                 <Link
                     to={linkTo}
+                    state={linkState}
                     viewTransition
                     aria-current={isActive ? "page" : undefined}
                     className={rowClassName}

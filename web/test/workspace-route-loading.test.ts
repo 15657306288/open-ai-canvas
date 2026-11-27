@@ -77,6 +77,13 @@ describe("workspace route loading", () => {
         expect(navigation).toContain('{ ...toolItem("create", "/", t), id: "home", title: t("nav.sidebar.home") }');
         expect(navigation).toContain('{ id: "ai-video-templates", title: "视频模板", icon: Film, to: "/ai-video-templates" }');
         expect(navigation).toContain('{ id: "inspirations", title: "灵感广场", icon: Sparkles, to: "/inspirations" }');
+        // 灵感广场位于「资源与工具」分组下，点击品牌「小影」始终重置回首页。
+        const toolsHeadingPos = navigation.indexOf('heading: t("nav.sidebar.headingTools")');
+        const inspirationsPos = navigation.indexOf('{ id: "inspirations", title: "灵感广场", icon: Sparkles, to: "/inspirations" }');
+        expect(toolsHeadingPos).toBeGreaterThan(-1);
+        expect(inspirationsPos).toBeGreaterThan(toolsHeadingPos);
+        expect(navigation).toContain("dispatchWorkspaceHomeReset()");
+        expect(source("../src/components/layout/workspace-top-bar.tsx")).toContain("dispatchWorkspaceHomeReset");
     });
 
     test("preloads canvas detail and paints opening feedback before navigation", () => {
