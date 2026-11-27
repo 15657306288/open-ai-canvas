@@ -107,6 +107,7 @@ import { creationVideoConfig, creationVideoSettings } from "./creation-generatio
 import { trackSiteTrafficAction } from "@/services/site-traffic";
 
 const AssetLibraryPickerModal = lazy(() => import("@/components/assets/asset-library-picker-modal").then((module) => ({ default: module.AssetLibraryPickerModal })));
+const HomeTVShowSection = lazy(() => import("@/pages/home/tv-show-section"));
 const InspirationHall = lazy(() => import("@/pages/inspirations"));
 const loadCreationRuntime = () => import("./creation-runtime");
 type CreationRuntime = Awaited<ReturnType<typeof loadCreationRuntime>>;
@@ -1952,6 +1953,11 @@ export default function CreatePage() {
                             </section>
                             {!workspaceTeamId && <PersonalSpaceCreditOverview />}
                             <CreationRecentCanvases onRequireLogin={() => openAuth()} />
+                            {!workspaceTeamId && (
+                                <Suspense fallback={null}>
+                                    <HomeTVShowSection />
+                                </Suspense>
+                            )}
                             <Suspense
                                 fallback={
                                     <div className="creation-hall-loading" role="status">

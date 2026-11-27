@@ -27,11 +27,10 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     useWorkspaceDocumentTitle();
 
     const pagePath = workspacePagePath(pathname);
-    const isHomeRoute = pathname === "/";
-    const hideChrome = isHomeRoute || pathname.startsWith("/admin") || /^\/canvas\/[^/]+/.test(pagePath);
+    const hideChrome = pathname.startsWith("/admin") || /^\/canvas\/[^/]+/.test(pagePath);
     const showGlobalTopBar = !hideChrome;
     const spatialWorkbench = isSpatialWorkbenchPath(pathname);
-    const creationWorkspace = pagePath === "/create";
+    const creationWorkspace = pagePath === "/" || pagePath === "/create";
     const teamWorkspace = pathname.startsWith("/teams/");
 
     const isMobileViewport = () => window.innerWidth < 1024;
