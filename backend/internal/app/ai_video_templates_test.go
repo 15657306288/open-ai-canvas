@@ -2,6 +2,9 @@ package app
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -141,10 +144,22 @@ func TestEnsureBuiltinAIVideoTemplatesIdempotentAndNoPriceCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 18 {
-		t.Fatalf("seeded template count = %d, want 18", len(rows))
+	if len(rows) != 71 {
+		t.Fatalf("seeded template count = %d, want 71", len(rows))
 	}
 
+	validCategories := map[string]bool{
+		"ecommerce": true,
+		"beauty":    true,
+		"fashion":   true,
+		"food":      true,
+		"tech":      true,
+		"creative":  true,
+		"lifestyle": true,
+		"holiday":   true,
+		"portrait":  true,
+		"pet":       true,
+	}
 	requiredCategories := map[string]bool{
 		"ecommerce": false,
 		"beauty":    false,
@@ -154,24 +169,85 @@ func TestEnsureBuiltinAIVideoTemplatesIdempotentAndNoPriceCopy(t *testing.T) {
 		"creative":  false,
 		"lifestyle": false,
 		"holiday":   false,
+		"portrait":  false,
+		"pet":       false,
 	}
 	forbiddenTokens := []string{
-		"free to try", "free trial", "pricing", "price", "cost", "usd", "$", "¥",
+		"$", "¥", "￥",
 		"免费", "省积分", "更省", "便宜", "低价", "划算", "订阅", "byok",
+		"价格", "定价", "售价", "收费", "积分", "余额", "套餐", "会员", "优惠", "折扣",
+	}
+	forbiddenPatterns := []*regexp.Regexp{
+		regexp.MustCompile(`\bfree to try\b`),
+		regexp.MustCompile(`\bfree trial\b`),
+		regexp.MustCompile(`\bpricing\b`),
+		regexp.MustCompile(`\bprice\b`),
+		regexp.MustCompile(`\bcost(?:s|ing)?\b`),
+		regexp.MustCompile(`\busd\b`),
+		regexp.MustCompile(`\bcny\b`),
+		regexp.MustCompile(`\brmb\b`),
+		regexp.MustCompile(`\d+\s*(?:元|块)`),
 	}
 
+	webPublicDir := filepath.Join("..", "..", "..", "web", "public")
+	assertPublicAsset := func(slug, label, urlPath string) {
+		t.Helper()
+		if !strings.HasPrefix(urlPath, "/ai-video-templates/") {
+			t.Fatalf("template %s %s has unexpected media path: %q", slug, label, urlPath)
+		}
+		rel := strings.TrimPrefix(urlPath, "/")
+		fullPath := filepath.Join(webPublicDir, filepath.FromSlash(rel))
+		info, statErr := os.Stat(fullPath)
+		if statErr != nil {
+			t.Fatalf("template %s %s file missing on disk (%s): %v", slug, label, fullPath, statErr)
+		}
+		if info.IsDir() || info.Size() == 0 {
+			t.Fatalf("template %s %s file invalid or empty: %s", slug, label, fullPath)
+		}
+	}
+
+	seenSlugs := make(map[string]bool, len(rows))
 	for _, row := range rows {
+		if seenSlugs[row.Slug] {
+			t.Fatalf("duplicate seeded template slug %q", row.Slug)
+		}
+		seenSlugs[row.Slug] = true
+
 		decoded := decodeAIVideoTemplateRow(row)
+		if len(decoded.Categories) == 0 {
+			t.Fatalf("template %s has empty categories", row.Slug)
+		}
 		for _, cat := range decoded.Categories {
+			if !validCategories[cat] {
+				t.Fatalf("template %s has invalid category %q", row.Slug, cat)
+			}
 			if _, ok := requiredCategories[cat]; ok {
 				requiredCategories[cat] = true
 			}
 		}
-		if !strings.HasPrefix(row.CoverURL, "/ai-video-templates/") || !strings.HasPrefix(row.PreviewURL, "/ai-video-templates/") {
-			t.Fatalf("template %s has unexpected media path: cover=%q preview=%q", row.Slug, row.CoverURL, row.PreviewURL)
+
+		if _, repErr := normalizeAIVideoTemplateReplacement(row.ReplacementDefault, ""); repErr != nil {
+			t.Fatalf("template %s has invalid replacementDefault %q: %v", row.Slug, row.ReplacementDefault, repErr)
 		}
+		for _, choice := range decoded.ReplacementChoices {
+			if _, repErr := normalizeAIVideoTemplateReplacement(choice, ""); repErr != nil {
+				t.Fatalf("template %s has invalid replacementChoice %q: %v", row.Slug, choice, repErr)
+			}
+		}
+
+		assertPublicAsset(row.Slug, "coverUrl", row.CoverURL)
+		assertPublicAsset(row.Slug, "previewUrl", row.PreviewURL)
 		if len(decoded.Clips) == 0 || len(decoded.Slots) == 0 || len(decoded.Options) == 0 || decoded.Prompt == nil {
 			t.Fatalf("template %s missing clips/slots/options/prompt", row.Slug)
+		}
+		for _, clip := range decoded.Clips {
+			assertPublicAsset(row.Slug, "clip("+clip.ID+").coverUrl", clip.CoverURL)
+			assertPublicAsset(row.Slug, "clip("+clip.ID+").previewUrl", clip.PreviewURL)
+			assertPublicAsset(row.Slug, "clip("+clip.ID+").fullUrl", clip.FullURL)
+		}
+
+		if row.Attribution != builtinRefVidAttribution || row.AttributionURL != "https://refvid.com/"+row.Slug {
+			t.Fatalf("template %s unexpected attribution: %q / %q", row.Slug, row.Attribution, row.AttributionURL)
 		}
 		if _, ok := decoded.Content["zh-CN"]; !ok {
 			t.Fatalf("template %s missing zh-CN content", row.Slug)
@@ -179,10 +255,15 @@ func TestEnsureBuiltinAIVideoTemplatesIdempotentAndNoPriceCopy(t *testing.T) {
 		if _, ok := decoded.Content["en-US"]; !ok {
 			t.Fatalf("template %s missing en-US content", row.Slug)
 		}
-		blob := strings.ToLower(row.Title + " " + row.Headline + " " + row.PromptJSON + " " + row.ContentJSON)
+		blob := strings.ToLower(row.Title + " " + row.Headline + " " + decoded.Prompt.Text + " " + decoded.Prompt.DisplayText + " " + row.ContentJSON)
 		for _, bad := range forbiddenTokens {
 			if strings.Contains(blob, bad) {
 				t.Fatalf("template %s contains forbidden price/cost token %q", row.Slug, bad)
+			}
+		}
+		for _, pat := range forbiddenPatterns {
+			if match := pat.FindString(blob); match != "" {
+				t.Fatalf("template %s matches forbidden price/cost pattern %q (matched %q)", row.Slug, pat.String(), match)
 			}
 		}
 	}
@@ -198,6 +279,11 @@ func TestEnsureBuiltinAIVideoTemplatesIdempotentAndNoPriceCopy(t *testing.T) {
 		for _, bad := range forbiddenTokens {
 			if strings.Contains(text, bad) {
 				t.Fatalf("directory copy (%s) contains forbidden token %q", locale, bad)
+			}
+		}
+		for _, pat := range forbiddenPatterns {
+			if match := pat.FindString(text); match != "" {
+				t.Fatalf("directory copy (%s) matches forbidden pattern %q (matched %q)", locale, pat.String(), match)
 			}
 		}
 	}
@@ -256,8 +342,24 @@ func TestListAIVideoTemplatesFilteringSortingPagination(t *testing.T) {
 		t.Fatalf("unexpected en-US directory copy: %+v", enPage.Directory)
 	}
 
+	// Portrait & pet category filters
+	portraitPage, err := svc.ListAIVideoTemplates(AIVideoTemplateListFilter{Category: "portrait", Locale: "zh-CN", Limit: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if portraitPage.Total < 15 || len(portraitPage.Items) != portraitPage.Total {
+		t.Fatalf("portrait filter = total %d items %d, want >= 15", portraitPage.Total, len(portraitPage.Items))
+	}
+	petPage, err := svc.ListAIVideoTemplates(AIVideoTemplateListFilter{Category: "pet", Locale: "zh-CN", Limit: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if petPage.Total != 14 || len(petPage.Items) != 14 {
+		t.Fatalf("pet filter = total %d items %d, want 14", petPage.Total, len(petPage.Items))
+	}
+
 	// Sort by plays descending
-	playsPage, err := svc.ListAIVideoTemplates(AIVideoTemplateListFilter{Sort: "plays", Limit: 18})
+	playsPage, err := svc.ListAIVideoTemplates(AIVideoTemplateListFilter{Sort: "plays", Limit: 60})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +378,7 @@ func TestListAIVideoTemplatesFilteringSortingPagination(t *testing.T) {
 		t.Fatal("expected non-empty today period results")
 	}
 
-	// Pagination across all 18 items
+	// Pagination across all 71 items
 	seen := map[string]bool{}
 	cursor := ""
 	pages := 0
@@ -297,8 +399,8 @@ func TestListAIVideoTemplatesFilteringSortingPagination(t *testing.T) {
 		}
 		cursor = page.NextCursor
 	}
-	if len(seen) != 18 || pages != 4 {
-		t.Fatalf("paginated total = %d in %d pages, want 18 in 4 pages", len(seen), pages)
+	if len(seen) != 71 || pages != 15 {
+		t.Fatalf("paginated total = %d in %d pages, want 71 in 15 pages", len(seen), pages)
 	}
 
 	// Disabled template hidden from public listing

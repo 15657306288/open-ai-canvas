@@ -54,6 +54,7 @@ const ResponseInterceptionSettingsPage = lazyAdminPage(() => import("@/pages/adm
 const ThirdPartySettingsPage = lazyAdminPage(() => import("@/pages/admin/settings/libtv-settings-page"));
 const WorkbenchToolsPage = lazyAdminPage(() => import("@/pages/admin/workbench-tools/workbench-tools-page"));
 const AdminAIVideoTemplatesPage = lazyAdminPage(() => import("@/pages/admin/ai-video-templates-page"));
+const AdminHomeWorksPage = lazyAdminPage(() => import("@/pages/admin/home-works-page"));
 const PoseLibraryAdminPage = lazyAdminPage(() => import("@/pages/admin/pose-library/pose-library-page"));
 const SystemUpdatePage = lazyAdminPage(() => import("@/pages/admin/settings/system-update-page"));
 const SystemPerformancePage = lazyAdminPage(() => import("@/pages/admin/settings/system-performance-page"));
@@ -323,6 +324,7 @@ const routes: RouteObject[] = [
                     { path: "mcp", element: <AdminMCPPage /> },
                     { path: "workbench-tools", element: <WorkbenchToolsPage /> },
                     { path: "ai-video-templates", element: <AdminAIVideoTemplatesPage /> },
+                    { path: "home-works", element: <AdminHomeWorksPage /> },
                     { path: "pose-library", element: <PoseLibraryAdminPage /> },
                     { path: "skills", element: <AdminSkillsPage /> },
                     { path: "skills/:skillId/edit", element: <AdminSkillWorkbenchPage /> },

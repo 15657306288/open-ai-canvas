@@ -128,6 +128,7 @@ const adminNavigation: AdminNavigationGroup[] = [
         label: "创作与扩展",
         items: [
             { path: "/admin/workbench-tools", keywords: "工作台 工具 首页", label: "工作台工具", shortLabel: "工具", icon: <Shapes className="size-4" /> },
+            { path: "/admin/home-works", keywords: "首页 精选 TV Show 画布 作品 home works", label: "首页精选作品", shortLabel: "精选", icon: <Sparkles className="size-4" /> },
             { path: "/admin/ai-video-templates", keywords: "AI 视频 模板 同款 template", label: "AI 视频模板", shortLabel: "视模", icon: <Film className="size-4" /> },
             { path: "/admin/prompt-templates", keywords: "提示词 模板 分镜 prompt", label: "提示词模板", shortLabel: "模板", icon: <MessageSquareText className="size-4" /> },
             { path: "/admin/pose-library", keywords: "姿势 动作 pose", label: "姿势库", shortLabel: "姿势", icon: <PersonStanding className="size-4" /> },
