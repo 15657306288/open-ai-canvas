@@ -5,7 +5,7 @@ import { App, Button, Spin } from "antd";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { History, Maximize2, PenLine } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 
 import type { AssetLibraryPickerItem } from "@/components/assets/asset-library-picker-modal";
@@ -57,10 +57,13 @@ import {
     type CreationReference,
 } from "./creation-references";
 import {
+    creationAttachmentFromAsset,
     creationAttachmentFromAudio,
+    creationAttachmentFromAudioAsset,
     creationAttachmentFromDocument,
     creationAttachmentFromImage,
     creationAttachmentFromVideo,
+    creationAttachmentFromVideoAsset,
     creationAttachmentKind,
     creationAudioAsset,
     creationFileAccepted,
@@ -150,6 +153,8 @@ export default function CreatePage() {
     const [agentMode, setAgentMode] = useState(false);
     const { message: toast, modal } = App.useApp();
     const navigate = useNavigate();
+    const [searchParams, setSearchParams] = useSearchParams();
+    const homeHandoffConsumedRef = useRef("");
     const [openingCanvas, setOpeningCanvas] = useState(false);
     const openingCanvasRef = useRef(false);
     const brandName = useAppearanceStore((state) => state.appearance.brandName);
@@ -383,6 +388,66 @@ export default function CreatePage() {
         }
         setComposerPreferencesInitialized(true);
     }, [composerPreferencesHydrated, composerPreferencesInitialized]);
+
+    // 接收首页直发创作框或案例卡片带入的 URL 参数（mode / prompt / 画幅 / 时长 / 资产 ID），消费后立即清掉查询串。
+    useEffect(() => {
+        if (!composerPreferencesInitialized) return;
+        const incomingMode = searchParams.get("mode");
+        const incomingPrompt = searchParams.get("prompt");
+        const incomingAssetIds = searchParams.get("assetIds");
+        if (!incomingMode && !incomingPrompt && !incomingAssetIds) return;
+        const signature = searchParams.toString();
+        if (homeHandoffConsumedRef.current === signature) return;
+        homeHandoffConsumedRef.current = signature;
+
+        if (!workspaceTeamId && (incomingMode === "video" || incomingMode === "image" || incomingMode === "text")) {
+            setMode(incomingMode);
+        }
+        if (incomingPrompt) {
+            setPrompt(incomingPrompt);
+        }
+        const incomingRatio = searchParams.get("ratio") || searchParams.get("size");
+        if (incomingRatio) setRatio(incomingRatio);
+        const incomingResolution = searchParams.get("resolution");
+        if (incomingResolution) setVideoQuality(incomingResolution.replace(/p$/i, ""));
+        const incomingSeconds = searchParams.get("seconds");
+        if (incomingSeconds) setSeconds(incomingSeconds);
+        const incomingQuality = searchParams.get("quality");
+        if (incomingQuality) setQuality(incomingQuality);
+        const incomingCount = searchParams.get("count");
+        if (incomingCount) setCount(incomingCount);
+
+        if (incomingAssetIds) {
+            const ids = incomingAssetIds
+                .split(",")
+                .map((id) => id.trim())
+                .filter(Boolean);
+            if (ids.length) {
+                void loadAssetsForUse(ids)
+                    .then(() => {
+                        const storeAssets = useAssetStore.getState().assets;
+                        const found = ids
+                            .map((id) => storeAssets.find((item) => item.id === id))
+                            .filter((item): item is NonNullable<typeof item> => Boolean(item));
+                        const nextAttachments: CreationAttachment[] = [];
+                        for (const asset of found) {
+                            if (asset.kind === "image") nextAttachments.push(creationAttachmentFromAsset(asset));
+                            else if (asset.kind === "video") nextAttachments.push(creationAttachmentFromVideoAsset(asset));
+                            else if (asset.kind === "audio") nextAttachments.push(creationAttachmentFromAudioAsset(asset));
+                        }
+                        if (nextAttachments.length) setAttachments((current) => [...current, ...nextAttachments]);
+                    })
+                    .catch(() => undefined);
+            }
+        }
+
+        const next = new URLSearchParams(searchParams);
+        for (const key of ["mode", "prompt", "ratio", "resolution", "seconds", "size", "quality", "count", "assetIds"]) {
+            next.delete(key);
+        }
+        setSearchParams(next, { replace: true });
+        window.requestAnimationFrame(() => composerFocusRef.current?.focus());
+    }, [composerPreferencesInitialized, searchParams, setSearchParams]);
 
     useEffect(() => {
         if (!composerPreferencesHydrated || !composerPreferencesInitialized || mode !== "image") return;

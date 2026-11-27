@@ -1,0 +1,1150 @@
+/* =========================================================================
+   Skills Library — LibTV 编辑感升级，完整适配影策浅色/深色主题与 WorkspacePage。
+   ========================================================================= */
+
+.libtv-skills-page {
+    --libtv-bg: var(--user-page-bg, var(--background, #f6f6f8));
+    --libtv-surface: var(--user-surface, #ffffff);
+    --libtv-soft: var(--user-surface-muted, #f1f1f3);
+    --libtv-hover: var(--user-surface-hover, #e8e8ec);
+    --libtv-line: var(--user-border, rgba(25, 25, 30, 0.1));
+    --libtv-line-strong: var(--user-border-strong, rgba(25, 25, 30, 0.18));
+    --libtv-ink: var(--user-ink, #18191b);
+    --libtv-muted: var(--user-ink-muted, #62656d);
+    --libtv-soft-ink: var(--user-ink-soft, #81848d);
+    --libtv-accent: #087f97;
+    --libtv-accent-soft: rgba(8, 127, 151, 0.12);
+    --libtv-focus: rgba(8, 127, 151, 0.45);
+    --libtv-cta-bg: var(--btn-solid-bg, #17171a);
+    --libtv-cta-fg: var(--btn-solid-fg, #ffffff);
+    background: var(--libtv-bg);
+    color: var(--libtv-ink);
+}
+
+.dark .libtv-skills-page,
+[data-theme="dark"] .libtv-skills-page {
+    --libtv-bg: var(--user-page-bg, #121215);
+    --libtv-surface: var(--user-surface, #1b1b1f);
+    --libtv-soft: var(--user-surface-muted, #242429);
+    --libtv-hover: var(--user-surface-hover, #2d2d34);
+    --libtv-line: var(--user-border, rgba(255, 255, 255, 0.09));
+    --libtv-line-strong: var(--user-border-strong, rgba(255, 255, 255, 0.17));
+    --libtv-ink: var(--user-ink, #f3f3f6);
+    --libtv-muted: var(--user-ink-muted, #a7aab3);
+    --libtv-soft-ink: var(--user-ink-soft, #81848f);
+    --libtv-accent: #38bdf8;
+    --libtv-accent-soft: rgba(56, 189, 248, 0.14);
+    --libtv-focus: rgba(56, 189, 248, 0.46);
+    --libtv-cta-bg: #f3f4f6;
+    --libtv-cta-fg: #111214;
+}
+
+.libtv-skills-shell {
+    width: min(1320px, 100%);
+    min-height: 100%;
+    margin: 0 auto;
+    padding: 28px clamp(16px, 3vw, 40px) 56px;
+}
+
+/* ---------- 顶部 Hero 与灵感输入框 ---------- */
+.libtv-skills-hero {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 28px 0 24px;
+    isolation: isolate;
+    scroll-margin-top: 18px;
+}
+
+.libtv-skills-hero::before {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    content: "";
+    background-image: radial-gradient(circle, color-mix(in srgb, var(--libtv-ink) 22%, transparent) 0.8px, transparent 0.9px);
+    background-position: center;
+    background-size: 8px 8px;
+    mask-image: radial-gradient(ellipse 62% 72% at 50% 38%, #000 0%, rgba(0, 0, 0, 0.65) 42%, transparent 80%);
+    opacity: 0.22;
+    pointer-events: none;
+}
+
+.libtv-skills-hero h1 {
+    margin: 0;
+    color: var(--libtv-ink);
+    font-family: "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "PingFang SC", "Microsoft YaHei", serif;
+    font-size: clamp(22px, 2.4vw, 30px);
+    font-weight: 500;
+    line-height: 1.35;
+    text-align: center;
+}
+
+.libtv-skills-hero-sub {
+    margin: 8px 0 0;
+    color: var(--libtv-muted);
+    font-size: 13.5px;
+    line-height: 1.6;
+    text-align: center;
+}
+
+.libtv-idea-composer {
+    position: relative;
+    display: flex;
+    width: min(860px, 100%);
+    min-height: 132px;
+    flex-direction: column;
+    margin-top: 20px;
+    border: 1px solid var(--libtv-line);
+    border-radius: 16px;
+    background: var(--libtv-surface);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.04);
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.libtv-idea-composer:focus-within {
+    border-color: var(--libtv-focus);
+    box-shadow: 0 0 0 3px var(--libtv-accent-soft);
+}
+
+.libtv-selected-skill {
+    position: absolute;
+    z-index: 1;
+    top: 12px;
+    left: 14px;
+    display: inline-flex;
+    max-width: calc(100% - 28px);
+    height: 28px;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid var(--libtv-line-strong);
+    border-radius: 8px;
+    background: var(--libtv-soft);
+    padding: 0 6px 0 9px;
+    color: var(--libtv-ink);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.libtv-selected-skill > svg {
+    width: 13px;
+    height: 13px;
+    flex: none;
+    color: var(--libtv-accent);
+}
+
+.libtv-selected-skill > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.libtv-selected-skill button {
+    display: grid;
+    width: 18px;
+    height: 18px;
+    flex: none;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--libtv-muted);
+    cursor: pointer;
+}
+
+.libtv-selected-skill button:hover {
+    background: var(--libtv-hover);
+    color: var(--libtv-ink);
+}
+
+.libtv-selected-skill button svg {
+    width: 12px;
+    height: 12px;
+}
+
+.libtv-idea-composer textarea {
+    width: 100%;
+    min-height: 78px;
+    flex: 1;
+    resize: none;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    padding: 16px 18px 8px;
+    color: var(--libtv-ink);
+    font: 400 14px/1.6 inherit;
+}
+
+.libtv-idea-composer textarea.has-selected-skill {
+    padding-top: 48px;
+}
+
+.libtv-idea-composer textarea::placeholder {
+    color: var(--libtv-soft-ink);
+}
+
+.libtv-composer-footer {
+    display: flex;
+    min-height: 44px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 0 12px 10px 14px;
+}
+
+.libtv-composer-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.libtv-tool-pill {
+    display: inline-flex;
+    height: 28px;
+    align-items: center;
+    gap: 5px;
+    padding: 0 10px;
+    border: 1px solid var(--libtv-line);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--libtv-muted);
+    font: 500 12px/1 inherit;
+    cursor: pointer;
+    transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.libtv-tool-pill:hover {
+    border-color: var(--libtv-line-strong);
+    background: var(--libtv-soft);
+    color: var(--libtv-ink);
+}
+
+.libtv-tool-pill svg {
+    width: 13px;
+    height: 13px;
+}
+
+.libtv-composer-hint {
+    margin-left: 4px;
+    color: var(--libtv-soft-ink);
+    font-size: 11.5px;
+}
+
+.libtv-composer-submit {
+    display: inline-flex;
+    height: 30px;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--libtv-cta-bg);
+    color: var(--libtv-cta-fg);
+    font: 500 12.5px/1 inherit;
+    cursor: pointer;
+    transition: opacity 150ms ease, transform 150ms ease;
+}
+
+.libtv-composer-submit:hover {
+    opacity: 0.92;
+    transform: translateY(-1px);
+}
+
+.libtv-composer-submit svg {
+    width: 14px;
+    height: 14px;
+}
+
+/* ---------- 3 步「什么是技能」说明条 ---------- */
+.libtv-skill-intro {
+    position: relative;
+    display: grid;
+    min-height: 108px;
+    grid-template-columns: minmax(260px, 1.15fr) minmax(360px, 1fr) 172px;
+    align-items: center;
+    gap: 22px;
+    overflow: hidden;
+    margin-bottom: 18px;
+    border: 1px solid var(--libtv-line);
+    border-radius: 16px;
+    background: linear-gradient(110deg, var(--libtv-surface), var(--libtv-soft));
+    padding: 16px 18px 16px 22px;
+}
+
+.libtv-skill-intro-copy {
+    min-width: 0;
+}
+
+.libtv-skill-intro-copy > span {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid color-mix(in srgb, var(--libtv-accent) 30%, transparent);
+    border-radius: 999px;
+    background: var(--libtv-accent-soft);
+    padding: 3px 9px;
+    color: var(--libtv-accent);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+}
+
+.libtv-skill-intro-copy p {
+    margin: 8px 0 0;
+    color: var(--libtv-muted);
+    font-size: 13px;
+    line-height: 1.65;
+}
+
+.libtv-skill-intro-copy strong {
+    color: var(--libtv-ink);
+    font-weight: 600;
+}
+
+.libtv-skill-intro-steps {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.libtv-skill-intro-steps li {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 4px;
+    border-left: 1px solid var(--libtv-line);
+    padding: 2px 8px 2px 12px;
+}
+
+.libtv-skill-intro-steps b {
+    color: var(--libtv-accent);
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+}
+
+.libtv-skill-intro-steps span {
+    color: var(--libtv-ink);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.libtv-skill-intro > img {
+    display: block;
+    width: 172px;
+    height: 82px;
+    border: 1px solid var(--libtv-line);
+    border-radius: 10px;
+    object-fit: cover;
+}
+
+/* ---------- 平台策展筛选条 ---------- */
+.libtv-curation-wrap {
+    margin-bottom: 14px;
+}
+
+/* ---------- 发现栏：范围标签 + 分类胶囊 + 搜索排序 ---------- */
+.libtv-discovery {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-top: 8px;
+}
+
+.libtv-discovery-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    border-bottom: 1px solid var(--libtv-line);
+    padding-bottom: 10px;
+}
+
+.libtv-scope-tabs {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 20px;
+}
+
+.libtv-scope-tabs button {
+    position: relative;
+    display: inline-flex;
+    height: 32px;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    color: var(--libtv-muted);
+    font: 500 15px/1 inherit;
+    cursor: pointer;
+    transition: color 150ms ease;
+}
+
+.libtv-scope-tabs button svg {
+    width: 15px;
+    height: 15px;
+}
+
+.libtv-scope-tabs button:hover,
+.libtv-scope-tabs button.is-active {
+    color: var(--libtv-ink);
+}
+
+.libtv-scope-tabs button.is-active::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -11px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--libtv-ink);
+}
+
+.libtv-scope-count {
+    display: inline-flex;
+    min-width: 20px;
+    height: 18px;
+    align-items: center;
+    justify-content: center;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--libtv-soft);
+    color: var(--libtv-muted);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+
+.libtv-scope-tabs button.is-active .libtv-scope-count {
+    background: var(--libtv-hover);
+    color: var(--libtv-ink);
+}
+
+.libtv-discovery-meta {
+    color: var(--libtv-soft-ink);
+    font-size: 12.5px;
+}
+
+.libtv-discovery-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.libtv-category-rail {
+    display: flex;
+    min-width: 0;
+    flex: 1 1 360px;
+    align-items: center;
+    gap: 6px;
+}
+
+.libtv-rail-arrow {
+    display: inline-grid;
+    width: 26px;
+    height: 26px;
+    flex: none;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--libtv-line);
+    border-radius: 8px;
+    background: var(--libtv-surface);
+    color: var(--libtv-muted);
+    cursor: pointer;
+}
+
+.libtv-rail-arrow:hover {
+    background: var(--libtv-soft);
+    color: var(--libtv-ink);
+}
+
+.libtv-rail-arrow svg {
+    width: 14px;
+    height: 14px;
+}
+
+.libtv-category-pills {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.libtv-category-pills::-webkit-scrollbar {
+    display: none;
+}
+
+.libtv-pill-btn {
+    display: inline-flex;
+    height: 32px;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+    border: 1px solid var(--libtv-line);
+    border-radius: 8px;
+    background: var(--libtv-surface);
+    padding: 0 12px;
+    color: var(--libtv-muted);
+    font: 500 13px/1 inherit;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+}
+
+.libtv-pill-btn svg {
+    width: 13.5px;
+    height: 13.5px;
+}
+
+.libtv-pill-btn:hover {
+    border-color: var(--libtv-line-strong);
+    color: var(--libtv-ink);
+}
+
+.libtv-pill-btn.is-active {
+    border-color: var(--libtv-ink);
+    background: var(--libtv-cta-bg);
+    color: var(--libtv-cta-fg);
+}
+
+.libtv-pill-count {
+    font-size: 11px;
+    opacity: 0.72;
+    font-variant-numeric: tabular-nums;
+}
+
+.libtv-library-pill-group {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+}
+
+.libtv-library-pill-del {
+    display: inline-grid;
+    width: 24px;
+    height: 24px;
+    place-items: center;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--libtv-soft-ink);
+    cursor: pointer;
+}
+
+.libtv-library-pill-del:hover {
+    background: color-mix(in srgb, var(--destructive, #dc2626) 14%, transparent);
+    color: var(--destructive, #dc2626);
+}
+
+.libtv-library-pill-del svg {
+    width: 13px;
+    height: 13px;
+}
+
+.libtv-search-sort {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.libtv-skill-search {
+    display: flex;
+    width: 240px;
+    height: 32px;
+    align-items: center;
+    gap: 7px;
+    border: 1px solid var(--libtv-line);
+    border-radius: 8px;
+    background: var(--libtv-surface);
+    padding: 0 9px;
+    transition: border-color 150ms ease;
+}
+
+.libtv-skill-search:focus-within {
+    border-color: var(--libtv-focus);
+}
+
+.libtv-skill-search > svg {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    color: var(--libtv-soft-ink);
+}
+
+.libtv-skill-search input {
+    width: 100%;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--libtv-ink);
+    font: 400 13px/1 inherit;
+}
+
+.libtv-skill-search input::placeholder {
+    color: var(--libtv-soft-ink);
+}
+
+.libtv-skill-search button {
+    display: grid;
+    width: 18px;
+    height: 18px;
+    place-items: center;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    color: var(--libtv-muted);
+    cursor: pointer;
+}
+
+.libtv-skill-search button svg {
+    width: 13px;
+    height: 13px;
+}
+
+/* ---------- 16:10 封面技能卡片网格 ---------- */
+.libtv-skill-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(292px, 1fr));
+    gap: 18px;
+    margin-top: 18px;
+}
+
+.libtv-skill-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid var(--libtv-line);
+    border-radius: 16px;
+    background: var(--libtv-surface);
+    animation: libtv-card-enter 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation-delay: calc(var(--libtv-card-index, 0) * 28ms);
+    transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+
+@keyframes libtv-card-enter {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.libtv-skill-card:hover,
+.libtv-skill-card:focus-within {
+    border-color: var(--libtv-line-strong);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.08);
+    transform: translateY(-2px);
+}
+
+.dark .libtv-skill-card:hover,
+.dark .libtv-skill-card:focus-within,
+[data-theme="dark"] .libtv-skill-card:hover,
+[data-theme="dark"] .libtv-skill-card:focus-within {
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.42);
+}
+
+.libtv-skill-card.is-selected {
+    border-color: var(--libtv-accent);
+    box-shadow: 0 0 0 2px var(--libtv-accent-soft);
+}
+
+.libtv-skill-cover {
+    position: relative;
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    cursor: pointer;
+    overflow: hidden;
+    border: 0;
+    background: #1d1e22;
+    padding: 0;
+    text-align: left;
+}
+
+.libtv-skill-cover img,
+.libtv-skill-cover video {
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform 280ms cubic-bezier(0.16, 1, 0.3, 1), opacity 220ms ease;
+}
+
+.libtv-skill-cover video {
+    z-index: 2;
+    opacity: 0;
+}
+
+.libtv-skill-cover video.is-playing {
+    opacity: 1;
+}
+
+.libtv-skill-card:hover .libtv-skill-cover img {
+    transform: scale(1.03);
+}
+
+.libtv-card-art {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    color: rgba(255, 255, 255, 0.92);
+    isolation: isolate;
+}
+
+.libtv-card-art::before,
+.libtv-card-art::after {
+    position: absolute;
+    content: "";
+    pointer-events: none;
+}
+
+.libtv-card-art::before {
+    width: 120px;
+    height: 120px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    border-radius: 50%;
+    transform: translate(56px, -42px);
+}
+
+.libtv-card-art::after {
+    width: 190px;
+    height: 1px;
+    background: rgba(255, 255, 255, 0.3);
+    transform: rotate(-28deg);
+}
+
+.libtv-card-art svg {
+    position: relative;
+    z-index: 1;
+    width: 32px;
+    height: 32px;
+    stroke-width: 1.3;
+}
+
+.libtv-card-art strong {
+    position: absolute;
+    z-index: 1;
+    right: 12px;
+    bottom: 10px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    opacity: 0.85;
+}
+
+.libtv-skill-cover--drama .libtv-card-art {
+    background: linear-gradient(135deg, #35221e, #7a4937 48%, #18181b);
+}
+.libtv-skill-cover--ecommerce .libtv-card-art {
+    background: linear-gradient(135deg, #203528, #5b7c4f 48%, #18221a);
+}
+.libtv-skill-cover--creative .libtv-card-art {
+    background: linear-gradient(135deg, #242138, #745eae 50%, #1d1b28);
+}
+.libtv-skill-cover--social .libtv-card-art {
+    background: linear-gradient(135deg, #18343a, #418188 50%, #152124);
+}
+.libtv-skill-cover--others .libtv-card-art {
+    background: linear-gradient(135deg, #2d261d, #826d45 50%, #1b1917);
+}
+
+.libtv-cover-badges {
+    position: absolute;
+    z-index: 3;
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    pointer-events: none;
+}
+
+.libtv-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 999px;
+    background: rgba(12, 12, 16, 0.64);
+    color: rgba(255, 255, 255, 0.94);
+    font-size: 11px;
+    font-weight: 500;
+    backdrop-filter: blur(8px);
+}
+
+.libtv-badge svg {
+    width: 11px;
+    height: 11px;
+}
+
+.libtv-badge.is-video {
+    background: rgba(8, 127, 151, 0.85);
+}
+
+.libtv-skill-body {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+    padding: 14px 14px 10px;
+}
+
+.libtv-skill-title-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.libtv-skill-title {
+    min-width: 0;
+    flex: 1;
+    cursor: pointer;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    text-align: left;
+}
+
+.libtv-skill-title h3 {
+    overflow: hidden;
+    margin: 0;
+    color: var(--libtv-ink);
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.4;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.libtv-skill-title:hover h3 {
+    color: var(--libtv-accent);
+}
+
+.libtv-skill-purpose {
+    display: -webkit-box;
+    min-height: 36px;
+    margin: 6px 0 0;
+    cursor: pointer;
+    overflow: hidden;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    color: var(--libtv-muted);
+    font-size: 12.5px;
+    line-height: 1.5;
+    text-align: left;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.libtv-skill-io {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 5px;
+    margin-top: 10px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: var(--libtv-soft);
+    color: var(--libtv-muted);
+    font-size: 11.5px;
+    line-height: 1.4;
+}
+
+.libtv-skill-io > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.libtv-skill-io-arrow {
+    flex: none;
+    color: var(--libtv-soft-ink);
+}
+
+.libtv-skill-io-out {
+    flex: 1 1 auto;
+    color: var(--libtv-ink);
+    font-weight: 500;
+}
+
+.libtv-skill-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border-top: 1px solid var(--libtv-line);
+    padding: 10px 14px 12px;
+}
+
+.libtv-skill-stats {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 6px;
+}
+
+.libtv-card-favorite {
+    display: inline-flex;
+    height: 28px;
+    align-items: center;
+    gap: 4px;
+    padding: 0 8px;
+    border: 1px solid var(--libtv-line);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--libtv-muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.libtv-card-favorite:hover {
+    border-color: var(--libtv-line-strong);
+    background: var(--libtv-soft);
+    color: var(--libtv-ink);
+}
+
+.libtv-card-favorite.is-liked {
+    border-color: rgba(244, 63, 94, 0.32);
+    background: rgba(244, 63, 94, 0.08);
+    color: #f43f5e;
+}
+
+.libtv-card-favorite.is-liked svg {
+    fill: currentColor;
+}
+
+.libtv-card-favorite svg {
+    width: 13px;
+    height: 13px;
+}
+
+.libtv-card-guide {
+    display: inline-flex;
+    height: 28px;
+    align-items: center;
+    gap: 4px;
+    padding: 0 8px;
+    border-radius: 8px;
+    color: var(--libtv-muted);
+    font-size: 12px;
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background-color 150ms ease, color 150ms ease;
+}
+
+.libtv-card-guide:hover {
+    background: var(--libtv-soft);
+    color: var(--libtv-ink);
+}
+
+.libtv-card-guide svg {
+    width: 13px;
+    height: 13px;
+}
+
+.libtv-card-right-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.libtv-card-more {
+    display: inline-grid;
+    width: 28px;
+    height: 28px;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--libtv-line);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--libtv-muted);
+    cursor: pointer;
+    transition: background-color 150ms ease, color 150ms ease;
+}
+
+.libtv-card-more:hover {
+    background: var(--libtv-soft);
+    color: var(--libtv-ink);
+}
+
+.libtv-card-more svg {
+    width: 14px;
+    height: 14px;
+}
+
+.libtv-card-use {
+    display: inline-flex;
+    height: 28px;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--libtv-cta-bg);
+    color: var(--libtv-cta-fg);
+    font: 500 12.5px/1 inherit;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: opacity 150ms ease;
+}
+
+.libtv-card-use:hover {
+    opacity: 0.9;
+}
+
+.libtv-card-use.is-selected {
+    background: var(--libtv-accent-soft);
+    color: var(--libtv-accent);
+}
+
+.libtv-card-use:disabled {
+    cursor: wait;
+    opacity: 0.65;
+}
+
+.libtv-card-use svg {
+    width: 13px;
+    height: 13px;
+}
+
+/* ---------- 骨架屏与空状态 ---------- */
+.libtv-skill-skeleton {
+    height: 310px;
+    border-radius: 16px;
+    border: 1px solid var(--libtv-line);
+    background: linear-gradient(100deg, var(--libtv-surface) 20%, var(--libtv-soft) 38%, var(--libtv-surface) 56%);
+    background-size: 220% 100%;
+    animation: libtv-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes libtv-shimmer {
+    to {
+        background-position: -120% 0;
+    }
+}
+
+.libtv-skill-empty {
+    display: flex;
+    min-height: 240px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--libtv-line);
+    border-radius: 16px;
+    margin-top: 18px;
+    background: var(--libtv-surface);
+    padding: 32px;
+    text-align: center;
+}
+
+.libtv-skill-empty > svg {
+    width: 26px;
+    height: 26px;
+    color: var(--libtv-soft-ink);
+}
+
+.libtv-skill-empty h2 {
+    margin: 12px 0 0;
+    color: var(--libtv-ink);
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.libtv-skill-empty p {
+    max-width: 380px;
+    margin: 8px 0 0;
+    color: var(--libtv-muted);
+    font-size: 13px;
+}
+
+.libtv-skill-empty-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 18px;
+}
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 1024px) {
+    .libtv-skill-intro {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 14px;
+    }
+    .libtv-skill-intro > img {
+        display: none;
+    }
+}
+
+@media (max-width: 640px) {
+    .libtv-skills-shell {
+        padding: 14px 12px 40px;
+    }
+    .libtv-skill-intro-steps {
+        grid-template-columns: 1fr;
+        gap: 10px;
+    }
+    .libtv-skill-intro-steps li {
+        border-left: 0;
+        border-top: 1px solid var(--libtv-line);
+        padding: 8px 0 0;
+    }
+    .libtv-skill-search {
+        width: 100%;
+    }
+    .libtv-search-sort {
+        width: 100%;
+    }
+    .libtv-composer-hint {
+        display: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .libtv-skill-card,
+    .libtv-skill-skeleton,
+    .libtv-skill-cover img,
+    .libtv-composer-submit {
+        animation: none;
+        transition: none;
+    }
+}

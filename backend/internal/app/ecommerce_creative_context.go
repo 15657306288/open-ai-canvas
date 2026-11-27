@@ -152,6 +152,10 @@ func (s *Service) ecommerceCreativeContext(req EcommerceCreativeDirectionsReques
 	kind := ecommerceKnowledgeContentType(req)
 	builtin := ecommerceagent.ProductCreativeKnowledge(product, kind)
 	builtin += "\n" + ecommerceagent.MarketingKnowledge(product)
+	visualReference := req.ReferenceMode == "detail" || req.ReferenceMode == "style" || req.ReferenceMode == "layout"
+	if visualReference {
+		builtin = ecommerceagent.ReferencePlanningMethod
+	}
 	industryMatch := ecommercecatalog.ResolveProduct(req.Category, req.ProductName)
 	policy, err := s.ecommerceManagedSkillPolicy()
 	if err != nil {
@@ -162,7 +166,7 @@ func (s *Service) ecommerceCreativeContext(req EcommerceCreativeDirectionsReques
 	} else {
 		builtin += "\n" + ecommercecatalog.Context(industryMatch)
 	}
-	if category == "general" {
+	if category == "general" && !visualReference {
 		// Image-only briefs have no text category yet. Supply the category index to
 		// the same vision task; after observation planning retrieves the exact category.
 		// The shared photography and copy standards above are not repeated per category.

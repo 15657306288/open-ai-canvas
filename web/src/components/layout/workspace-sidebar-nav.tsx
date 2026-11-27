@@ -1,5 +1,5 @@
 import { Popover } from "antd";
-import { ChevronRight, ChevronsUpDown, CircleUserRound, History as HistoryIcon, Image as ImageIcon, PanelLeftClose, PanelLeftOpen, ShoppingBag, Users, Video, Wallet, FileText } from "lucide-react";
+import { ChevronRight, ChevronsUpDown, CircleUserRound, Film, History as HistoryIcon, Home, Image as ImageIcon, PanelLeftClose, PanelLeftOpen, ShoppingBag, Users, Video, Wallet, FileText } from "lucide-react";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
@@ -65,7 +65,9 @@ function buildNav(features: FeatureAvailability, t: TFunction, canUseSkills: boo
     const groups: WorkspaceNavGroup[] = [
         {
             items: [
-                { ...toolItem("create", "/", t), id: "home", title: t("nav.sidebar.home") },
+                { id: "home", title: t("nav.sidebar.home"), icon: Home, to: "/" },
+                { ...toolItem("create", "/create", t), id: "create", title: "快速创作" },
+                { id: "ai-video-templates", title: "视频模板", icon: Film, to: "/ai-video-templates" },
                 { ...toolItem("assets", "/assets", t), title: t("nav.sidebar.assets") },
                 { ...toolItem("canvas", "/canvas", t), title: t("nav.sidebar.canvas") },
                 ...(features.teamsEnabled ? [{ id: "teams", title: "公司与团队", icon: Users, to: "/teams" }] : []),
@@ -352,7 +354,6 @@ export function workspaceNavActiveId(pathname: string, section?: string | null) 
     const segments = pathname.split("/").filter(Boolean);
     if (segments[0] === "toolbox" && segments[1]) return `toolbox-${segments[1]}`;
     const slug = segments[0] || "home";
-    if (slug === "create") return "home";
     return slug === "settings" && section ? `settings:${section}` : slug;
 }
 
@@ -373,8 +374,8 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
                   {
                       items: [
                           ...personalNav.groups[0].items
-                              .filter((item) => item.id === "canvas" || item.id === "assets" || (features.creditsEnabled && item.id === "home"))
-                              .map((item) => ({ ...item, to: `${base}${item.id === "home" ? "/create" : item.to}` })),
+                              .filter((item) => item.id === "canvas" || item.id === "assets" || (features.creditsEnabled && item.id === "create"))
+                              .map((item) => ({ ...item, to: `${base}${item.to}` })),
                           { id: "team-members", title: "成员与邀请", icon: Users, to: `${base}/members` },
                           ...(features.creditsEnabled ? [{ id: "team-wallet", title: "团队积分", icon: Wallet, to: `${base}/wallet` }] : []),
                       ],

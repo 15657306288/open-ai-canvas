@@ -52,6 +52,7 @@ type EcommerceDraft struct {
 	Region                   string                    `json:"region"`
 	ImageType                string                    `json:"imageType"`
 	Count                    int                       `json:"count"`
+	DetailScreenCount        *int                      `json:"detailScreenCount,omitempty"`
 	Language                 string                    `json:"language"`
 	NoText                   bool                      `json:"noText"`
 	AgentModel               string                    `json:"agentModel"`
@@ -358,6 +359,9 @@ func (s *Service) SaveEcommerceProject(userID, id string, req SaveEcommerceProje
 	if err := validateEcommerceCreativeOptions(req.Draft.CreativeOptions); err != nil {
 		return nil, err
 	}
+	if err := validateEcommerceImagePurpose(req.Draft); err != nil {
+		return nil, err
+	}
 	if err := s.validateEcommerceReferenceDraft(userID, &req.Draft, req.Plan != nil); err != nil {
 		return nil, err
 	}
@@ -483,11 +487,14 @@ func (s *Service) SaveEcommerceProject(userID, id string, req SaveEcommerceProje
 		}
 	}
 	if req.Plan != nil && len(req.Plan.Images) > 0 {
-		if err := s.validateEcommercePlan(userID, req.Plan); err != nil {
+		if err := s.validateEcommercePlanWithPurpose(userID, req.Draft.TypeOptions["purpose"], req.Plan); err != nil {
 			return nil, err
 		}
 		if err := s.validateEcommerceReferencePlan(userID, req.Draft, req.Plan); err != nil {
 			return nil, err
+		}
+		if req.Draft.ReferenceMode == "detail" {
+			alignEcommerceDetailBoundaries(req.Plan)
 		}
 		if len(req.Plan.Images) != req.Draft.Count {
 			return nil, BadAuthRequest("策划图片数量与当前设置不一致，请重新策划")
@@ -658,7 +665,22 @@ func validEcommerceReferenceRole(role string) bool {
 	return false
 }
 
+func validateEcommerceImagePurpose(draft EcommerceDraft) error {
+	if draft.TypeOptions["purpose"] == ecommerceagent.PromotionalImagePurpose {
+		switch draft.ImageType {
+		case "single", "set", "detail":
+		default:
+			return BadAuthRequest("当前图片类型不支持宣传图用途")
+		}
+	}
+	return nil
+}
+
 func (s *Service) validateEcommercePlan(userID string, plan *model.EcommercePlan) error {
+	return s.validateEcommercePlanWithPurpose(userID, "", plan)
+}
+
+func (s *Service) validateEcommercePlanWithPurpose(userID, purpose string, plan *model.EcommercePlan) error {
 	if len(plan.InputSignature) > 128000 {
 		return BadAuthRequest("策划参数快照过长")
 	}
@@ -682,7 +704,7 @@ func (s *Service) validateEcommercePlan(userID string, plan *model.EcommercePlan
 			return BadAuthRequest("图片提示词过长")
 		}
 		if image.TaskID == "" {
-			if ecommerceagent.PlatformNoText(image.Platform, image.ImageType, "") && strings.TrimSpace(image.Copy) != "" {
+			if ecommerceagent.PlatformNoText(image.Platform, image.ImageType, purpose) && strings.TrimSpace(image.Copy) != "" {
 				return BadAuthRequest(fmt.Sprintf("第%d张按所选平台采用无新增文字方案，请清空文案后再生成", index+1))
 			}
 			if phrase := ecommerceagent.RestrictedListingPhrase(image.Copy); phrase != "" {

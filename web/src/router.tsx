@@ -53,6 +53,7 @@ const ArkPrivateAssetsSettingsPage = lazyAdminPage(() => import("@/pages/admin/s
 const ResponseInterceptionSettingsPage = lazyAdminPage(() => import("@/pages/admin/settings/response-interception-settings-page"));
 const ThirdPartySettingsPage = lazyAdminPage(() => import("@/pages/admin/settings/libtv-settings-page"));
 const WorkbenchToolsPage = lazyAdminPage(() => import("@/pages/admin/workbench-tools/workbench-tools-page"));
+const AdminAIVideoTemplatesPage = lazyAdminPage(() => import("@/pages/admin/ai-video-templates-page"));
 const PoseLibraryAdminPage = lazyAdminPage(() => import("@/pages/admin/pose-library/pose-library-page"));
 const SystemUpdatePage = lazyAdminPage(() => import("@/pages/admin/settings/system-update-page"));
 const SystemPerformancePage = lazyAdminPage(() => import("@/pages/admin/settings/system-performance-page"));
@@ -68,12 +69,16 @@ const CanvasPage = workspaceRoutePages.canvas;
 const CanvasProjectPage = workspaceRoutePages.canvasProject;
 const SharedCanvasPage = preloadableLazy(() => import("@/pages/canvas/shared"));
 const ArkPortraitResultPage = preloadableLazy(() => import("@/pages/ark-portrait-result"));
+const HomePage = workspaceRoutePages.home;
 const CreatePage = workspaceRoutePages.create;
+const AIVideoTemplatesPage = workspaceRoutePages.aiVideoTemplates;
+const AIVideoTemplateDetailPage = workspaceRoutePages.aiVideoTemplateDetail;
 const EcommercePage = workspaceRoutePages.ecommerce;
 const ImageWorkbenchPage = workspaceRoutePages.imageWorkbench;
 const VideoWorkbenchPage = workspaceRoutePages.videoWorkbench;
 const NotFound = preloadableLazy(() => import("@/pages/not-found"));
 const SkillsPage = workspaceRoutePages.skills;
+const SkillGuidePage = workspaceRoutePages.skillGuide;
 const SkillWorkbenchPage = workspaceRoutePages.skillWorkbench;
 const PluginsPage = workspaceRoutePages.plugins;
 const EagleLibraryPage = workspaceRoutePages.eagleLibrary;
@@ -160,8 +165,11 @@ const routes: RouteObject[] = [
         element: <AuthenticatedWorkspaceLayout />,
         errorElement: <RouteErrorPage />,
         children: [
-            { path: "/", element: deferred(<CreatePage />) },
+            { path: "/", element: deferred(<HomePage />) },
             { path: "/create", element: deferred(<CreatePage />) },
+            { path: "/ai-video-templates", element: deferred(<AIVideoTemplatesPage />) },
+            { path: "/ai-video-templates/category/:category", element: deferred(<AIVideoTemplatesPage />) },
+            { path: "/ai-video-templates/:slug", element: deferred(<AIVideoTemplateDetailPage />) },
             { path: "/ecommerce", element: <RequireAuth>{deferred(<EcommercePage />)}</RequireAuth> },
             {
                 path: "/toolbox/image",
@@ -215,6 +223,7 @@ const routes: RouteObject[] = [
                 ],
             },
             { path: "/skills", element: <RequireAuth>{deferred(<SkillsPage />)}</RequireAuth> },
+            { path: "/skills/guide/:slug", element: deferred(<SkillGuidePage />) },
             { path: "/skills/:skillId/edit", element: <RequireSkillAdmin>{deferred(<SkillWorkbenchPage />)}</RequireSkillAdmin> },
             {
                 path: "/plugins",
@@ -313,6 +322,7 @@ const routes: RouteObject[] = [
                     { path: "official-asset-recommendations", element: <AdminOfficialAssetRecommendationsPage /> },
                     { path: "mcp", element: <AdminMCPPage /> },
                     { path: "workbench-tools", element: <WorkbenchToolsPage /> },
+                    { path: "ai-video-templates", element: <AdminAIVideoTemplatesPage /> },
                     { path: "pose-library", element: <PoseLibraryAdminPage /> },
                     { path: "skills", element: <AdminSkillsPage /> },
                     { path: "skills/:skillId/edit", element: <AdminSkillWorkbenchPage /> },

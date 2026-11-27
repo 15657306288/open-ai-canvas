@@ -4,6 +4,8 @@ import { http } from "@/services/api/request";
 export type EcommerceReferenceRole = "primary" | "detail" | "sku" | "style" | "logo" | "package" | "competitor" | "model";
 export type EcommerceReference = { resourceId: string; role: EcommerceReferenceRole; name?: string; catalogId?: string; width?: number; height?: number };
 export type EcommerceReferenceMode = "product" | "style" | "detail";
+export type EcommerceDraftReferenceMode = EcommerceReferenceMode | "layout";
+export type EcommerceLayoutObservation = { resourceId: string; layout: string; visual: string };
 export type EcommerceReferenceScreen = {
     sourceResourceId: string;
     screenIndex: number;
@@ -12,7 +14,9 @@ export type EcommerceReferenceScreen = {
     content: string;
     layout: string;
     visual: string;
+    productView?: "whole" | "detail" | "supporting" | "none";
     sourceCopy?: string;
+    bottomJoin?: string;
     resourceId?: string;
 };
 export type EcommerceSku = { id: string; name: string; color: string; spec: string; packaging: string; claims: string; price: string; resourceId?: string; count: number };
@@ -51,6 +55,8 @@ export type EcommerceDraft = {
     region: string;
     imageType: string;
     count: number;
+    /** 详情长图按实际屏数生成时为 0，自定义时为所选张数。 */
+    detailScreenCount?: number;
     language: string;
     noText: boolean;
     agentModel: string;
@@ -71,7 +77,7 @@ export type EcommerceDraft = {
     typeOptions?: Record<string, string>;
     creativeOptions?: EcommerceCreativeOptions;
     cloneOptions?: { copyMode: string; ratioMode: string };
-    referenceMode?: EcommerceReferenceMode;
+    referenceMode?: EcommerceDraftReferenceMode;
     directionsTaskId?: string;
     creativeRecommendationId?: string;
     creativeDirectionId?: string;
@@ -105,6 +111,7 @@ export type EcommercePlanImage = {
     resourceId?: string;
     deliveryStatus?: "pending" | "delivered";
     referenceScreen?: EcommerceReferenceScreen;
+    layoutReferenceId?: string;
     sourceDraft?: EcommerceDraft;
     /** Set only on images read from an archived round; edits must patch that round. */
     roundId?: string;
@@ -118,6 +125,7 @@ export type EcommercePlan = {
     images: EcommercePlanImage[];
     inputSignature?: string;
     referenceSummary?: string;
+    referenceObservations?: EcommerceLayoutObservation[];
     previousImages?: EcommercePlanImage[];
 };
 /** Reviewable execution details of a recommended style; absent on older recommendations. */

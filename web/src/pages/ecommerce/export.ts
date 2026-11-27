@@ -9,6 +9,7 @@ import { useAssetStore } from "@/stores/use-asset-store";
 import { loadAssetsForUse } from "@/services/user-data-sync";
 import type { EcommercePlanImage } from "@/services/api/ecommerce";
 import { ecommerceOutputSize } from "./output-size";
+import { paintDetailJoin } from "./detail-seam";
 
 export type EcommerceExportItem = { image: EcommercePlanImage; assetId: string; index: number; resourceId?: string };
 export type EcommerceDownload = { blob: Blob; fileName: string };
@@ -82,6 +83,13 @@ async function imageBlob(assetId: string): Promise<Blob> {
 }
 
 async function composedImageBlob(item: EcommerceExportItem): Promise<Blob> {
+    // Completed task resources are available before an asset-library entry exists.
+    // Export those original pixels, without adding margins or changing their ratio.
+    if (item.resourceId) {
+        const response = await fetch(resourceFileUrl(item.resourceId), { credentials: "include" });
+        if (!response.ok) throw new Error(`读取第 ${item.index + 1} 张图片失败（${response.status}）`);
+        return response.blob();
+    }
     const original = await imageBlob(item.assetId);
     const bitmap = await createImageBitmap(original);
     try {
@@ -141,9 +149,12 @@ export async function exportEcommerceZip(projectName: string, items: EcommerceEx
 
 export async function exportEcommerceLongImage(projectName: string, items: EcommerceExportItem[]) {
     if (!items.length) throw new Error("请先选择已完成的图片");
-    const bitmaps = await Promise.all(items.map(async (item) => createImageBitmap(await composedImageBlob(item))));
+    const bitmaps = await Promise.all(items.map(async (item) => createImageBitmap(!item.resourceId && item.image.imageType === "detail" ? await imageBlob(item.assetId) : await composedImageBlob(item))));
     try {
-        const width = Math.max(...bitmaps.map((image) => image.width));
+        const totalRatio = bitmaps.reduce((sum, image) => sum + image.height / image.width, 0);
+        // Very long sets must remain downloadable: proportionally reduce the whole
+        // strip to the browser's canvas limits, preserving every screen and no gaps.
+        const width = Math.max(1, Math.floor(Math.min(Math.max(...bitmaps.map((image) => image.width)), 16384, (32767 - bitmaps.length) / totalRatio, Math.sqrt(179_000_000 / totalRatio))));
         const height = bitmaps.reduce((sum, image) => sum + Math.round((image.height * width) / image.width), 0);
         if (width > 16384 || height > 32767 || width * height > 180_000_000) throw new Error("长图超出浏览器可靠尺寸，请使用 ZIP 分段导出");
         const canvas = document.createElement("canvas");
@@ -152,9 +163,13 @@ export async function exportEcommerceLongImage(projectName: string, items: Ecomm
         const context = canvas.getContext("2d");
         if (!context) throw new Error("浏览器无法创建长图画布");
         let y = 0;
-        for (const bitmap of bitmaps) {
+        const band = document.createElement("canvas");
+        for (const [index, bitmap] of bitmaps.entries()) {
             const scaledHeight = Math.round((bitmap.height * width) / bitmap.width);
             context.drawImage(bitmap, 0, y, width, scaledHeight);
+            if (index && items[index].image.imageType === "detail" && items[index - 1].image.imageType === "detail" && paintDetailJoin(band, bitmaps[index - 1], bitmap, width)) {
+                context.drawImage(band, 0, y - band.height / 2);
+            }
             y += scaledHeight;
         }
         const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => (value ? resolve(value) : reject(new Error("长图编码失败"))), "image/png"));

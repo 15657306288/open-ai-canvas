@@ -61,20 +61,21 @@ describe("workspace route loading", () => {
         expect(calls).toBe(1);
     });
 
-    test("keeps the creation page at root and preserves the create compatibility route", () => {
+    test("mounts the editorial home page at root while preserving create and template routes", () => {
         const router = source("../src/router.tsx");
         const navigation = source("../src/components/layout/workspace-sidebar-nav.tsx");
 
-        expect(router).toContain('{ path: "/", element: deferred(<CreatePage />) }');
+        expect(router).toContain('{ path: "/", element: deferred(<HomePage />) }');
         expect(router).toContain('{ path: "/create", element: deferred(<CreatePage />) }');
+        expect(router).toContain('{ path: "/ai-video-templates", element: deferred(<AIVideoTemplatesPage />) }');
+        expect(router).toContain('{ path: "/ai-video-templates/:slug", element: deferred(<AIVideoTemplateDetailPage />) }');
+        expect(router).toContain('{ path: "/skills/guide/:slug", element: deferred(<SkillGuidePage />) }');
         expect(router).toContain("<RequireAuth allowAnonymous={isGuestWorkspacePath(pathname)}>");
         expect(router).toContain('{ path: "/assets", element: <RequireAuth>{deferred(<AssetsPage />)}</RequireAuth> }');
         expect(router).toMatch(/path: "\/canvas\/:id",\s+element: \(\s+<RequireAuth>\s+<CanvasProjectPage \/>\s+<\/RequireAuth>\s+\),/);
-        expect(router).not.toContain('path: "/home"');
-        expect(router).not.toContain("HomePage");
-        expect(navigation).toContain('{ ...toolItem("create", "/", t), id: "home", title: t("nav.sidebar.home") }');
-        expect(navigation).not.toContain('to: "/create"');
-        expect(navigation).not.toContain('to: "/home"');
+        expect(navigation).toContain('{ id: "home", title: t("nav.sidebar.home"), icon: Home, to: "/" }');
+        expect(navigation).toContain('{ ...toolItem("create", "/create", t), id: "create", title: "快速创作" }');
+        expect(navigation).toContain('{ id: "ai-video-templates", title: "视频模板", icon: Film, to: "/ai-video-templates" }');
     });
 
     test("preloads canvas detail and paints opening feedback before navigation", () => {

@@ -16,6 +16,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { loadAssetsForUse, saveRemoteUserDataNow } from "@/services/user-data-sync";
 import { canvasAssetHandoffIds } from "@/lib/canvas/canvas-asset-handoff";
+import { consumeSkillCanvasHandoff } from "@/lib/canvas/skill-handoff";
 import { useEffectiveConfig } from "@/stores/use-config-store";
 import { createCanvasGenerationLiveProjectAdapter, registerCanvasGenerationLiveProject } from "@/services/canvas-generation-consumer";
 import { getActiveUserScope } from "@/lib/user-scope";
@@ -650,6 +651,23 @@ function CanvasViewportPage() {
         next.delete("agent");
         setSearchParams(next, { replace: true });
     }, [projectLoaded, searchParams, setSearchParams, openAgent]);
+
+    useEffect(() => {
+        const handoffId = searchParams.get("skill-handoff");
+        if (!projectLoaded || !handoffId) return;
+        const handoff = consumeSkillCanvasHandoff(handoffId);
+        if (handoff) {
+            useGlobalAgentStore.getState().requestPrefill({
+                text: handoff.prompt,
+                target: { canvasId: projectId },
+            });
+            openAgent();
+        }
+        const next = new URLSearchParams(searchParams);
+        next.delete("skill-handoff");
+        next.delete("mode");
+        setSearchParams(next, { replace: true });
+    }, [projectLoaded, projectId, searchParams, setSearchParams, openAgent]);
 
     // 沉浸专注进入时收起智能体与小地图、重置 Dock 唤出态；仅响应「进入」瞬间，避免关闭专注内主动唤出的面板。
     const prevFocusModeRef = useRef(focusMode);

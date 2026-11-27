@@ -3,10 +3,13 @@ import { preloadableLazy } from "@/lib/preloadable-lazy";
 // 用户端页面统一在这里声明：路由渲染和导航意图预取用同一个组件实例，
 // 预取完成后切换页面同步渲染，不再闪出加载提示。
 export const workspaceRoutePages = {
+    home: preloadableLazy(() => import("@/pages/home")),
     assets: preloadableLazy(() => import("@/pages/assets")),
     canvas: preloadableLazy(() => import("@/pages/canvas")),
     canvasProject: preloadableLazy(() => import("@/pages/canvas/project")),
     create: preloadableLazy(() => import("@/pages/create")),
+    aiVideoTemplates: preloadableLazy(() => import("@/pages/ai-video-templates")),
+    aiVideoTemplateDetail: preloadableLazy(() => import("@/pages/ai-video-templates/detail")),
     ecommerce: preloadableLazy(() => import("@/pages/ecommerce")),
     imageWorkbench: preloadableLazy(() => import("@/pages/workbench/image-workbench-route")),
     videoWorkbench: preloadableLazy(() => import("@/pages/workbench/video-workbench-page")),
@@ -14,6 +17,7 @@ export const workspaceRoutePages = {
     projectDetail: preloadableLazy(() => import("@/pages/projects/detail")),
     projectCreate: preloadableLazy(() => import("@/pages/projects/create")),
     skills: preloadableLazy(() => import("@/pages/skills")),
+    skillGuide: preloadableLazy(() => import("@/pages/skills/skill-guide-page")),
     skillWorkbench: preloadableLazy(() => import("@/pages/skills/skill-workbench-route")),
     plugins: preloadableLazy(() => import("@/pages/plugins")),
     eagleLibrary: preloadableLazy(() => import("@/pages/plugins/eagle")),
@@ -25,7 +29,9 @@ export const workspaceRoutePages = {
 export const loadCanvasProjectPage = workspaceRoutePages.canvasProject.preload;
 
 const workspaceRouteSlugs: Record<string, keyof typeof workspaceRoutePages> = {
+    home: "home",
     create: "create",
+    "ai-video-templates": "aiVideoTemplates",
     canvas: "canvas",
     assets: "assets",
     projects: "projects",
@@ -43,13 +49,20 @@ function warm(key: keyof typeof workspaceRoutePages) {
 }
 
 export function preloadWorkspaceRoute(pathnameOrSlug: string) {
-    // 根路径就是创作页，预加载时仍映射到其内部模块名。
     const segments = pathnameOrSlug.split(/[?#]/, 1)[0].split("/").filter(Boolean);
-    const slug = segments[0] || "create";
+    const slug = segments[0] || "home";
     // 具体画布项目由 /canvas/:id 自己加载；不要在认证恢复阶段额外预加载画布列表。
     if (slug === "canvas" && segments.length > 1) return;
+    if (slug === "ai-video-templates" && segments.length > 1 && segments[1] !== "category") {
+        warm("aiVideoTemplateDetail");
+        return;
+    }
     if (slug === "projects" && segments.length > 1) {
         warm(segments[1] === "new" ? "projectCreate" : "projectDetail");
+        return;
+    }
+    if (slug === "skills" && segments[1] === "guide") {
+        warm("skillGuide");
         return;
     }
     if (slug === "skills" && segments[2] === "edit") {
