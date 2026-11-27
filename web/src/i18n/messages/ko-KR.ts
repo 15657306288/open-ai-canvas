@@ -62,6 +62,7 @@ export const koKR: Messages = {
         },
         collapsed: {
             home: "창작",
+            inspirations: "영감",
             projects: "드라마",
             canvas: "캔버스",
             assets: "에셋",
@@ -71,6 +72,7 @@ export const koKR: Messages = {
         },
         pageTitles: {
             home: "창작",
+            inspirations: "영감 광장",
             projects: "숏드라마 제작",
             canvas: "자유 캔버스",
             tasks: "창작 기록",

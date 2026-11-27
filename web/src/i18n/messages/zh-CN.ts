@@ -63,6 +63,7 @@ export const zhCN = {
         },
         collapsed: {
             home: "创作",
+            inspirations: "灵感",
             projects: "短剧",
             canvas: "画布",
             assets: "资产",
@@ -72,6 +73,7 @@ export const zhCN = {
         },
         pageTitles: {
             home: "创作",
+            inspirations: "灵感广场",
             projects: "短剧制作",
             canvas: "自由画布",
             tasks: "创作历史",

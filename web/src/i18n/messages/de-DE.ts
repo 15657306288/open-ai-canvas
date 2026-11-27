@@ -62,6 +62,7 @@ export const deDE: Messages = {
         },
         collapsed: {
             home: "Start",
+            inspirations: "Ideen",
             projects: "Serien",
             canvas: "Canvas",
             assets: "Assets",
@@ -71,6 +72,7 @@ export const deDE: Messages = {
         },
         pageTitles: {
             home: "Erstellen",
+            inspirations: "Inspirationen",
             projects: "Kurzserien",
             canvas: "Freier Canvas",
             tasks: "Verlauf",

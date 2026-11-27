@@ -71,6 +71,7 @@ const CanvasProjectPage = workspaceRoutePages.canvasProject;
 const SharedCanvasPage = preloadableLazy(() => import("@/pages/canvas/shared"));
 const ArkPortraitResultPage = preloadableLazy(() => import("@/pages/ark-portrait-result"));
 const CreatePage = workspaceRoutePages.create;
+const InspirationsPage = workspaceRoutePages.inspirations;
 const AIVideoTemplatesPage = workspaceRoutePages.aiVideoTemplates;
 const AIVideoTemplateDetailPage = workspaceRoutePages.aiVideoTemplateDetail;
 const EcommercePage = workspaceRoutePages.ecommerce;
@@ -167,6 +168,7 @@ const routes: RouteObject[] = [
         children: [
             { path: "/", element: deferred(<CreatePage />) },
             { path: "/create", element: deferred(<CreatePage />) },
+            { path: "/inspirations", element: deferred(<InspirationsPage />) },
             { path: "/ai-video-templates", element: deferred(<AIVideoTemplatesPage />) },
             { path: "/ai-video-templates/category/:category", element: deferred(<AIVideoTemplatesPage />) },
             { path: "/ai-video-templates/:slug", element: deferred(<AIVideoTemplateDetailPage />) },

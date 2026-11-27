@@ -94,10 +94,8 @@ import {
     reconcileCreationTaskMessages,
     type PersistedCreationTask,
 } from "./creation-conversations";
-import { CreationComposer, CreationEmptySuggest, CreationHistoryDrawer, CreationMessageView, CreationModeCard, CreationWorkspaceToolbar, creationAssetCategoryLabels } from "./creation-workspace";
+import { CreationComposer, CreationHistoryDrawer, CreationMessageView, CreationModeCard, CreationWorkspaceToolbar, creationAssetCategoryLabels } from "./creation-workspace";
 import { appendCreationReference, creationAttachmentFromResult, type CreationReferenceDrop } from "./creation-reference-drop";
-import { declaredInspirationSources } from "@/lib/inspirations/catalog";
-import { fillablePrompt } from "@/lib/inspirations/resolve";
 import { CreationRecentCanvases } from "./creation-recent-canvases";
 import { CreationAgentEntry } from "./creation-agent-entry";
 import { CreationHistoryConflicts } from "./creation-history-conflicts";
@@ -105,10 +103,13 @@ import { createCreationSubmitGate } from "./creation-submit-gate";
 import { useCreationConversationRoute } from "./use-creation-conversation-route";
 import { creationVideoConfig, creationVideoSettings } from "./creation-generation-config";
 import { trackSiteTrafficAction } from "@/services/site-traffic";
+import { HomeAmbientBackdrop, HomeSurfaceSwitch, type HomeSurface } from "./home/home-hero";
+import { HomeFeatureShowcase } from "./home/home-feature-showcase";
+import { HomeCanvasPanel } from "./home/home-canvas-panel";
+import "./home/home-jimeng.css";
 
 const AssetLibraryPickerModal = lazy(() => import("@/components/assets/asset-library-picker-modal").then((module) => ({ default: module.AssetLibraryPickerModal })));
 const HomeTVShowSection = lazy(() => import("@/pages/home/tv-show-section"));
-const InspirationHall = lazy(() => import("@/pages/inspirations"));
 const loadCreationRuntime = () => import("./creation-runtime");
 type CreationRuntime = Awaited<ReturnType<typeof loadCreationRuntime>>;
 
@@ -152,6 +153,7 @@ function writeComposerPref(key: string, value: boolean) {
 export default function CreatePage() {
     const { t } = useTranslation();
     const [agentMode, setAgentMode] = useState(false);
+    const [surface, setSurface] = useState<HomeSurface>("generate");
     const { message: toast, modal } = App.useApp();
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
@@ -193,7 +195,6 @@ export default function CreatePage() {
     const historyTimerRef = useRef<number | null>(null);
     const remoteHistorySnapshots = useRef(new WeakSet<CreationConversation[]>());
     const [historySync, setHistorySync] = useState<HistorySyncStatus>({ phase: "local" });
-    const inspirationSourcesVisible = useUserStore((state) => state.features.inspirationSourcesVisible);
     const [conversationScope, setConversationScope] = useState<string | null>(() => (initialConversationSnapshot ? activeConversationScope : null));
     const [mode, setMode] = useState<CreationMode>(() => (workspaceTeamId ? "text" : initialComposerPreferences.mode || defaultCreationMode));
     const [prompt, setPrompt] = useState("");
@@ -401,6 +402,8 @@ export default function CreatePage() {
         if (homeHandoffConsumedRef.current === signature) return;
         homeHandoffConsumedRef.current = signature;
 
+        setSurface("generate");
+        setAgentMode(false);
         if (!workspaceTeamId && (incomingMode === "video" || incomingMode === "image" || incomingMode === "text")) {
             setMode(incomingMode);
         }
@@ -1782,13 +1785,6 @@ export default function CreatePage() {
     };
 
     const generationActive = activeConversation.messages.some((message) => message.role === "assistant" && message.status === "pending");
-    const startPrompt = (nextMode: CreationMode, nextPrompt: string) => {
-        setAgentMode(false);
-        selectMode(nextMode);
-        setPrompt(nextPrompt);
-        threadScrollRef.current?.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
-        window.requestAnimationFrame(() => composerFocusRef.current?.focus({ preventScroll: true }));
-    };
 
     const composerProps = {
         mode,
@@ -1881,7 +1877,7 @@ export default function CreatePage() {
                 {isEmpty ? (
                     <>
                         <AnimatePresence>
-                            {launchpadCondensed && !agentMode ? (
+                            {launchpadCondensed && !agentMode && surface === "generate" ? (
                                 <motion.div
                                     className="creation-floating-prompt"
                                     key="floating-prompt"
@@ -1908,85 +1904,99 @@ export default function CreatePage() {
                                 </motion.div>
                             ) : null}
                         </AnimatePresence>
-                        <main ref={threadScrollRef} onScroll={handleThreadScroll} className="creation-home-scroll creation-scrollbar">
-                            <section ref={launchpadRef} className="creation-launchpad" aria-label={t("create.page.launchpadLabel")}>
-                                <header className="creation-start-heading">
-                                    <div>
-                                        <h1>{themeHomeHeading || t("create.page.heading", { brand: brandName })}</h1>
-                                        <p>{t("create.page.subheading")}</p>
-                                    </div>
-                                    <button type="button" className="creation-history-entry" aria-label={t("create.page.viewHistory")} aria-expanded={historyOpen} onClick={() => setHistoryOpen(true)}>
-                                        <History aria-hidden="true" />
-                                        <span>{t("create.history.title")}</span>
-                                    </button>
-                                </header>
-                                <div className={cn("creation-composer-stage is-home-mode", agentMode && "is-agent-mode")}>
-                                    <CreationModeCard
-                                        mode={mode}
-                                        agentActive={agentMode}
-                                        onAgentSelect={() => setAgentMode(true)}
-                                        onModeChange={(next) => {
-                                            setAgentMode(false);
-                                            selectMode(next);
-                                        }}
-                                    >
-                                        {agentMode ? (
-                                            <CreationAgentEntry />
-                                        ) : (
-                                            <div className="creation-empty-composer">
-                                                <CreationComposer {...composerProps} variant="empty" />
-                                            </div>
-                                        )}
-                                    </CreationModeCard>
-                                </div>
-                                {!workspaceTeamId && (
-                                    <CreationEmptySuggest
-                                        onStartPrompt={startPrompt}
-                                        onOpenLibrary={() => {
-                                            if (!requireCreationLogin()) return;
-                                            setAgentMode(false);
-                                            selectMode("image");
-                                            setLibraryOpen(true);
-                                        }}
-                                    />
-                                )}
-                            </section>
-                            {!workspaceTeamId && <PersonalSpaceCreditOverview />}
-                            <CreationRecentCanvases onRequireLogin={() => openAuth()} />
-                            {!workspaceTeamId && (
-                                <Suspense fallback={null}>
-                                    <HomeTVShowSection />
-                                </Suspense>
-                            )}
-                            <Suspense
-                                fallback={
-                                    <div className="creation-hall-loading" role="status">
-                                        {t("create.page.hallLoading")}
-                                    </div>
-                                }
-                            >
-                                {!workspaceTeamId && <InspirationHall onUse={(item) => startPrompt(item.mode, fillablePrompt(item))} />}
-                            </Suspense>
-                            {inspirationSourcesVisible ? (
-                                <div className="creation-source-notice">
-                                    <details>
-                                        <summary>{t("create.page.sourcesSummary")}</summary>
-                                        {declaredInspirationSources().map((source) => (
-                                            <p key={source.name ?? source.label}>
-                                                {source.notice}
-                                                {source.repository ? (
+                        <main ref={threadScrollRef} onScroll={handleThreadScroll} className={cn("creation-home-scroll creation-scrollbar", !workspaceTeamId && "is-yc-home")}>
+                            {!workspaceTeamId ? (
+                                <>
+                                    <HomeAmbientBackdrop />
+                                    <section ref={launchpadRef} className="creation-launchpad yc-home-launchpad" aria-label={t("create.page.launchpadLabel")}>
+                                        <header className="yc-home-hero">
+                                            <h1>
+                                                {themeHomeHeading ? (
+                                                    themeHomeHeading
+                                                ) : (
                                                     <>
-                                                        {" "}
-                                                        <a href={source.repository} target="_blank" rel="noreferrer">
-                                                            {source.name} · {source.license}
-                                                        </a>
+                                                        你好，今天想要<span className="yc-home-heading-accent">创作什么</span>？
                                                     </>
-                                                ) : null}
-                                            </p>
-                                        ))}
-                                    </details>
-                                </div>
-                            ) : null}
+                                                )}
+                                            </h1>
+                                            <button type="button" className="yc-home-history-btn" aria-label={t("create.page.viewHistory")} aria-expanded={historyOpen} onClick={() => setHistoryOpen(true)}>
+                                                <History aria-hidden="true" />
+                                                <span>创作历史</span>
+                                            </button>
+                                        </header>
+                                        <HomeSurfaceSwitch
+                                            value={surface}
+                                            onChange={(nextSurface) => {
+                                                setSurface(nextSurface);
+                                                if (nextSurface === "canvas") setLaunchpadCondensed(false);
+                                            }}
+                                        />
+                                        {surface === "generate" ? (
+                                            <div className={cn("creation-composer-stage is-home-mode yc-home-composer-shell", agentMode && "is-agent-mode")}>
+                                                <CreationModeCard
+                                                    mode={mode}
+                                                    agentActive={agentMode}
+                                                    onAgentSelect={() => setAgentMode(true)}
+                                                    onModeChange={(next) => {
+                                                        setAgentMode(false);
+                                                        selectMode(next);
+                                                    }}
+                                                >
+                                                    {agentMode ? (
+                                                        <CreationAgentEntry />
+                                                    ) : (
+                                                        <div className="creation-empty-composer">
+                                                            <CreationComposer {...composerProps} variant="empty" />
+                                                        </div>
+                                                    )}
+                                                </CreationModeCard>
+                                            </div>
+                                        ) : (
+                                            <HomeCanvasPanel onRequireLogin={() => openAuth({ preferDialog: true })} />
+                                        )}
+                                    </section>
+                                    {surface === "generate" ? <HomeFeatureShowcase brandName={brandName} onOpen={(to) => navigate(to)} /> : null}
+                                    <PersonalSpaceCreditOverview />
+                                    <Suspense fallback={null}>
+                                        <HomeTVShowSection />
+                                    </Suspense>
+                                </>
+                            ) : (
+                                <>
+                                    <section ref={launchpadRef} className="creation-launchpad" aria-label={t("create.page.launchpadLabel")}>
+                                        <header className="creation-start-heading">
+                                            <div>
+                                                <h1>{themeHomeHeading || t("create.page.heading", { brand: brandName })}</h1>
+                                                <p>{t("create.page.subheading")}</p>
+                                            </div>
+                                            <button type="button" className="creation-history-entry" aria-label={t("create.page.viewHistory")} aria-expanded={historyOpen} onClick={() => setHistoryOpen(true)}>
+                                                <History aria-hidden="true" />
+                                                <span>{t("create.history.title")}</span>
+                                            </button>
+                                        </header>
+                                        <div className={cn("creation-composer-stage is-home-mode", agentMode && "is-agent-mode")}>
+                                            <CreationModeCard
+                                                mode={mode}
+                                                agentActive={agentMode}
+                                                onAgentSelect={() => setAgentMode(true)}
+                                                onModeChange={(next) => {
+                                                    setAgentMode(false);
+                                                    selectMode(next);
+                                                }}
+                                            >
+                                                {agentMode ? (
+                                                    <CreationAgentEntry />
+                                                ) : (
+                                                    <div className="creation-empty-composer">
+                                                        <CreationComposer {...composerProps} variant="empty" />
+                                                    </div>
+                                                )}
+                                            </CreationModeCard>
+                                        </div>
+                                    </section>
+                                    <CreationRecentCanvases onRequireLogin={() => openAuth()} />
+                                </>
+                            )}
                         </main>
                     </>
                 ) : (

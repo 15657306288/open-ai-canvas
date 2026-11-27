@@ -61,6 +61,7 @@ export const enUS: Messages = {
         },
         collapsed: {
             home: "Create",
+            inspirations: "Ideas",
             projects: "Drama",
             canvas: "Canvas",
             assets: "Assets",
@@ -70,6 +71,7 @@ export const enUS: Messages = {
         },
         pageTitles: {
             home: "Create",
+            inspirations: "Inspirations",
             projects: "Short dramas",
             canvas: "Canvas",
             tasks: "History",

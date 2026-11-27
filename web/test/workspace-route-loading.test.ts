@@ -67,6 +67,7 @@ describe("workspace route loading", () => {
 
         expect(router).toContain('{ path: "/", element: deferred(<CreatePage />) }');
         expect(router).toContain('{ path: "/create", element: deferred(<CreatePage />) }');
+        expect(router).toContain('{ path: "/inspirations", element: deferred(<InspirationsPage />) }');
         expect(router).toContain('{ path: "/ai-video-templates", element: deferred(<AIVideoTemplatesPage />) }');
         expect(router).toContain('{ path: "/ai-video-templates/:slug", element: deferred(<AIVideoTemplateDetailPage />) }');
         expect(router).toContain('{ path: "/skills/guide/:slug", element: deferred(<SkillGuidePage />) }');
@@ -75,6 +76,7 @@ describe("workspace route loading", () => {
         expect(router).toMatch(/path: "\/canvas\/:id",\s+element: \(\s+<RequireAuth>\s+<CanvasProjectPage \/>\s+<\/RequireAuth>\s+\),/);
         expect(navigation).toContain('{ ...toolItem("create", "/", t), id: "home", title: t("nav.sidebar.home") }');
         expect(navigation).toContain('{ id: "ai-video-templates", title: "视频模板", icon: Film, to: "/ai-video-templates" }');
+        expect(navigation).toContain('{ id: "inspirations", title: "灵感广场", icon: Sparkles, to: "/inspirations" }');
     });
 
     test("preloads canvas detail and paints opening feedback before navigation", () => {

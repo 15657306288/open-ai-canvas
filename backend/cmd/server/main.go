@@ -113,6 +113,9 @@ func run(ctx context.Context) error {
 	if err := svc.EnsureBuiltinAIVideoTemplates(); err != nil {
 		return err
 	}
+	if err := svc.EnsureCommunityAIVideoTemplates(); err != nil {
+		slog.Warn("community ai video templates sync failed", "error", err)
+	}
 	// Initialize the shipped domains and industry dictionary before accepting
 	// requests so a failed upgrade cannot serve an incomplete knowledge catalog.
 	if report, err := svc.EnsureBuiltinEcommerceKnowledge(); err != nil {

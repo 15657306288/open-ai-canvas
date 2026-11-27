@@ -1,5 +1,5 @@
 import { Popover } from "antd";
-import { ChevronRight, ChevronsUpDown, CircleUserRound, Film, History as HistoryIcon, Image as ImageIcon, PanelLeftClose, PanelLeftOpen, ShoppingBag, Users, Video, Wallet, FileText } from "lucide-react";
+import { ChevronRight, ChevronsUpDown, CircleUserRound, Film, History as HistoryIcon, Image as ImageIcon, PanelLeftClose, PanelLeftOpen, ShoppingBag, Sparkles, Users, Video, Wallet, FileText } from "lucide-react";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
@@ -48,6 +48,7 @@ type WorkspaceNavGroup = {
 // 收起侧栏时只显示短名称。
 const COLLAPSED_TITLE_KEYS: Record<string, string> = {
     home: "nav.collapsed.home",
+    inspirations: "nav.collapsed.inspirations",
     projects: "nav.collapsed.projects",
     canvas: "nav.collapsed.canvas",
     assets: "nav.collapsed.assets",
@@ -67,6 +68,7 @@ function buildNav(features: FeatureAvailability, t: TFunction, canUseSkills: boo
             items: [
                 { ...toolItem("create", "/", t), id: "home", title: t("nav.sidebar.home") },
                 { id: "ai-video-templates", title: "视频模板", icon: Film, to: "/ai-video-templates" },
+                { id: "inspirations", title: "灵感广场", icon: Sparkles, to: "/inspirations" },
                 { ...toolItem("assets", "/assets", t), title: t("nav.sidebar.assets") },
                 { ...toolItem("canvas", "/canvas", t), title: t("nav.sidebar.canvas") },
                 ...(features.teamsEnabled ? [{ id: "teams", title: "公司与团队", icon: Users, to: "/teams" }] : []),

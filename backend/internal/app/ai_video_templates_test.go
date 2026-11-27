@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -144,8 +145,8 @@ func TestEnsureBuiltinAIVideoTemplatesIdempotentAndNoPriceCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 71 {
-		t.Fatalf("seeded template count = %d, want 71", len(rows))
+	if len(rows) != 77 {
+		t.Fatalf("seeded template count = %d, want 77", len(rows))
 	}
 
 	validCategories := map[string]bool{
@@ -272,6 +273,18 @@ func TestEnsureBuiltinAIVideoTemplatesIdempotentAndNoPriceCopy(t *testing.T) {
 			t.Fatalf("category %q has no seeded templates", cat)
 		}
 	}
+	for _, storySlug := range []string{
+		"story-coffee-morning",
+		"story-fashion-city",
+		"story-perfume-gift",
+		"story-perfume-light",
+		"story-skincare-texture",
+		"story-skincare-ugc",
+	} {
+		if !seenSlugs[storySlug] {
+			t.Fatalf("expected promoted standalone story template %q to be seeded", storySlug)
+		}
+	}
 	for _, locale := range []string{"zh-CN", "en-US"} {
 		dir := aiVideoTemplateDirectoryCopy("", locale)
 		encoded, _ := json.Marshal(dir)
@@ -378,7 +391,7 @@ func TestListAIVideoTemplatesFilteringSortingPagination(t *testing.T) {
 		t.Fatal("expected non-empty today period results")
 	}
 
-	// Pagination across all 71 items
+	// Pagination across all 77 items
 	seen := map[string]bool{}
 	cursor := ""
 	pages := 0
@@ -399,8 +412,8 @@ func TestListAIVideoTemplatesFilteringSortingPagination(t *testing.T) {
 		}
 		cursor = page.NextCursor
 	}
-	if len(seen) != 71 || pages != 15 {
-		t.Fatalf("paginated total = %d in %d pages, want 71 in 15 pages", len(seen), pages)
+	if len(seen) != 77 || pages != 16 {
+		t.Fatalf("paginated total = %d in %d pages, want 77 in 16 pages", len(seen), pages)
 	}
 
 	// Disabled template hidden from public listing
@@ -622,4 +635,333 @@ func TestAIVideoTemplateAdminCRUDAndAudit(t *testing.T) {
 	if auditCount != 4 {
 		t.Fatalf("audit count = %d, want 4 (create/update/disable/delete)", auditCount)
 	}
+}
+
+func TestEnsureCommunityAIVideoTemplatesCatalogLoadingAndIdempotency(t *testing.T) {
+	svc, db := newAIVideoTemplateTestService(t)
+
+	// Missing catalog.json should succeed cleanly with zero inserted rows.
+	if err := svc.EnsureCommunityAIVideoTemplates(); err != nil {
+		t.Fatalf("EnsureCommunityAIVideoTemplates() without catalog error = %v", err)
+	}
+	initialRows, err := svc.repo.ListAIVideoTemplates(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(initialRows) != 0 {
+		t.Fatalf("rows without catalog = %d, want 0", len(initialRows))
+	}
+
+	mediaDir := filepath.Join(svc.dataDir, "ai-video-templates-media")
+	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	catalogPath := filepath.Join(mediaDir, "catalog.json")
+
+	wrapperPayload := map[string]any{
+		"items": []communityAIVideoTemplateEntry{
+			{
+				Slug:               "comm-cinema-neon-rain",
+				Title:              "霓虹雨夜电影感长镜",
+				Headline:           "赛博雨夜街头霓虹倒影缓缓推进",
+				Summary:            "35mm 电影胶片色调配合雨夜霓虹反光，打造富有叙事张力的电影感开场。",
+				Categories:         []string{"cinema", "creative", "unknown-cat"},
+				HeatStage:          "peak",
+				Plays:              95200,
+				Likes:              8410,
+				AspectRatio:        "16:9",
+				DurationMs:         6000,
+				Width:              1280,
+				Height:             720,
+				CoverURL:           "/ai-video-templates/community/cinema-neon-rain.jpg",
+				PreviewURL:         "/ai-video-templates/community/cinema-neon-rain.mp4",
+				ReplacementDefault: "person",
+				ReplacementChoices: []string{"person", "person_background"},
+				PromptText:         "Following @Video rain-slicked neon tracking shot featuring @Image1 walking beneath glowing signs.",
+				Attribution:        "OpenCinema · CC BY 4.0",
+				AttributionURL:     "https://example.org/cinema-neon-rain",
+				SortOrder:          1010,
+			},
+			{
+				Slug:               "comm-anime-sakura-wind",
+				Title:              "樱花纷飞二次元风动",
+				Headline:           "春日晴空樱瓣掠过动漫主角衣袂",
+				Summary:            "通透赛璐璐光影结合柔和樱花花瓣漂浮轨迹，让二次元角色自然灵动起来。",
+				Categories:         []string{"anime"},
+				HeatStage:          "rising",
+				Plays:              88400,
+				Likes:              7920,
+				AspectRatio:        "9:16",
+				DurationMs:         5000,
+				CoverURL:           "/ai-video-templates/community/anime-sakura-wind.jpg",
+				PreviewURL:         "/ai-video-templates/community/anime-sakura-wind.mp4",
+				ReplacementDefault: "",
+				PromptText:         "Following @Video anime sakura breeze glide starring @Image1 under bright spring sky.",
+				Attribution:        "OpenAnime · MIT",
+				SortOrder:          1020,
+			},
+			{
+				Slug:               "comm-fallback-defaults",
+				Title:              "极简流光粒子转场",
+				Summary:            "轻盈光带环绕主体缓缓旋转。",
+				Categories:         []string{"not-a-valid-category"},
+				HeatStage:          "invalid-stage",
+				CoverURL:           "/ai-video-templates/community/fallback-defaults.jpg",
+				PreviewURL:         "/ai-video-templates/community/fallback-defaults.mp4",
+				ReplacementDefault: "invalid-replacement",
+			},
+			{
+				// Duplicate slug inside catalog must be skipped cleanly.
+				Slug:       "comm-cinema-neon-rain",
+				Title:      "重复条目应跳过",
+				CoverURL:   "/ai-video-templates/community/dup.jpg",
+				PreviewURL: "/ai-video-templates/community/dup.mp4",
+			},
+			{
+				// Invalid external URL must be rejected.
+				Slug:       "comm-bad-external-url",
+				Title:      "非法外链媒体",
+				Categories: []string{"cinema"},
+				CoverURL:   "https://evil.example.com/cover.jpg",
+				PreviewURL: "/ai-video-templates/community/bad.mp4",
+			},
+			{
+				// Path traversal URL must be rejected.
+				Slug:       "comm-bad-traversal-url",
+				Title:      "路径穿越媒体",
+				Categories: []string{"anime"},
+				CoverURL:   "/ai-video-templates/../secret.jpg",
+				PreviewURL: "/ai-video-templates/community/bad2.mp4",
+			},
+			{
+				// Forbidden price/cost token in title/summary must be rejected.
+				Slug:       "comm-price-copy-zh",
+				Title:      "限时免费爆款模板",
+				Headline:   "仅需 ¥9.9 会员套餐优惠",
+				Categories: []string{"cinema"},
+				CoverURL:   "/ai-video-templates/community/price.jpg",
+				PreviewURL: "/ai-video-templates/community/price.mp4",
+			},
+			{
+				// Forbidden currency token in summary must be rejected.
+				Slug:       "comm-price-copy-usd",
+				Title:      "霓虹电影开场",
+				Summary:    "Originally listed at 19 USD for promo.",
+				Categories: []string{"cinema"},
+				CoverURL:   "/ai-video-templates/community/price-usd.jpg",
+				PreviewURL: "/ai-video-templates/community/price-usd.mp4",
+			},
+			{
+				// Invalid slug must be rejected.
+				Slug:       "Invalid_Slug!",
+				Title:      "非法标识",
+				CoverURL:   "/ai-video-templates/community/bad-slug.jpg",
+				PreviewURL: "/ai-video-templates/community/bad-slug.mp4",
+			},
+		},
+	}
+	encodedWrapper, err := json.Marshal(wrapperPayload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(catalogPath, encodedWrapper, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.EnsureCommunityAIVideoTemplates(); err != nil {
+		t.Fatalf("first EnsureCommunityAIVideoTemplates() error = %v", err)
+	}
+
+	rows, err := svc.repo.ListAIVideoTemplates(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("inserted community template count = %d, want 3", len(rows))
+	}
+
+	// Verify cinema detail & metadata
+	cinemaDetail, err := svc.GetAIVideoTemplateDetail(nil, "comm-cinema-neon-rain", "zh-CN")
+	if err != nil {
+		t.Fatalf("GetAIVideoTemplateDetail(cinema) error = %v", err)
+	}
+	if !cinemaDetail.IsBuiltin || !cinemaDetail.Enabled || len(cinemaDetail.Clips) != 1 || len(cinemaDetail.Slots) == 0 || len(cinemaDetail.Options) == 0 || cinemaDetail.Prompt == nil {
+		t.Fatalf("unexpected cinema detail structure: %+v", cinemaDetail)
+	}
+	if !strings.Contains(cinemaDetail.Prompt.Text, "rain-slicked neon") {
+		t.Fatalf("unexpected cinema prompt: %+v", cinemaDetail.Prompt)
+	}
+	if zh, ok := cinemaDetail.Content["zh-CN"]; !ok || zh.Title != "霓虹雨夜电影感长镜" || len(zh.Sections) < 3 {
+		t.Fatalf("unexpected zh-CN content: %+v", cinemaDetail.Content)
+	}
+
+	// Verify anime fallback replacement defaulted to person
+	animeRow, err := svc.repo.AIVideoTemplateBySlug("comm-anime-sakura-wind")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if animeRow.ReplacementDefault != "person" {
+		t.Fatalf("anime ReplacementDefault = %q, want person", animeRow.ReplacementDefault)
+	}
+
+	// Verify unknown category/replacement fallback to creative/product
+	fallbackRow, err := svc.repo.AIVideoTemplateBySlug("comm-fallback-defaults")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fallbackDecoded := decodeAIVideoTemplateRow(*fallbackRow)
+	if len(fallbackDecoded.Categories) != 1 || fallbackDecoded.Categories[0] != "creative" {
+		t.Fatalf("fallback categories = %+v, want [creative]", fallbackDecoded.Categories)
+	}
+	if fallbackRow.ReplacementDefault != "product" || fallbackRow.HeatStage != "rising" {
+		t.Fatalf("fallback defaults = replacement:%q heat:%q", fallbackRow.ReplacementDefault, fallbackRow.HeatStage)
+	}
+
+	// Verify rejected entries were not inserted
+	for _, rejected := range []string{"comm-bad-external-url", "comm-bad-traversal-url", "comm-price-copy-zh", "comm-price-copy-usd"} {
+		if _, err := svc.repo.AIVideoTemplateBySlug(rejected); err == nil {
+			t.Fatalf("rejected community template %q was unexpectedly inserted", rejected)
+		}
+	}
+
+	// Verify ListAIVideoTemplates filters cinema and anime accurately
+	cinemaPage, err := svc.ListAIVideoTemplates(AIVideoTemplateListFilter{Category: "cinema", Locale: "zh-CN"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cinemaPage.Total != 1 || len(cinemaPage.Items) != 1 || cinemaPage.Items[0].Slug != "comm-cinema-neon-rain" {
+		t.Fatalf("cinema filter page = %+v", cinemaPage)
+	}
+
+	animePage, err := svc.ListAIVideoTemplates(AIVideoTemplateListFilter{Category: "anime", Locale: "zh-CN"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if animePage.Total != 1 || len(animePage.Items) != 1 || animePage.Items[0].Slug != "comm-anime-sakura-wind" {
+		t.Fatalf("anime filter page = %+v", animePage)
+	}
+
+	// Modify an inserted template and re-run with a top-level JSON array containing existing + 1 new entry.
+	if err := db.Model(&model.AIVideoTemplate{}).Where("slug = ?", "comm-cinema-neon-rain").Updates(map[string]any{
+		"title": "管理员精修电影模板",
+		"plays": int64(777777),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	arrayPayload := []communityAIVideoTemplateEntry{
+		{
+			Slug:       "comm-cinema-neon-rain",
+			Title:      "原始标题不应覆盖",
+			Categories: []string{"cinema"},
+			CoverURL:   "/ai-video-templates/community/cinema-neon-rain.jpg",
+			PreviewURL: "/ai-video-templates/community/cinema-neon-rain.mp4",
+		},
+		{
+			Slug:       "comm-anime-mecha-launch",
+			Title:      "机甲出击燃向镜头",
+			Headline:   "机库红光警报与蒸汽推进",
+			Summary:    "热血二次元机甲起飞镜头，光影层次分明。",
+			Categories: []string{"anime", "cinema"},
+			CoverURL:   "/ai-video-templates/community/anime-mecha-launch.jpg",
+			PreviewURL: "/ai-video-templates/community/anime-mecha-launch.mp4",
+		},
+	}
+	encodedArray, err := json.Marshal(arrayPayload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(catalogPath, encodedArray, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.EnsureCommunityAIVideoTemplates(); err != nil {
+		t.Fatalf("second EnsureCommunityAIVideoTemplates() error = %v", err)
+	}
+
+	afterEdit, err := svc.repo.AIVideoTemplateBySlug("comm-cinema-neon-rain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterEdit.Title != "管理员精修电影模板" || afterEdit.Plays != 777777 {
+		t.Fatalf("community sync overwrote existing template: %+v", afterEdit)
+	}
+
+	cinemaPage2, err := svc.ListAIVideoTemplates(AIVideoTemplateListFilter{Category: "cinema", Locale: "zh-CN"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	animePage2, err := svc.ListAIVideoTemplates(AIVideoTemplateListFilter{Category: "anime", Locale: "zh-CN"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cinemaPage2.Total != 2 || animePage2.Total != 2 {
+		t.Fatalf("expected cinema=2 anime=2 after incremental sync, got cinema=%d anime=%d", cinemaPage2.Total, animePage2.Total)
+	}
+
+	// Verify 1,000+ entries batch insert and idempotent re-run stay fast and handle long slugs safely.
+	t.Run("batch_1000_entries_idempotent", func(t *testing.T) {
+		svcBatch, _ := newAIVideoTemplateTestService(t)
+		batchDir := filepath.Join(svcBatch.dataDir, "ai-video-templates-media")
+		if err := os.MkdirAll(batchDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		entries := make([]communityAIVideoTemplateEntry, 0, 1005)
+		for i := 0; i < 1005; i++ {
+			cat := "cinema"
+			if i%2 == 1 {
+				cat = "anime"
+			}
+			slug := fmt.Sprintf("comm-bulk-template-%04d", i)
+			if i == 0 {
+				// > 64 char slug verifies deterministic hashed ID stays within varchar(64).
+				slug = "comm-bulk-very-long-community-template-slug-for-id-length-safety-check-0000"
+			}
+			entries = append(entries, communityAIVideoTemplateEntry{
+				Slug:       slug,
+				Title:      fmt.Sprintf("社区精选运镜模板 %04d", i),
+				Headline:   "电影感运镜参考短片",
+				Summary:    "流畅稳定的参考运镜模板，适合快速复刻画面质感。",
+				Categories: []string{cat},
+				CoverURL:   fmt.Sprintf("/ai-video-templates/community/bulk-%04d.jpg", i),
+				PreviewURL: fmt.Sprintf("/ai-video-templates/community/bulk-%04d.mp4", i),
+				Plays:      int64(1000 + i),
+				Likes:      int64(100 + i),
+			})
+		}
+		raw, err := json.Marshal(entries)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(batchDir, "catalog.json"), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := svcBatch.EnsureCommunityAIVideoTemplates(); err != nil {
+			t.Fatalf("bulk first sync error = %v", err)
+		}
+		allRows, err := svcBatch.repo.ListAIVideoTemplates(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(allRows) != 1005 {
+			t.Fatalf("bulk count = %d, want 1005", len(allRows))
+		}
+		for _, r := range allRows {
+			if len(r.ID) > 64 {
+				t.Fatalf("template %s ID length %d exceeds 64", r.Slug, len(r.ID))
+			}
+		}
+
+		if err := svcBatch.EnsureCommunityAIVideoTemplates(); err != nil {
+			t.Fatalf("bulk second idempotent sync error = %v", err)
+		}
+		page, err := svcBatch.ListAIVideoTemplates(AIVideoTemplateListFilter{Category: "cinema", Limit: 60})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.Total != 503 || len(page.Items) != 60 || page.NextCursor != "60" {
+			t.Fatalf("bulk cinema page = total:%d items:%d cursor:%q", page.Total, len(page.Items), page.NextCursor)
+		}
+	})
 }

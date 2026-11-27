@@ -7,6 +7,34 @@
     color: var(--user-ink);
 }
 
+.inspirations-workspace-inner > .inspiration-hall {
+    margin-top: 0;
+}
+
+.inspirations-source-notice {
+    margin-top: var(--space-6);
+    padding-bottom: var(--space-6);
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+    line-height: 1.7;
+}
+
+.inspirations-source-notice summary {
+    width: fit-content;
+    padding-block: var(--space-2);
+    cursor: pointer;
+}
+
+.inspirations-source-notice p {
+    margin: var(--space-2) 0;
+}
+
+.inspirations-source-notice a {
+    color: var(--user-ink);
+    text-decoration: underline;
+    text-underline-offset: var(--space-half);
+}
+
 .inspiration-hall-header {
     display: flex;
     align-items: center;

@@ -7,6 +7,7 @@ export const workspaceRoutePages = {
     canvas: preloadableLazy(() => import("@/pages/canvas")),
     canvasProject: preloadableLazy(() => import("@/pages/canvas/project")),
     create: preloadableLazy(() => import("@/pages/create")),
+    inspirations: preloadableLazy(() => import("@/pages/inspirations/page")),
     aiVideoTemplates: preloadableLazy(() => import("@/pages/ai-video-templates")),
     aiVideoTemplateDetail: preloadableLazy(() => import("@/pages/ai-video-templates/detail")),
     ecommerce: preloadableLazy(() => import("@/pages/ecommerce")),
@@ -29,6 +30,7 @@ export const loadCanvasProjectPage = workspaceRoutePages.canvasProject.preload;
 
 const workspaceRouteSlugs: Record<string, keyof typeof workspaceRoutePages> = {
     create: "create",
+    inspirations: "inspirations",
     "ai-video-templates": "aiVideoTemplates",
     canvas: "canvas",
     assets: "assets",

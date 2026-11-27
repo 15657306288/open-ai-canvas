@@ -62,6 +62,7 @@ export const jaJP: Messages = {
         },
         collapsed: {
             home: "作成",
+            inspirations: "着想",
             projects: "ドラマ",
             canvas: "キャンバス",
             assets: "素材",
@@ -71,6 +72,7 @@ export const jaJP: Messages = {
         },
         pageTitles: {
             home: "作成",
+            inspirations: "インスピレーション",
             projects: "ショートドラマ制作",
             canvas: "フリーキャンバス",
             tasks: "作成履歴",

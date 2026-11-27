@@ -62,6 +62,7 @@ export const frFR: Messages = {
         },
         collapsed: {
             home: "Créer",
+            inspirations: "Idées",
             projects: "Séries",
             canvas: "Canevas",
             assets: "Ress.",
@@ -71,6 +72,7 @@ export const frFR: Messages = {
         },
         pageTitles: {
             home: "Créer",
+            inspirations: "Inspirations",
             projects: "Courts métrages",
             canvas: "Canevas libre",
             tasks: "Historique",

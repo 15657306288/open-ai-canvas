@@ -16,6 +16,8 @@ export const CATEGORIES: readonly TemplateCategory[] = [
     { id: "holiday", label: "节日营销" },
     { id: "portrait", label: "人物剧情" },
     { id: "pet", label: "萌宠趣味" },
+    { id: "cinema", label: "影视大片" },
+    { id: "anime", label: "国风国漫" },
 ];
 
 export const ADMIN_CATEGORY_OPTIONS: readonly TemplateCategory[] = CATEGORIES.filter((item) => item.id !== "all");
