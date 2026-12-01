@@ -144,7 +144,14 @@ export function systemModelQuoteRequest(config: AiConfig, value: string, capabil
     const input = requirements?.input;
     const intent: ModelRequestIntent = {
         capability,
-        operation: capability === "image" ? imagePriceOperation(requirements) : capability === "video" && input ? resolveVideoOperation(input, requirements?.videoOperation) : requirements?.videoOperation,
+        operation:
+            capability === "image"
+                ? imagePriceOperation(requirements)
+                : capability === "video" && input
+                  ? resolveVideoOperation(input, requirements?.videoOperation)
+                  : capability === "text"
+                    ? requirements?.videoOperation || "text_generation"
+                    : requirements?.videoOperation,
         inputs: {
             image: (input?.imageCount || 0) + (input?.characterCount || 0),
             video: input?.videoCount || 0,
@@ -207,6 +214,9 @@ function creditAmount(billingMode: "fixed_request" | "per_second", unitPriceMicr
 function priceSelectorForRequest(capability: ModelCapability | undefined, config: AiConfig, requirements?: ModelRequirements) {
     const requested: Record<string, string> = {};
     if (capability) config = requestPricingConfig(config, config.model || (capability === "image" ? config.imageModel : config.videoModel), capability, requirements);
+    if (capability === "text") {
+        requested.operation = requirements?.videoOperation || "text_generation";
+    }
     if (capability === "video") {
         const input = requirements?.input;
         if (input) {

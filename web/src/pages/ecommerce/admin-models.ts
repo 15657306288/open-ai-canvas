@@ -34,6 +34,16 @@ export type CommerceAdminModels = {
     problem: string;
 };
 
+/** 未在后台显式保存阶段模型时，优先回退到可识图的系统渠道模型（避免自定义渠道导致无法走服务端报价）。 */
+export function pickCommerceAdminFallbackModel(config: AiConfig, textModels: string[]): string {
+    const canReadImages = (value: string) => (modelCapabilityConfigFor(config, value).text?.references.maxImages || 0) > 0;
+    return (
+        textModels.find((value) => resolveModelChannel(config, value).scope === "system" && canReadImages(value)) ||
+        textModels.find(canReadImages) ||
+        ""
+    );
+}
+
 /**
  * The ecommerce Agent analysis models are fixed by the administrator; users only
  * choose the image model. When nothing is configured the first text model with
@@ -58,7 +68,7 @@ export function useCommerceAdminModels(config: AiConfig): CommerceAdminModels {
     const textModels = useMemo(() => selectableModelsByCapability(config, "text"), [config]);
     return useMemo(() => {
         if (!setting) return { planningModel: "", visionModel: "", loaded: false, problem: loadError };
-        const fallback = textModels.find((value) => (modelCapabilityConfigFor(config, value).text?.references.maxImages || 0) > 0) || "";
+        const fallback = pickCommerceAdminFallbackModel(config, textModels);
         const planningModel = hasRef(setting) ? matchCommerceAdminModel(config, textModels, setting) : fallback;
         const visionModel = hasRef(setting.vision) ? matchCommerceAdminModel(config, textModels, setting.vision) : planningModel;
         const problem = !planningModel

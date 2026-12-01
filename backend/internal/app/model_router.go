@@ -338,6 +338,11 @@ func skuSelectorForIntent(intent ModelRequestIntent) map[string]string {
 		selector["operation"] = operation
 	}
 	switch normalizeCapability(intent.Capability) {
+	case "text":
+		// 文本模型价格档仅支持不限生成方式或 operation=text_generation；
+		// 报价请求缺省 operation 或任务内部阶段名（如 cloud_agent_step）统一归入 text_generation，
+		// 既能命中显式 text_generation 价格档，也兼容通用通配价格档。
+		selector["operation"] = "text_generation"
 	case "video":
 		// 价格档按实际参考素材归类。供应商执行仍可使用 reference_to_video、extend
 		// 等细分操作；计价时视频参考优先归为视频生视频，其余图片参考无论数量

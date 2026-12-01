@@ -19,6 +19,7 @@ import { CreativeOptionsPanel } from "./creative-options-panel";
 import { ReferenceModePanel, ReferenceScreenSummary } from "./reference-mode-panel";
 
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
+import { mediaSettingIssues } from "@/lib/media-settings";
 import { ModelPicker } from "@/components/model-picker";
 import { systemModelQuoteRequest } from "@/lib/model-pricing";
 import { cancelGenerationTask, createGenerationTask, listGenerationTasks, queryGenerationTask, recoverGenerationTaskMedia, retryGenerationTask, subscribeGenerationTasks, type GenerationTask } from "@/services/api/task-center";
@@ -247,9 +248,17 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             layoutReferences: [...grouped.layoutReferences!, ...layout.filter((incoming) => !grouped.layoutReferences!.some((item) => item.resourceId === incoming.resourceId))],
         };
     };
+    const pickDefaultImageModel = (models: string[]) =>
+        models.find((model) => resolveModelChannel(config, model).scope === "system" && (modelCapabilityConfigFor(config, model).image?.references.maxImages || 0) > 0) ||
+        models.find((model) => (modelCapabilityConfigFor(config, model).image?.references.maxImages || 0) > 0) ||
+        models.find((model) => resolveModelChannel(config, model).scope === "system") ||
+        models[0] ||
+        "";
     const mergeCanvasModels = (current: EcommerceDraft): EcommerceDraft => {
         const next = { ...current, creativeOptions: normalizeCreativeOptions(current) };
-        next.imageModel ||= imageModels.find((model) => (modelCapabilityConfigFor(config, model).image?.references.maxImages || 0) > 0) || "";
+        if (!next.imageModel || (imageModels.length > 0 && !imageModels.includes(next.imageModel))) {
+            next.imageModel = pickDefaultImageModel(imageModels);
+        }
         const currentProfile = next.imageModel ? modelCapabilityConfigFor(config, next.imageModel).image : undefined;
         if (currentProfile && !currentProfile.size.values.includes(next.ratio)) next.ratio = currentProfile.size.default;
         if (currentProfile?.resolution.supported && !currentProfile.resolution.values.includes(next.resolution)) next.resolution = currentProfile.resolution.default;
@@ -432,7 +441,19 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     const [planningTask, setPlanningTask] = useState<GenerationTask>();
     const [planningSaveError, setPlanningSaveError] = useState(false);
     const planningPending = Boolean(draft.planningTaskId && !plan?.images.length);
-    const [quote, setQuote] = useState<{ agent: number | null; vision: number | null; image: number | null; imageTotal: number | null } | null>(null);
+    type EcommerceQuoteState = {
+        agent: number | null;
+        vision: number | null;
+        image: number | null;
+        imageTotal: number | null;
+        agentError?: string;
+        visionError?: string;
+        imageError?: string;
+    };
+    const [quote, setQuote] = useState<EcommerceQuoteState | null>(null);
+    const [quoteLoading, setQuoteLoading] = useState(false);
+    const quoteRef = useRef<EcommerceQuoteState | null>(null);
+    const quoteRunRef = useRef<{ signature: string; promise: Promise<EcommerceQuoteState | null>; controller: AbortController } | null>(null);
     const planningRecovered = useRef("");
     const planningSettling = useRef("");
     const autoStartRef = useRef(false);
@@ -522,13 +543,19 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     };
     useEffect(() => {
         setDraft((current) => {
-            const imageModel = current.imageModel || imageModels.find((model) => (modelCapabilityConfigFor(config, model).image?.references.maxImages || 0) > 0) || "";
+            const imageModel = current.imageModel && (!imageModels.length || imageModels.includes(current.imageModel)) ? current.imageModel : pickDefaultImageModel(imageModels);
             const profile = imageModel ? modelCapabilityConfigFor(config, imageModel).image : undefined;
             return {
                 ...current,
                 imageModel,
                 ratio: profile && !profile.size.values.includes(current.ratio) ? profile.size.default : current.ratio,
-                resolution: profile?.resolution.supported && !profile.resolution.values.includes(current.resolution) ? profile.resolution.default : current.resolution,
+                resolution: profile?.resolution.supported
+                    ? !profile.resolution.values.includes(current.resolution)
+                        ? profile.resolution.default
+                        : current.resolution
+                    : profile
+                      ? profile.quality.default || "auto"
+                      : current.resolution,
             };
         });
     }, [imageModels]);
@@ -961,12 +988,20 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         };
     }, [draft.directionsTaskId, draft.creativeDirectionId, session, restoring]);
 
-    useEffect(() => {
+    const quoteSignature = commerceQuoteSignature(draft, plan, requestedCount);
+    const quoteRunSignature = `${creationMode}|${planningModel}|${directionsModel}|${quoteSignature}`;
+    const startCommerceQuote = (signature: string): Promise<EcommerceQuoteState | null> => {
+        quoteRunRef.current?.controller.abort();
         if (!draft.imageModel) {
+            quoteRunRef.current = null;
+            quoteRef.current = null;
             setQuote(null);
-            return;
+            setQuoteLoading(false);
+            return Promise.resolve(null);
         }
+        quoteRef.current = null;
         setQuote(null);
+        setQuoteLoading(true);
         const controller = new AbortController();
         const usingPlan = plan?.inputSignature === commerceInputSignature(draft);
         const plannedImages =
@@ -977,6 +1012,14 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                   : draft.imageType === "marketing"
                     ? marketingPlanSlots(draft).map((item) => ({ imageModel: draft.imageModel, ratio: item.ratio, resolution: draft.resolution }))
                     : [{ imageModel: draft.imageModel, ratio: draft.ratio, resolution: draft.resolution }];
+        const describeMissingQuoteRequest = (model: string, capability: "image" | "text", extraConfig?: Partial<typeof config>) => {
+            if (!model) return capability === "image" ? "请先选择图片模型" : "后台尚未配置可用的文本分析模型";
+            const channel = resolveModelChannel(config, model);
+            if (channel.scope !== "system") return capability === "image" ? "电商生图仅支持平台系统模型，请更换图片模型" : "后台指定的分析模型不是系统渠道模型，请联系管理员重新选择";
+            const issues = capability === "image" ? mediaSettingIssues({ ...config, ...extraConfig }, "image", model) : [];
+            if (issues.length) return issues[0].message;
+            return capability === "image" ? "所选图片模型暂时无法报价，请检查参数或更换模型" : "后台指定的分析模型暂时无法报价，请联系管理员检查模型价格配置";
+        };
         const imageRequests = plannedImages.map((image) => {
             const referenceCount =
                 draft.referenceMode === "detail"
@@ -984,37 +1027,86 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                     : activeCommerceReferences(draft).filter((ref) => ref.role !== "sku" || ref.resourceId === draft.skus.find((sku) => sku.id === ("skuId" in image ? image.skuId : undefined))?.resourceId).length || 1;
             // Quote the size the image is generated at (自动 resolves to the platform recommendation).
             const ratio = commerceGenerationRatio(config, draft, { imageModel: image.imageModel, ratio: image.ratio, imageType: "imageType" in image && typeof image.imageType === "string" ? image.imageType : undefined });
-            return systemModelQuoteRequest(config, image.imageModel, "image", {
+            const request = systemModelQuoteRequest(config, image.imageModel, "image", {
                 capability: "image",
                 input: { textCount: 1, imageCount: referenceCount, referenceImageCount: referenceCount, videoCount: 0, audioCount: 0, characterCount: 0 },
                 imageSize: ratio,
                 options: { size: ratio, imageResolution: image.resolution, count: 1 },
             });
+            return {
+                request,
+                error: request ? "" : describeMissingQuoteRequest(image.imageModel, "image", { size: ratio, imageResolution: image.resolution, count: "1" }),
+            };
         });
         const agentImageCount = commercePlanningReferenceCount(draft);
-        const textQuote = (model: string) =>
+        const visionImageCount = draft.references.filter((ref) => !["model", "style", "competitor"].includes(ref.role)).length;
+        const textQuote = (model: string, imageCount: number) =>
             systemModelQuoteRequest(config, model, "text", {
                 capability: "text",
-                input: { textCount: 1, imageCount: agentImageCount, referenceImageCount: agentImageCount, videoCount: 0, audioCount: 0, characterCount: 0 },
+                input: { textCount: 1, imageCount, referenceImageCount: imageCount, videoCount: 0, audioCount: 0, characterCount: 0 },
             });
-        const agentRequest = textQuote(planningModel);
+        const agentRequest = textQuote(planningModel, agentImageCount);
         const separateVision = Boolean(directionsModel) && directionsModel !== planningModel;
-        const visionRequest = separateVision ? textQuote(directionsModel) : null;
-        void Promise.all([
-            Promise.allSettled(imageRequests.map((request) => (request ? quoteModel(request, controller.signal) : Promise.reject(new Error("图片模型无法报价"))))),
-            creationMode === "ai" && agentRequest ? quoteModel(agentRequest, controller.signal).catch(() => null) : Promise.resolve(null),
-            creationMode === "ai" && visionRequest ? quoteModel(visionRequest, controller.signal).catch(() => null) : Promise.resolve(null),
+        const visionRequest = separateVision ? textQuote(directionsModel, visionImageCount) : undefined;
+        type SingleQuoteResult = { ok: true; value: Awaited<ReturnType<typeof quoteModel>> | null } | { ok: false; error: string };
+        const settleTextQuote = (request: ReturnType<typeof textQuote>, model: string): Promise<SingleQuoteResult> =>
+            request
+                ? quoteModel(request, controller.signal).then(
+                      (value) => ({ ok: true as const, value }),
+                      (cause) => ({ ok: false as const, error: errorText(cause) }),
+                  )
+                : Promise.resolve({ ok: false as const, error: describeMissingQuoteRequest(model, "text") });
+        const runEntry = { signature, controller, promise: null as unknown as Promise<EcommerceQuoteState | null> };
+        const promise = Promise.all([
+            Promise.allSettled(imageRequests.map((entry) => (entry.request ? quoteModel(entry.request, controller.signal) : Promise.reject(new Error(entry.error))))),
+            creationMode === "ai" ? settleTextQuote(agentRequest, planningModel) : Promise.resolve<SingleQuoteResult>({ ok: true, value: null }),
+            creationMode === "ai" && separateVision ? settleTextQuote(visionRequest, directionsModel) : Promise.resolve<SingleQuoteResult>({ ok: true, value: null }),
         ]).then(([images, agent, vision]) => {
-            if (controller.signal.aborted) return;
+            if (quoteRunRef.current === runEntry) quoteRunRef.current = null;
+            if (controller.signal.aborted) return null;
             const costs = images.map((result) => (result.status === "fulfilled" ? result.value.quote.amountMicrocredits / 1_000_000 : null));
+            const firstImageFailure = images.find((result): result is PromiseRejectedResult => result.status === "rejected");
             const imageTotal = costs.length && costs.every((cost): cost is number => cost !== null) ? costs.reduce((sum, cost) => sum + cost, 0) * (usingPlan || draft.imageType === "sku" || draft.imageType === "marketing" ? 1 : requestedCount) : null;
-            const agentCost = agent ? agent.quote.amountMicrocredits / 1_000_000 : null;
+            const agentCost = agent.ok && agent.value ? agent.value.quote.amountMicrocredits / 1_000_000 : null;
+            const agentError = agent.ok ? undefined : agent.error;
             // One recognition call plus one planning call, each priced on its own model.
-            const visionCost = !directionsModel ? null : separateVision ? (vision ? vision.quote.amountMicrocredits / 1_000_000 : null) : agentCost;
-            setQuote({ image: costs.length === 1 ? costs[0] : imageTotal === null ? null : imageTotal / costs.length, imageTotal, agent: agentCost, vision: visionCost });
+            const visionCost = !directionsModel ? null : separateVision ? (vision.ok && vision.value ? vision.value.quote.amountMicrocredits / 1_000_000 : null) : agentCost;
+            const visionError = !directionsModel ? "后台商品识别模型不可用" : separateVision ? (vision.ok ? undefined : vision.error) : agentError;
+            const imageError = imageTotal === null ? (firstImageFailure ? errorText(firstImageFailure.reason) : !costs.length ? "请先填写生成项后再报价" : "图片模型暂时无法报价") : undefined;
+            const nextQuote: EcommerceQuoteState = {
+                image: costs.length === 1 ? costs[0] : imageTotal === null ? null : imageTotal / costs.length,
+                imageTotal,
+                agent: agentCost,
+                vision: visionCost,
+                agentError,
+                visionError,
+                imageError,
+            };
+            quoteRef.current = nextQuote;
+            setQuote(nextQuote);
+            setQuoteLoading(false);
+            return nextQuote;
         });
-        return () => controller.abort();
-    }, [config, creationMode, planningModel, directionsModel, commerceQuoteSignature(draft, plan, requestedCount)]);
+        runEntry.promise = promise;
+        quoteRunRef.current = runEntry;
+        return promise;
+    };
+    const ensureCurrentQuote = async (forceRetry = false): Promise<EcommerceQuoteState | null> => {
+        if (!forceRetry && quoteRunRef.current && quoteRunRef.current.signature === quoteRunSignature) {
+            return await quoteRunRef.current.promise;
+        }
+        return await startCommerceQuote(quoteRunSignature);
+    };
+
+    useEffect(() => {
+        void startCommerceQuote(quoteRunSignature);
+        return () => {
+            if (quoteRunRef.current?.signature === quoteRunSignature) {
+                quoteRunRef.current.controller.abort();
+                quoteRunRef.current = null;
+            }
+        };
+    }, [config, creationMode, planningModel, directionsModel, quoteSignature]);
 
     function composerFingerprint(source: EcommerceDraft) {
         const input = JSON.stringify([source.instruction, source.references.filter((ref) => ref.role !== "model").map((ref) => ref.resourceId), (source.layoutReferences || []).map((ref) => ref.resourceId)]);
@@ -1173,8 +1265,17 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             message.error("图片模型无法接收当前商品参考图，请更换模型");
             return;
         }
-        if (!ratioChoices.includes(draft.ratio) || !resolutionChoices.includes(draft.resolution) || quote?.agent == null || quote.vision == null || quote.imageTotal == null) {
-            message.error("请等待当前图片参数和模型的服务端报价");
+        if (!ratioChoices.includes(draft.ratio) || !resolutionChoices.includes(draft.resolution)) {
+            message.error("所选比例或分辨率不被图片模型支持");
+            return;
+        }
+        let activeQuote = quoteRef.current ?? quote;
+        if (activeQuote?.agent == null || activeQuote.vision == null || activeQuote.imageTotal == null) {
+            activeQuote = await ensureCurrentQuote();
+        }
+        if (activeQuote?.agent == null || activeQuote.vision == null || activeQuote.imageTotal == null) {
+            const reason = activeQuote?.agent == null ? activeQuote?.agentError : activeQuote.vision == null ? activeQuote.visionError : activeQuote.imageError;
+            message.error(reason ? `服务端报价未完成：${reason}` : "请等待当前图片参数和模型的服务端报价");
             return;
         }
         const owner = session;
@@ -1357,16 +1458,20 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             message.error("所选比例或分辨率不被图片模型支持");
             return;
         }
-        if (!quote) {
+        let activeQuote = quoteRef.current ?? quote;
+        if (!activeQuote || activeQuote.agent == null || activeQuote.imageTotal == null) {
+            activeQuote = await ensureCurrentQuote();
+        }
+        if (!activeQuote) {
             message.error("当前配置尚未完成服务端报价，请稍后重试");
             return;
         }
-        if (quote.agent == null) {
-            message.error("后台指定的视觉策划模型暂时无法报价，请稍后重试或联系管理员");
+        if (activeQuote.agent == null) {
+            message.error(activeQuote.agentError ? `后台视觉策划模型报价失败：${activeQuote.agentError}` : "后台指定的视觉策划模型暂时无法报价，请稍后重试或联系管理员");
             return;
         }
-        if (quote.imageTotal == null) {
-            message.error("图片模型暂时无法报价，请稍后重试或更换图片模型");
+        if (activeQuote.imageTotal == null) {
+            message.error(activeQuote.imageError ? `图片模型报价失败：${activeQuote.imageError}` : "图片模型暂时无法报价，请稍后重试或更换图片模型");
             return;
         }
         const owner = session;
@@ -1476,8 +1581,12 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             message.error(errorText(cause));
             return;
         }
-        if (quote?.imageTotal == null) {
-            message.error("当前图片方案尚未完成服务端报价，请稍后重试");
+        let activeQuote = quoteRef.current ?? quote;
+        if (activeQuote?.imageTotal == null) {
+            activeQuote = await ensureCurrentQuote();
+        }
+        if (activeQuote?.imageTotal == null) {
+            message.error(activeQuote?.imageError ? `当前图片方案报价失败：${activeQuote.imageError}` : "当前图片方案尚未完成服务端报价，请稍后重试");
             return;
         }
         if (!alreadySubmitting && !owner.beginSubmission()) return;
@@ -2013,7 +2122,9 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             const source = ensureModelDraft({ ...draft, count: requestedCount });
             const next = continueCommercePlan(directCommercePlan(source), plan, owner.project ? projectDraft(owner.project) : undefined);
             assertCommerceImageReferenceCapacity(commerceRequiredImageReferenceCount(source), imageProfile?.references.maxImages || 0);
-            if (quote?.imageTotal == null) throw new Error("请等待图片服务端报价后再生成");
+            let activeQuote = quoteRef.current ?? quote;
+            if (activeQuote?.imageTotal == null) activeQuote = await ensureCurrentQuote();
+            if (activeQuote?.imageTotal == null) throw new Error(activeQuote?.imageError ? `图片服务端报价失败：${activeQuote.imageError}` : "请等待图片服务端报价后再生成");
             await save(source, next, owner, { advanceRound: Boolean(plan?.images.length) });
             if (isCurrent(owner)) {
                 setDraft(source);
@@ -2058,8 +2169,36 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                 message.error(adminModelIssue);
                 return;
             }
-            if (estimate === null && (creationMode === "direct" || quote?.agent == null)) {
-                message.error("当前配置尚未完成服务端报价，请稍后重试");
+            if (creationMode === "ai" && (!planningModels.includes(planningModel) || !planningModels.includes(directionsModel))) {
+                message.error(`后台指定的分析模型无法读取当前 ${planningReferenceCount} 张商品图，请减少商品图或联系管理员更换模型`);
+                return;
+            }
+            if (!draft.imageModel || !imageModels.includes(draft.imageModel)) {
+                message.error("请选择可用的图片模型");
+                return;
+            }
+            const quoteReady = (value: EcommerceQuoteState | null) => {
+                if (!value) return false;
+                if (creationMode === "direct") return value.imageTotal !== null;
+                if (value.agent === null || value.vision === null) return false;
+                return pendingScreenCount || value.imageTotal !== null;
+            };
+            let activeQuote = quoteRef.current ?? quote;
+            if (!quoteReady(activeQuote)) {
+                activeQuote = await ensureCurrentQuote();
+            }
+            if (!quoteReady(activeQuote)) {
+                const reason =
+                    creationMode === "direct"
+                        ? activeQuote?.imageError
+                        : activeQuote?.agent == null
+                          ? activeQuote?.agentError
+                          : activeQuote.vision == null
+                            ? activeQuote.visionError
+                            : !pendingScreenCount && activeQuote.imageTotal == null
+                              ? activeQuote.imageError
+                              : undefined;
+                message.error(reason ? `服务端报价未完成：${reason}` : "当前配置尚未完成服务端报价，请稍后重试");
                 return;
             }
             if (localStorage.getItem(`ecommerce-confirm-skip:${scope}`) === "1") {
@@ -2702,7 +2841,30 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                     <footer className="ecs-footer">
                         <div className="ecs-estimate" aria-live="polite">
                             {estimate === null ? (
-                                <strong className="is-pending">待报价</strong>
+                                (() => {
+                                    const failureReason =
+                                        !quoteLoading && !pendingScreenCount
+                                            ? creationMode === "direct"
+                                                ? quote?.imageError
+                                                : quote?.agent == null
+                                                  ? quote?.agentError
+                                                  : quote?.vision == null
+                                                    ? quote?.visionError
+                                                    : quote?.imageTotal == null
+                                                      ? quote?.imageError
+                                                      : undefined
+                                            : undefined;
+                                    return (
+                                        <strong
+                                            className="is-pending"
+                                            title={failureReason}
+                                            style={failureReason ? { cursor: "pointer" } : undefined}
+                                            onClick={failureReason ? () => void ensureCurrentQuote(true) : undefined}
+                                        >
+                                            {quoteLoading ? "报价中…" : failureReason ? "点击重试报价" : "待报价"}
+                                        </strong>
+                                    );
+                                })()
                             ) : (
                                 <strong title={`预估消耗 ${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(estimate)} 积分`}>
                                     <CreditStar />
@@ -2839,7 +3001,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                         {estimate === null ? "起 · 图片费用按识别屏数另行报价" : ""}
                     </span>
                     <Button onClick={() => setConfirmOpen(false)}>取消</Button>
-                    <Button type="primary" onClick={() => beginConfirmedGeneration()} disabled={estimate === null && (creationMode === "direct" || quote?.agent == null)}>
+                    <Button type="primary" onClick={() => beginConfirmedGeneration()} disabled={estimate === null && (creationMode === "direct" || quote?.agent == null || quote?.vision == null || !pendingScreenCount)}>
                         {creationMode === "direct" ? "确认并出图" : confirmAction === "plan" ? "确认并策划" : "确认并开始"}
                     </Button>
                 </div>
