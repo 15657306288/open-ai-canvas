@@ -95,51 +95,60 @@ func TestServeResourceDeliveryStreamsPlatformBytesAndRangeMetadata(t *testing.T)
 	}
 }
 
-func TestPublicAndWorkspaceResourceCacheControl(t *testing.T) {
-	now := time.Date(2026, time.November, 22, 8, 0, 0, 0, time.UTC)
-	exp3h := now.Add(3 * time.Hour)
-	exp30s := now.Add(30 * time.Second)
-	exp48h := now.Add(48 * time.Hour)
+func TestPublicResourceCacheControl(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	now := time.Unix(1_700_000_000, 0).UTC()
+	pngDelivery := &service.ResourceDelivery{Resource: &model.Resource{ID: "res-1", MimeType: "image/png"}}
+	svgDelivery := &service.ResourceDelivery{Resource: &model.Resource{ID: "res-2", MimeType: "image/svg+xml"}}
 
-	thumbReady := &service.ResourceDelivery{Access: &assets.ResourceAccess{
-		RequestedVariant: assets.VariantThumbnail,
-		ActualVariant:    assets.VariantThumbnail,
-		ExpiresAt:        &exp3h,
-	}}
-	if got := publicResourceCacheControl(thumbReady, service.ResourceAccessOptions{Purpose: assets.PurposeDisplay, Variant: assets.VariantThumbnail}, now); got != "private, max-age=10800, immutable" {
-		t.Fatalf("ready thumbnail cache-control = %q", got)
-	}
-
-	thumbFallback := &service.ResourceDelivery{Access: &assets.ResourceAccess{
-		RequestedVariant: assets.VariantThumbnail,
-		ActualVariant:    assets.VariantOriginal,
-		ExpiresAt:        &exp3h,
-	}}
-	if got := publicResourceCacheControl(thumbFallback, service.ResourceAccessOptions{Purpose: assets.PurposeDisplay, Variant: assets.VariantThumbnail}, now); got != "private, no-cache" {
-		t.Fatalf("fallback thumbnail cache-control = %q, want private, no-cache", got)
+	cases := []struct {
+		name     string
+		target   string
+		delivery *service.ResourceDelivery
+		want     string
+	}{
+		{name: "clamps_21d_to_6d", target: "/public/resources/res-1/file?expires=1701814400", delivery: pngDelivery, want: "public, max-age=518400"},
+		{name: "uses_remaining_within_6d", target: "/public/resources/res-1/file?expires=1700014400", delivery: pngDelivery, want: "public, max-age=14400"},
+		{name: "download_disables_public_cache", target: "/public/resources/res-1/file?expires=1701814400&download=1", delivery: pngDelivery, want: "private, no-store"},
+		{name: "purpose_download_disables_public_cache", target: "/public/resources/res-1/file?expires=1701814400&purpose=download", delivery: pngDelivery, want: "private, no-store"},
+		{name: "access_disables_public_cache", target: "/public/resources/res-1/file?expires=1701814400&access=1", delivery: pngDelivery, want: "private, no-store"},
+		{name: "non_media_disables_public_cache", target: "/public/resources/res-2/file?expires=1701814400", delivery: svgDelivery, want: "private, no-store"},
+		{name: "expired_disables_public_cache", target: "/public/resources/res-1/file?expires=1699999999", delivery: pngDelivery, want: "private, no-store"},
 	}
 
-	if got := publicResourceCacheControl(thumbReady, service.ResourceAccessOptions{Purpose: assets.PurposeDownload, Variant: assets.VariantOriginal}, now); got != "private, no-cache" {
-		t.Fatalf("download cache-control = %q, want private, no-cache", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodGet, tc.target, nil)
+			if got := publicResourceCacheControl(c, tc.delivery, now); got != tc.want {
+				t.Fatalf("publicResourceCacheControl() = %q, want %q", got, tc.want)
+			}
+		})
 	}
+}
 
-	shortExp := &service.ResourceDelivery{Access: &assets.ResourceAccess{ActualVariant: assets.VariantOriginal, ExpiresAt: &exp30s}}
-	if got := publicResourceCacheControl(shortExp, service.ResourceAccessOptions{Purpose: assets.PurposeDisplay, Variant: assets.VariantOriginal}, now); got != "private, no-cache" {
-		t.Fatalf("near-expiry cache-control = %q, want private, no-cache", got)
-	}
+func TestServeResourceDeliveryHeadSkipsBody(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	resource := &model.Resource{ID: "resource-1", MimeType: "video/mp4", UpdatedAt: time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)}
+	router := gin.New()
+	router.HEAD("/resource", func(c *gin.Context) {
+		serveResourceDelivery(c, &service.ResourceDelivery{
+			Resource: resource,
+			Access:   &assets.ResourceAccess{ResourceID: resource.ID, Delivery: assets.DeliveryLocal},
+			Stream:   &assets.ResourceStream{Resource: resource, Body: io.NopCloser(strings.NewReader("stream-body")), StatusCode: http.StatusOK, ContentLength: 11, AcceptRanges: "bytes"},
+		}, "public, max-age=518400", "")
+	})
 
-	longExp := &service.ResourceDelivery{Access: &assets.ResourceAccess{ActualVariant: assets.VariantOriginal, ExpiresAt: &exp48h}}
-	if got := publicResourceCacheControl(longExp, service.ResourceAccessOptions{Purpose: assets.PurposeDisplay, Variant: assets.VariantOriginal}, now); got != "private, max-age=86400, immutable" {
-		t.Fatalf("capped cache-control = %q, want 86400 cap", got)
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodHead, "/resource", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", recorder.Code)
 	}
-
-	if got := workspaceResourceCacheControl("team-1", thumbReady, service.ResourceAccessOptions{Purpose: assets.PurposeDisplay, Variant: assets.VariantThumbnail}); got != "private, no-store" {
-		t.Fatalf("team cache-control = %q, want private, no-store", got)
+	if recorder.Body.Len() != 0 {
+		t.Fatalf("HEAD wrote %d bytes", recorder.Body.Len())
 	}
-	if got := workspaceResourceCacheControl("", thumbReady, service.ResourceAccessOptions{Purpose: assets.PurposeDisplay, Variant: assets.VariantThumbnail}); got != "private, max-age=3600" {
-		t.Fatalf("personal workspace cache-control = %q, want private, max-age=3600", got)
-	}
-	if got := workspaceResourceCacheControl("", thumbFallback, service.ResourceAccessOptions{Purpose: assets.PurposeDisplay, Variant: assets.VariantThumbnail}); got != "private, no-cache" {
-		t.Fatalf("personal fallback cache-control = %q, want private, no-cache", got)
+	if recorder.Header().Get("Cache-Control") != "public, max-age=518400" || recorder.Header().Get("Content-Length") != "11" || recorder.Header().Get("Accept-Ranges") != "bytes" {
+		t.Fatalf("unexpected HEAD headers: %#v", recorder.Header())
 	}
 }

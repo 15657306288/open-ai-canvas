@@ -154,11 +154,16 @@ func (r *Repository) SaveResource(resource *model.Resource) error {
 	return r.db.Save(resource).Error
 }
 
-// UpdateResourceThumbnail only updates a still-ready row and cannot resurrect a deleted resource.
-func (r *Repository) UpdateResourceThumbnail(userID string, id string, values map[string]any) (bool, error) {
+func (r *Repository) UpdateResourceThumbnail(source *model.Resource, values map[string]any) (bool, error) {
+	previousStatuses := []string{""}
+	if values["thumbnail_status"] == model.ThumbnailStatusReady {
+		previousStatuses = append(previousStatuses, model.ThumbnailStatusFailed)
+	}
 	result := r.db.Model(&model.Resource{}).
-		Where("id = ? AND user_id = ? AND status = ?", id, userID, model.ResourceStatusReady).
-		Updates(values)
+		Where("id = ? AND user_id = ? AND status = ?", source.ID, source.UserID, model.ResourceStatusReady).
+		Where("provider = ? AND endpoint = ? AND bucket = ? AND object_key = ?", source.Provider, source.Endpoint, source.Bucket, source.ObjectKey).
+		Where("thumbnail_status IS NULL OR thumbnail_status IN ?", previousStatuses).
+		UpdateColumns(values)
 	return result.RowsAffected == 1, result.Error
 }
 
@@ -252,37 +257,6 @@ func (r *Repository) ResetStuckPlaybackTranscodes() error {
 	return r.db.Model(&model.Resource{}).
 		Where("playback_status = ?", model.PlaybackStatusProcessing).
 		Updates(map[string]any{"playback_status": "", "playback_error": ""}).Error
-}
-
-// ThumbnailPendingImages 返回就绪但尚未生成画布缩略图的本地与云端图片，按最新优先回填。
-func (r *Repository) ThumbnailPendingImages(limit int) ([]model.Resource, error) {
-	var resources []model.Resource
-	if limit <= 0 || limit > 100 {
-		limit = 20
-	}
-	err := r.db.Where("kind = ? AND status = ? AND (thumbnail_status = ? OR thumbnail_status IS NULL)",
-		"image", model.ResourceStatusReady, "").
-		Order("created_at desc, id desc").Limit(limit).Find(&resources).Error
-	return resources, err
-}
-
-// ClaimImageThumbnail 原子地把待生成缩略图的图片置为 processing，避免上传、按需访问与启动回填并发重复处理。
-func (r *Repository) ClaimImageThumbnail(id string) (bool, error) {
-	res := r.db.Model(&model.Resource{}).
-		Where("id = ? AND kind = ? AND status = ? AND (thumbnail_status = ? OR thumbnail_status IS NULL)",
-			id, "image", model.ResourceStatusReady, "").
-		Updates(map[string]any{"thumbnail_status": model.ThumbnailStatusProcessing})
-	if res.Error != nil {
-		return false, res.Error
-	}
-	return res.RowsAffected > 0, nil
-}
-
-// ResetStuckImageThumbnails 服务重启时把卡在 processing 的缩略图任务重置回待处理。
-func (r *Repository) ResetStuckImageThumbnails() error {
-	return r.db.Model(&model.Resource{}).
-		Where("thumbnail_status = ?", model.ThumbnailStatusProcessing).
-		Updates(map[string]any{"thumbnail_status": ""}).Error
 }
 
 func (r *Repository) ResourceCleanupCandidates(incompleteBefore time.Time, readyBefore time.Time, limit int) ([]model.Resource, error) {

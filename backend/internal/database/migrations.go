@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const CurrentSchemaVersion int64 = 111
+const CurrentSchemaVersion int64 = 121
 
 const baselineSchemaChecksum = "sha256:open-ai-canvas-schema-v1-20260830"
 const schemaMigrationAppliedAtIndexChecksum = "sha256:schema-migrations-applied-at-index-v2-20260830"
@@ -406,6 +406,103 @@ var schemaMigrations = []migration{
 		}
 		return tx.Migrator().CreateIndex(&model.ChannelModel{}, "ProtocolRelease")
 	}},
+	{version: 112, name: "cloud_agent_history_archives", checksum: "sha256:cloud-agent-history-archives-v112-20261123", apply: func(tx *gorm.DB) error {
+		if err := tx.AutoMigrate(&model.CloudAgentExecution{}, &model.CloudAgentHistoryArchive{}); err != nil {
+			return err
+		}
+		return reconcileAgentStorageUsage(tx)
+	}},
+	{version: 113, name: "redeem_batch_limits_and_capability_pools", checksum: "sha256:redeem-batch-limits-and-capability-pools-v113-20261125", apply: migrateRedeemBatchLimitsAndCapabilityPools},
+	{version: 114, name: "drama_cast_category", checksum: "sha256:drama-cast-category-v114", apply: func(tx *gorm.DB) error {
+		if !tx.Migrator().HasTable(&model.DramaCast{}) || tx.Migrator().HasColumn(&model.DramaCast{}, "Category") {
+			return nil
+		}
+		return tx.Migrator().AddColumn(&model.DramaCast{}, "Category")
+	}},
+	{version: 115, name: "drama_episode_rewrite_review", checksum: "sha256:drama-episode-rewrite-review-v115", apply: func(tx *gorm.DB) error {
+		if !tx.Migrator().HasColumn(&model.DramaEpisode{}, "RewriteReviewRequired") {
+			if err := tx.Migrator().AddColumn(&model.DramaEpisode{}, "RewriteReviewRequired"); err != nil {
+				return err
+			}
+		}
+		if !tx.Migrator().HasColumn(&model.DramaJob{}, "RunWhilePaused") {
+			return tx.Migrator().AddColumn(&model.DramaJob{}, "RunWhilePaused")
+		}
+		return nil
+	}},
+	{version: 116, name: "api_log_protocol_snapshot", checksum: "sha256:api-log-protocol-snapshot-v116", apply: migrateAPILogProtocol},
+	{version: 117, name: "drama_episode_novel_dialogue_mode", checksum: "sha256:drama-episode-novel-dialogue-mode-v117", apply: func(tx *gorm.DB) error {
+		if tx.Migrator().HasColumn(&model.DramaEpisode{}, "NovelDialogueMode") {
+			return nil
+		}
+		return tx.Migrator().AddColumn(&model.DramaEpisode{}, "NovelDialogueMode")
+	}},
+	{version: 118, name: "drama_episode_source_windows", checksum: "sha256:drama-episode-source-windows-v118", apply: func(tx *gorm.DB) error {
+		if tx.Migrator().HasColumn(&model.DramaEpisode{}, "SourceWindowsJSON") {
+			return nil
+		}
+		return tx.Migrator().AddColumn(&model.DramaEpisode{}, "SourceWindowsJSON")
+	}},
+	{version: 119, name: "drama_settings_presets", checksum: "sha256:drama-settings-presets-v119", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.DramaSettingsPreset{})
+	}},
+	{version: 120, name: "drama_video_edit_points", checksum: "sha256:drama-video-edit-points-v120", apply: func(tx *gorm.DB) error {
+		for _, column := range []struct {
+			entity any
+			field  string
+		}{{&model.DramaSegment{}, "PromptContentDurationMs"}, {&model.DramaSegment{}, "VideoContentDurationMs"}, {&model.DramaTake{}, "ContentDurationMs"}} {
+			if !tx.Migrator().HasColumn(column.entity, column.field) {
+				if err := tx.Migrator().AddColumn(column.entity, column.field); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}},
+	{version: 121, name: "creative_mcp_market_templates", checksum: "sha256:creative-mcp-market-templates-v121", apply: seedCreativeMCPMarketTemplates},
+}
+
+func migrateRedeemBatchLimitsAndCapabilityPools(tx *gorm.DB) error {
+	for _, change := range []struct {
+		entity  any
+		columns []string
+	}{
+		{&model.RedeemBatch{}, []string{"one_per_user", "allowed_capability"}},
+		{&model.CreditAccount{}, []string{"image_available_microcredits", "image_reserved_microcredits", "video_available_microcredits", "video_reserved_microcredits"}},
+		{&model.BillingOrder{}, []string{"image_reserved_microcredits", "video_reserved_microcredits", "image_actual_microcredits", "video_actual_microcredits"}},
+	} {
+		if !tx.Migrator().HasTable(change.entity) {
+			if err := tx.AutoMigrate(change.entity); err != nil {
+				return err
+			}
+			continue
+		}
+		for _, column := range change.columns {
+			if !tx.Migrator().HasColumn(change.entity, column) {
+				if err := tx.Migrator().AddColumn(change.entity, column); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if !tx.Migrator().HasTable(&model.RedeemCode{}) {
+		return tx.AutoMigrate(&model.RedeemCode{})
+	}
+	if !tx.Migrator().HasIndex(&model.RedeemCode{}, "idx_redeem_codes_batch_status_user") {
+		return tx.Migrator().CreateIndex(&model.RedeemCode{}, "idx_redeem_codes_batch_status_user")
+	}
+	return nil
+}
+
+func migrateAPILogProtocol(tx *gorm.DB) error {
+	for _, column := range []string{"ProtocolPluginID", "ProtocolPluginName", "ProtocolPluginVersion", "ProtocolProviderID"} {
+		if !tx.Migrator().HasColumn(&model.ApiCallLog{}, column) {
+			if err := tx.Migrator().AddColumn(&model.ApiCallLog{}, column); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func migrateAPILogGenerationContent(tx *gorm.DB) error {

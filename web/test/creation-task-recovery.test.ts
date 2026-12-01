@@ -4,6 +4,8 @@ import { attachCreationTaskContexts, bindDiscoveredCreationTasks, creationMessag
 import type { CreationConversation, CreationMessage } from "@/pages/create/creation-types";
 import { pendingCreationTaskIds, unlinkedCreationMessages } from "@/services/creation-conversation-store";
 import { recoverCreationTextTask } from "@/services/creation-text-task-recovery";
+import { recoverMissingVideoResult } from "@/pages/create/creation-runtime";
+import { apiClient } from "@/services/api/request";
 
 const runtime = { recoverCreationTextTask } as unknown as Parameters<typeof reconcileCreationTaskMessages>[0];
 const at = "2026-10-27T11:00:00.000Z";
@@ -23,6 +25,31 @@ function conversations(message: CreationMessage): CreationConversation[] {
 const messageOf = (value: CreationConversation[]) => value[0].messages[1];
 
 describe("首页创作：页面没跟上 ≠ 生成失败", () => {
+    test("手动取回有上游回执但缺少结果的旧视频，普通刷新和其他失败保持只读", async () => {
+        const failed = task({ status: "failed", providerRequestId: "original-provider-job", error: "声明式协议已完成但没有返回结果" });
+        const saved = task({ status: "succeeded", resultJson: JSON.stringify({ video: { storageKey: "resource:clip" } }) });
+        const originalAdapter = apiClient.defaults.adapter;
+        const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+        const requests: string[] = [];
+        if (!originalWindow) Object.defineProperty(globalThis, "window", { configurable: true, value: new EventTarget() });
+        apiClient.defaults.adapter = async (config) => {
+            requests.push(`${config.method} ${config.url}`);
+            return { config, status: 200, statusText: "OK", headers: {}, data: { code: 0, data: { task: saved, recovered: true, billingSettled: true, providerStatus: "succeeded" } } };
+        };
+        try {
+            const { signal } = new AbortController();
+            for (const other of [saved, task(), { ...failed, type: "canvas_image" }, { ...failed, error: "内容审核失败" }, { ...failed, canRecoverMedia: true }, { ...failed, providerRequestId: "" }]) {
+                expect(await recoverMissingVideoResult(other, signal)).toBeUndefined();
+            }
+            const recovery = await recoverMissingVideoResult(failed, signal);
+            expect(recovery?.task).toEqual(saved);
+            expect(requests).toEqual(["post /tasks/task-1/query-provider"]);
+        } finally {
+            apiClient.defaults.adapter = originalAdapter;
+            if (!originalWindow) Reflect.deleteProperty(globalThis, "window");
+        }
+    });
+
     test("轮询中断后任务仍在跑：失败消息回到生成中，并带上真实阶段与进度", () => {
         const next = messageOf(reconcileCreationTaskMessages(runtime, conversations(assistant({ status: "error", errorKind: "sync", error: "网络异常。", content: "生成失败" })), [task({ stage: "上游生成中", progress: 40 })]));
         expect(next).toMatchObject({ status: "pending", generationStatus: "running", generationStage: "上游生成中", generationProgress: 40 });
@@ -55,6 +82,13 @@ describe("首页创作：页面没跟上 ≠ 生成失败", () => {
     test("后端已确认失败的消息不会被之后的快照改写", () => {
         const source = conversations(assistant({ status: "error", errorKind: "task", error: "模型服务处理失败" }));
         expect(reconcileCreationTaskMessages(runtime, source, [task({ status: "succeeded", creationResultStorageKeys: ["resource:video-1"] })])).toBe(source);
+    });
+
+    test("声明式协议缺少结果地址时，后台转存后可以补回同一任务结果", () => {
+        const source = conversations(assistant({ status: "error", errorKind: "task", error: "声明式协议已完成但没有返回结果" }));
+        expect(creationMessageNeedsResultSync(source[0].messages[1])).toBe(true);
+        const next = messageOf(reconcileCreationTaskMessages(runtime, source, [task({ status: "succeeded", creationResultStorageKeys: ["resource:video-1"] })]));
+        expect(next).toMatchObject({ status: "done", resultStorageKeys: ["resource:video-1"] });
     });
 
     test("阶段和进度没有变化时不产生新对象，避免每次轮询都重写本地记录", () => {
@@ -94,12 +128,13 @@ describe("首页创作恢复监听范围", () => {
                     { id: "pending", role: "assistant" as const, mode: "video", status: "pending", taskIds: ["task-pending"] },
                     { id: "sync", role: "assistant" as const, mode: "video", status: "error", errorKind: "sync", taskIds: ["task-sync"] },
                     { id: "legacy", role: "assistant" as const, mode: "video", status: "error", taskIds: ["task-legacy"] },
-                    { id: "failed", role: "assistant" as const, mode: "video", status: "error", errorKind: "task", taskIds: ["task-failed"] },
+                    { id: "failed", role: "assistant" as const, mode: "video", status: "error", errorKind: "task", error: "模型服务处理失败", taskIds: ["task-failed"] },
+                    { id: "recoverable", role: "assistant" as const, mode: "video", status: "error", errorKind: "task", error: "声明式协议已完成但没有返回结果", taskIds: ["task-recoverable"] },
                     { id: "done", role: "assistant" as const, mode: "video", status: "done", taskIds: ["task-done"] },
                 ],
             },
         ];
-        expect(pendingCreationTaskIds(stored)).toEqual(["task-pending", "task-sync", "task-legacy"]);
+        expect(pendingCreationTaskIds(stored)).toEqual(["task-pending", "task-sync", "task-legacy", "task-recoverable"]);
     });
 
     test("提交阶段未写回 taskIds 的 pending 消息可按 (conversationId, messageId) 反查并完整恢复结果", () => {

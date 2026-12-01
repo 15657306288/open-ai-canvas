@@ -27,10 +27,10 @@ function optionValue(value: unknown, kind: string, path: string) {
         if (value === true || value === "true") return true;
         if (value === false || value === "false") return false;
     } else if (kind === "number") {
-        const number = typeof value === "number" ? value : typeof value === "string" && /^-?\d+$/.test(value) ? Number(value) : NaN;
-        if (Number.isSafeInteger(number)) return number;
+        const number = typeof value === "number" ? value : typeof value === "string" && /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(value) ? Number(value) : NaN;
+        if (Number.isFinite(number)) return number;
     } else if (typeof value === "string") return value;
-    return fieldError(path, `必须是${kind === "boolean" ? "布尔值" : kind === "number" ? "整数" : "文本"}`);
+    return fieldError(path, `必须是${kind === "boolean" ? "布尔值" : kind === "number" ? "有限数值" : "文本"}`);
 }
 
 export function validateGenerationSpec(value: unknown): GenerationSpec {
@@ -69,7 +69,7 @@ export function validateGenerationSpec(value: unknown): GenerationSpec {
         options[field.name] = optionValue(current, field.kind, `options.${field.name}`);
     }
     if (typeof options.durationSeconds === "number" && options.durationSeconds < 0) fieldError("options.durationSeconds", "不能为负数");
-    if (typeof options.count === "number" && options.count < 1) fieldError("options.count", "必须为正整数");
+    if (typeof options.count === "number" && (!Number.isSafeInteger(options.count) || options.count < 1)) fieldError("options.count", "必须为正整数");
     if (!Array.isArray(raw.referenceBindings)) fieldError("referenceBindings", "必须是数组");
     const ids = new Set<string>();
     const orders = new Set<number>();
@@ -98,7 +98,17 @@ export function readNodeGenerationSpec(node: Pick<CanvasNodeData, "type" | "meta
     const mode = canvasGenerationMode(node.type);
     if (!mode) return undefined;
     const metadata = (node.metadata || {}) as Record<string, unknown>;
-    const stored = metadata.generationSpec ? validateGenerationSpec(metadata.generationSpec) : undefined;
+    const rawStored = metadata.generationSpec && typeof metadata.generationSpec === "object" && !Array.isArray(metadata.generationSpec) ? (metadata.generationSpec as Record<string, unknown>) : undefined;
+    let stored: GenerationSpec | undefined;
+    if (rawStored) {
+        try {
+            stored = validateGenerationSpec(rawStored);
+        } catch {
+            // 历史 Agent 草稿可能只写入 generationSpec.options，或把 version 序列化成文本。
+            // 回退到扁平镜像字段，避免旧节点阻断整个画布，同时继续由最终合同校验约束写入值。
+            stored = undefined;
+        }
+    }
     const options: Record<string, unknown> = { ...stored?.options };
     // generationSpec is the canonical contract once present. Legacy node fields are only
     // read for migration, otherwise a stale compatibility mirror can silently overwrite
@@ -106,11 +116,18 @@ export function readNodeGenerationSpec(node: Pick<CanvasNodeData, "type" | "meta
     if (!stored) {
         for (const field of GENERATION_OPTION_FIELDS) {
             if (!(field.modes as readonly string[]).includes(mode)) continue;
-            if (!(field.node in metadata)) continue;
-            const value = metadata[field.node];
+            const value = field.node in metadata ? metadata[field.node] : rawStored && typeof rawStored.options === "object" && !Array.isArray(rawStored.options) ? (rawStored.options as Record<string, unknown>)[field.name] : undefined;
+            if (value === undefined && !(field.node in metadata)) continue;
             if (value === undefined || value === null || (value === "" && field.name !== "audioVoice")) delete options[field.name];
             else options[field.name] = optionValue(value, field.kind, field.node);
         }
+    } else if (mode === "video" && !Object.prototype.hasOwnProperty.call(options, "durationSeconds")) {
+        // A valid generationSpec written by an older Agent may omit duration
+        // while the compatibility mirror still carries the user's choice.
+        // Migrate only this field so other flat mirrors cannot override the
+        // canonical contract.
+        const legacyDuration = metadata.seconds;
+        if (legacyDuration !== undefined && legacyDuration !== null && legacyDuration !== "") options.durationSeconds = optionValue(legacyDuration, "number", "seconds");
     }
     const modelSelection =
         stored?.modelSelection ||
@@ -122,7 +139,7 @@ export function readNodeGenerationSpec(node: Pick<CanvasNodeData, "type" | "meta
                   return model ? ({ kind: "channel", channelId: model.channelId, modelKey: model.model } as const) : undefined;
               })()
             : undefined);
-    const prompt = stored?.prompt ?? (typeof metadata.composerContent === "string" ? metadata.composerContent : typeof metadata.prompt === "string" ? metadata.prompt : "");
+    const prompt = stored?.prompt ?? (typeof rawStored?.prompt === "string" ? rawStored.prompt : typeof metadata.composerContent === "string" ? metadata.composerContent : typeof metadata.prompt === "string" ? metadata.prompt : "");
     return validateGenerationSpec({
         version: GENERATION_CONTRACT_VERSION,
         mode,
@@ -130,7 +147,7 @@ export function readNodeGenerationSpec(node: Pick<CanvasNodeData, "type" | "meta
         options,
         ...(modelSelection ? { modelSelection } : {}),
         referenceBindings: stored?.referenceBindings || [],
-        textInputMode: stored?.textInputMode || (mode === "video" ? "prompt-only" : "append-sources"),
+        textInputMode: stored?.textInputMode || (rawStored?.textInputMode === "prompt-only" || rawStored?.textInputMode === "append-sources" ? rawStored.textInputMode : mode === "video" ? "prompt-only" : "append-sources"),
     });
 }
 

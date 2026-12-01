@@ -11,10 +11,11 @@ import { useTranslation } from "react-i18next";
 import type { AssetLibraryPickerItem } from "@/components/assets/asset-library-picker-modal";
 import { PersonalSpaceCreditOverview } from "@/components/layout/team-space-directory";
 import { generationErrorCode, generationErrorMessage } from "@/lib/generation-error";
+import { creationMessageMayHaveExternalVideoResult } from "@/lib/creation-message-recovery";
 import { useGenerationBatchLimit } from "@/lib/generation-batch-limit";
 import { isGenerationCostUncertainError } from "@/lib/canvas/canvas-generation-batch";
 import { imageParameterRequest } from "@/lib/image-parameters";
-import { creationResultAssetIds } from "@/lib/canvas/canvas-asset-handoff";
+import { creationResultAssetIds, creationResultStorageKeysForMessage } from "@/lib/canvas/canvas-asset-handoff";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { audioUploadTitleFromFileName } from "@/lib/audio-upload-title";
 import { continueCreationConversationOnCanvas } from "@/services/creation-canvas-conversation";
@@ -719,10 +720,16 @@ export default function CreatePage() {
             const contextual = attachCreationTaskContexts(tasks, conversationsRef.current);
             const persistedTasks = await materializeCreationTaskResults(runtime, contextual, signal);
             if (!active()) return persistedTasks;
-            const attachable = persistedTasks.filter(
-                (task) => task.status === "succeeded" && Boolean(task.clientContext?.conversationId && task.clientContext.messageId) && Boolean(task.creationResultUrls?.length || task.creationResultStorageKeys?.length),
-            );
-            for (const task of attachable) {
+            const assetsAlreadyInLibrary = useAssetStore.getState().assets;
+            const recoveredTasks = persistedTasks.map((task) => {
+                const messageId = task.clientContext?.messageId;
+                if (task.status !== "succeeded" || !messageId || task.creationResultStorageKeys?.length || task.creationResultUrls?.length) return task;
+                const existingStorageKeys = creationResultStorageKeysForMessage(assetsAlreadyInLibrary, { messageId, taskIds: [task.id] });
+                return existingStorageKeys.length ? { ...task, creationResultStorageKeys: existingStorageKeys } : task;
+            });
+            for (const task of recoveredTasks.filter(
+                (candidate) => candidate.status === "succeeded" && Boolean(candidate.clientContext?.conversationId && candidate.clientContext.messageId) && Boolean(candidate.creationResultUrls?.length || candidate.creationResultStorageKeys?.length),
+            )) {
                 const conversationId = task.clientContext!.conversationId!;
                 const messageId = task.clientContext!.messageId!;
                 try {
@@ -757,7 +764,7 @@ export default function CreatePage() {
                     console.warn("创作任务结果挂载失败，将使用已物化结果收敛消息状态", error);
                 }
             }
-            return persistedTasks;
+            return recoveredTasks;
         },
         [updateConversationMessage],
     );
@@ -878,6 +885,20 @@ export default function CreatePage() {
         };
     }, [hydrated, unlinkedDiscoveryKey, userId]);
 
+    useEffect(() => {
+        const remountRecovery = () => {
+            if (document.visibilityState === "hidden") return;
+            const hasExternallyRecoverableTask = conversationsRef.current.some((conversation) => conversation.messages.some((message) => creationMessageMayHaveExternalVideoResult(message)));
+            if (hasExternallyRecoverableTask) setRecoveryEpoch((value) => value + 1);
+        };
+        window.addEventListener("focus", remountRecovery);
+        document.addEventListener("visibilitychange", remountRecovery);
+        return () => {
+            window.removeEventListener("focus", remountRecovery);
+            document.removeEventListener("visibilitychange", remountRecovery);
+        };
+    }, []);
+
     const beginResultRefresh = (messageId: string) => {
         if (resultRefreshIdsRef.current.has(messageId)) return null;
         resultRefreshIdsRef.current.add(messageId);
@@ -923,12 +944,19 @@ export default function CreatePage() {
                 toast.info("暂未找到对应的后台任务，若确认未扣费可点击重新生成");
                 return;
             }
-            const tasks = await Promise.all(taskIds.map((id) => runtime.queryGenerationTask(id, { signal: refresh.signal })));
+            const snapshots = await Promise.all(taskIds.map((id) => runtime.queryGenerationTask(id, { signal: refresh.signal })));
             if (refresh.signal.aborted || scope !== getActiveUserScope()) return;
+            const queries = await Promise.allSettled(snapshots.map((task) => runtime.recoverMissingVideoResult(task, refresh.signal)));
+            if (refresh.signal.aborted || scope !== getActiveUserScope()) return;
+            const tasks = queries.map((query, index) => (query.status === "fulfilled" && query.value ? query.value.task : snapshots[index]));
             const persistedTasks = await applyCreationTaskSnapshots(runtime, tasks, refresh.signal);
             if (refresh.signal.aborted || scope !== getActiveUserScope()) return;
             setConversations((current) => reconcileCreationTaskMessages(runtime, current, persistedTasks, { reviveMessageIds: new Set([item.id]) }));
-            if (tasks.some((task) => task.status === "queued" || task.status === "running")) {
+            const rejected = queries.find((query) => query.status === "rejected");
+            if (rejected) throw rejected.reason;
+            if (queries.some((query) => query.status === "fulfilled" && query.value?.recovered === false)) {
+                toast.info(t("library.tasks.page.upstreamPending"));
+            } else if (tasks.some((task) => task.status === "queued" || task.status === "running")) {
                 setRecoveryEpoch((value) => value + 1);
                 toast.info(t("create.page.taskStillRunning"));
             } else if (persistedTasks.some((task) => task.status === "succeeded" && !task.creationResultUrls?.length && !task.creationResultStorageKeys?.length)) {
@@ -1105,7 +1133,7 @@ export default function CreatePage() {
         setLibraryOpen(false);
     };
 
-    const addDroppedReferences = async (drop: CreationReferenceDrop) => {
+    const addComposerReferences = async (drop: CreationReferenceDrop) => {
         if (!requireCreationLogin() || busy || referenceReplacementBusy || referenceDropLock.current) return;
         const maxImages = mode === "video" ? videoReferenceLimits?.maxImages || 0 : maxReferences;
         const maxAttachments = mode === "video" ? Infinity : maxReferences;
@@ -1129,6 +1157,9 @@ export default function CreatePage() {
                 const next = appendCreationReference(attachmentsRef.current, attachment, maxImages, maxAttachments);
                 attachmentsRef.current = next;
                 setAttachments(next);
+                window.requestAnimationFrame(() => {
+                    if (active()) composerFocusRef.current?.focus({ preventScroll: true });
+                });
                 return;
             }
             const files = drop.files.filter((file) => file.type.startsWith("image/"));
@@ -1933,6 +1964,18 @@ export default function CreatePage() {
     };
 
     const generationActive = activeConversation.messages.some((message) => message.role === "assistant" && message.status === "pending");
+    const canReferencePreviousImage =
+        mode === "image" &&
+        maxReferences > 0 &&
+        !attachments.some((attachment) => creationAttachmentKind(attachment) === "image") &&
+        activeConversation.messages.some((message) => message.mode === "image" && message.status === "done" && (message.resultStorageKeys?.length || message.resultUrls?.length));
+    const startPrompt = (nextMode: CreationMode, nextPrompt: string) => {
+        setAgentMode(false);
+        selectMode(nextMode);
+        setPrompt(nextPrompt);
+        threadScrollRef.current?.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
+        window.requestAnimationFrame(() => composerFocusRef.current?.focus({ preventScroll: true }));
+    };
 
     const composerProps = {
         mode,
@@ -1942,7 +1985,7 @@ export default function CreatePage() {
         generationActive,
         referenceReplacementBusy,
         referenceDropBusy,
-        onReferenceDrop: addDroppedReferences,
+        onReferenceDrop: addComposerReferences,
         attachments,
         referenceImageSize,
         maxReferences,
@@ -2170,6 +2213,8 @@ export default function CreatePage() {
                                                 onRecoverMedia={() => void recoverMessageMedia(item)}
                                                 refreshingResult={resultRefreshIds.has(item.id)}
                                                 onCreateVariant={() => createVariant(item, index)}
+                                                onUseImageReference={(image) => void addComposerReferences({ kind: "result", image })}
+                                                imageReferenceBusy={busy || referenceReplacementBusy || referenceDropBusy}
                                                 onContinueCanvas={(ids) => void continueOnCanvas(ids)}
                                                 openingCanvas={openingCanvas}
                                                 onEditUserMessage={(text) => {
@@ -2183,7 +2228,7 @@ export default function CreatePage() {
                             </section>
                         </main>
                         <section className="creation-thread-composer">
-                            <CreationComposer {...composerProps} variant="thread" />
+                            <CreationComposer {...composerProps} variant="thread" placeholderOverride={canReferencePreviousImage ? "描述新画面，修改之前的图请先点「用作参考图」" : undefined} />
                         </section>
                     </div>
                 )}

@@ -49,6 +49,12 @@ export type AgentApprovalPreviewOperation =
     | "plan_step"
     | "adopt_drama_media"
     | "update_drama_shot"
+    | "update_drama_settings"
+    | "create_drama_episode"
+    | "update_drama_chapter"
+    | "update_channel"
+    | "page_control"
+    | "create_canvas"
     | "previs_scene_create"
     | "previs_apply_patch";
 
@@ -86,13 +92,20 @@ export type AgentApproval = {
 
 export type AgentRun = {
     pageContext?: import("@/lib/agent-page-context").AgentPageContext;
+    pendingPageObservation?: {
+        callId: string;
+        tool: string;
+        action: string;
+        arguments?: string;
+        result?: Record<string, unknown>;
+    };
     id: string;
     conversationId?: string;
     parentId?: string;
     userPrompt?: string;
     idempotencyKey?: string;
     canvasId: string;
-    status: "queued" | "running" | "waiting_approval" | "completed" | "failed" | "cancelled" | "rejected";
+    status: "queued" | "running" | "waiting_approval" | "waiting_user" | "completed" | "failed" | "cancelled" | "rejected";
     permissionMode: AgentPermissionMode;
     revision?: number;
     cleanupPending?: boolean;
@@ -101,6 +114,7 @@ export type AgentRun = {
     createdAt: string;
     updatedAt: string;
     skills?: Array<{ id: string; name: string; version: string; hash: string }>;
+    readableSkillCount?: number;
     events?: AgentEvent[];
     eventCount?: number;
     latestSeq?: number;
@@ -205,6 +219,17 @@ export function sendAgentInterjection(runId: string, input: { text: string; mess
     return http.post<{ accepted: boolean; pending: number }>(`/agent/runs/${encodeURIComponent(runId)}/interjections`, input, { timeout: 20_000 });
 }
 
+export type AgentPageControlObservation = {
+    callId: string;
+    action: "inspect" | "locate" | "search" | "invoke" | "form" | "navigate";
+    message: string;
+    controls?: Array<{ label: string; type: string; executable: boolean }>;
+};
+
+export function sendAgentPageObservation(runId: string, input: AgentPageControlObservation) {
+    return http.post<{ accepted: boolean }>(`/agent/runs/${encodeURIComponent(runId)}/page-observations`, input, { timeout: 15_000 });
+}
+
 /** 撤回尚未送达模型的插话；不会停止本轮，也不会取消已提交的生成任务。 */
 export function withdrawAgentInterjection(runId: string, messageId: string) {
     return http.delete<{ withdrawn: boolean }>(`/agent/runs/${encodeURIComponent(runId)}/interjections/${encodeURIComponent(messageId)}`, { timeout: 15_000 });
@@ -248,6 +273,10 @@ export function listAgentConversationRuns(conversationId: string, options: { aft
     return http.get<{ items: AgentRun[]; nextCursor?: string }>(`/agent/conversations/${encodeURIComponent(conversationId)}/runs`, { signal, params });
 }
 
+export function deleteAgentConversation(conversationId: string) {
+    return http.delete<{ deleted: boolean }>(`/agent/conversations/${encodeURIComponent(conversationId)}`, { timeout: 20_000 });
+}
+
 export function cancelAgentRun(runId: string) {
     return http.post<{ accepted: boolean }>(`/agent/runs/${encodeURIComponent(runId)}/cancel`, undefined, { timeout: 15_000 });
 }
@@ -273,6 +302,7 @@ export function subscribeAgentEvents(
     let cursor = Number.isSafeInteger(options.after) && (options.after as number) > 0 ? (options.after as number) : 0;
     let lastActiveMessageKey = "";
     let lastStatusKey = "";
+    let lastPendingPageObservationKey = "";
     const emit = (type: string, payload: Record<string, unknown>) => {
         if (controller.signal.aborted) return;
         onEvent({ eventId: `${runId}:snapshot:${++localSeq}`, runId, seq: 0, type, payload, localSeq, createdAt: new Date().toISOString() });
@@ -297,7 +327,7 @@ export function subscribeAgentEvents(
                 const response = await fetch(`${String(apiBaseURL).replace(/\/+$/, "")}/agent/runs/${encodeURIComponent(runId)}/events?after=${cursor}`, {
                     credentials: "include",
                     signal: attempt.signal,
-                    headers: { Accept: "text/event-stream", "Last-Event-ID": String(cursor), "X-Canvas-Expected-User": session.scope },
+                    headers: { Accept: "text/event-stream", ...(cursor || failures ? { "Last-Event-ID": String(cursor) } : {}), "X-Canvas-Expected-User": session.scope },
                 });
                 assertCurrentUserSession(session);
                 if (!response.ok) {
@@ -365,11 +395,27 @@ export function subscribeAgentEvents(
                                         spentCredits: run.spentCredits,
                                         step: run.step,
                                         approval: run.approval,
+                                        pendingPageObservation: run.pendingPageObservation,
                                     };
                                     const statusKey = JSON.stringify(statusPayload);
                                     if (statusKey !== lastStatusKey) {
                                         lastStatusKey = statusKey;
                                         emit("run_status", statusPayload);
+                                    }
+                                    const pending = run.pendingPageObservation;
+                                    const pendingKey = pending ? `${pending.callId}:${run.revision}` : "";
+                                    if (pending && pendingKey !== lastPendingPageObservationKey) {
+                                        lastPendingPageObservationKey = pendingKey;
+                                        emit("page_observation_retry", {
+                                            toolName: pending.tool,
+                                            callId: pending.callId,
+                                            action: pending.action,
+                                            arguments: pending.arguments,
+                                            result: pending.result,
+                                            text: "正在恢复页面操作",
+                                        });
+                                    } else if (!pending) {
+                                        lastPendingPageObservationKey = "";
                                     }
                                     terminal = !run.cleanupPending && ["completed", "failed", "cancelled", "rejected"].includes(run.status);
                                 } else if (item.event === "error") throw new Error("Agent 状态读取失败");

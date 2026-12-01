@@ -1,6 +1,8 @@
 package assets
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"time"
 
@@ -93,6 +95,23 @@ func NormalizeAccessOptions(options AccessOptions, allowProvider bool) (AccessOp
 	return options, nil
 }
 
+func ThumbnailObjectKey(original string) string {
+	if original == "" {
+		return ""
+	}
+	return original + ".thumb-v1.jpg"
+}
+
+func ThumbnailVariant(resource *model.Resource) (ResourceVariant, string) {
+	if resource.ThumbnailStatus == model.ThumbnailStatusFailed {
+		return VariantOriginal, "thumbnail_failed"
+	}
+	if resource.ThumbnailStatus == model.ThumbnailStatusReady && resource.ObjectKey != "" {
+		return VariantThumbnail, ""
+	}
+	return VariantOriginal, "thumbnail_not_needed"
+}
+
 // ResolveAccess is the sole delivery policy. The caller must authorize resource ownership/scene first.
 // Local URL signing is injected by the composition root; storage adapters never know application keys.
 func ResolveAccess(resource *model.Resource, setting storage.Settings, options AccessOptions, now time.Time,
@@ -147,18 +166,12 @@ func ResolveAccess(resource *model.Resource, setting storage.Settings, options A
 	}
 	objectKey := resource.ObjectKey
 	if options.Variant == VariantThumbnail {
-		if resource.ThumbnailStatus == model.ThumbnailStatusReady && resource.ThumbnailMimeType != "" {
-			if resource.Provider == "local" {
-				access.ActualVariant = VariantThumbnail
-			} else if thumbKey := ThumbnailObjectKey(resource.ObjectKey, resource.ThumbnailMimeType); thumbKey != "" {
-				access.ActualVariant = VariantThumbnail
-				objectKey = thumbKey
-			} else {
-				access.FallbackReason = "thumbnail_not_ready"
-			}
-		} else {
-			access.FallbackReason = "thumbnail_not_ready"
+		access.ActualVariant, access.FallbackReason = ThumbnailVariant(resource)
+		if access.ActualVariant == VariantThumbnail {
+			objectKey = ThumbnailObjectKey(objectKey)
 		}
+		keyDigest := sha256.Sum256([]byte(objectKey))
+		access.Revision += ":" + resource.ThumbnailStatus + ":" + string(access.ActualVariant) + ":" + hex.EncodeToString(keyDigest[:8])
 	}
 	if options.Purpose == PurposeEcommerceExport {
 		access.Delivery = DeliveryProxy
@@ -202,7 +215,7 @@ func ResolveAccess(resource *model.Resource, setting storage.Settings, options A
 			access.URL, err = storage.SignedOriginObjectDisplayURL(setting, objectKey, signedAt, expires)
 		}
 		access.Delivery = DeliveryOrigin
-		if setting.CDNBaseURL != "" {
+		if setting.CDNBaseURL != "" && (options.Variant != VariantThumbnail || access.FallbackReason == "") {
 			access.FallbackReason = "cdn_auth_unconfigured"
 		}
 	} else if options.Purpose == PurposeProvider && setting.Delivery.AllowPrivateProxy {

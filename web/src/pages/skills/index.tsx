@@ -52,6 +52,7 @@ import { fallbackSkillCategories, formatSkillCount, skillCategoryLabel } from "@
 import { SkillDetailModal } from "@/pages/skills/skill-detail-drawer";
 import { SkillEditorDrawer } from "@/pages/skills/skill-editor-drawer";
 import { SkillInstallModal } from "@/pages/skills/skill-install-modal";
+import { SkillShowcaseCover } from "@/pages/skills/skill-showcase-cover";
 import {
     buildPageSkillCovers,
     describeSkill,

@@ -76,6 +76,7 @@ type TaskReference struct {
 	Kind       string `json:"kind"`
 	Role       string `json:"role,omitempty"`
 	SlotKey    string `json:"slotKey,omitempty"`
+	durationMs int64
 }
 
 type TaskResolution struct {
@@ -170,7 +171,7 @@ func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, er
 				return nil, kernel.BadAuthRequest(fmt.Sprintf("第 %d 张参考图为 %d×%d 像素，视频模型要求宽高均不小于 %d 像素，请放大或补边后重新上传", imageOrdinal, resource.Width, resource.Height, videoReferenceImageMinEdge))
 			}
 		}
-		refs = append(refs, TaskReference{ResourceID: resource.ID, Kind: resource.Kind, Role: role, SlotKey: strings.TrimSpace(ref.SlotKey)})
+		refs = append(refs, TaskReference{ResourceID: resource.ID, Kind: resource.Kind, Role: role, SlotKey: strings.TrimSpace(ref.SlotKey), durationMs: resource.DurationMs})
 	}
 	if tool != nil {
 		capability := map[string]any{}
@@ -246,6 +247,9 @@ func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, er
 			}
 			if ref.SlotKey != "" {
 				value["slotKey"] = ref.SlotKey
+			}
+			if ref.Kind != "image" && ref.durationMs > 0 {
+				value["durationMs"] = ref.durationMs
 			}
 			switch ref.Kind {
 			case "image":

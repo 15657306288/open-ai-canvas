@@ -5,6 +5,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,6 +14,29 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+const publicResourceMaxCacheSeconds int64 = 518_400
+
+func publicResourceCacheControl(c *gin.Context, delivery *service.ResourceDelivery, now time.Time) string {
+	if c.Query("access") == "1" || c.Query("download") == "1" || strings.EqualFold(strings.TrimSpace(c.Query("purpose")), string(assets.PurposeDownload)) {
+		return "private, no-store"
+	}
+	if delivery == nil || delivery.Resource == nil || !assets.InlineMediaType(delivery.Resource.MimeType) {
+		return "private, no-store"
+	}
+	expiresUnix, err := strconv.ParseInt(strings.TrimSpace(c.Query("expires")), 10, 64)
+	if err != nil {
+		return "private, no-store"
+	}
+	remaining := expiresUnix - now.Unix()
+	if remaining <= 0 {
+		return "private, no-store"
+	}
+	if remaining > publicResourceMaxCacheSeconds {
+		remaining = publicResourceMaxCacheSeconds
+	}
+	return fmt.Sprintf("public, max-age=%d", remaining)
+}
 
 func resourceAccessOptions(c *gin.Context) service.ResourceAccessOptions {
 	purpose := assets.AccessPurpose(strings.TrimSpace(c.Query("purpose")))
@@ -92,33 +116,15 @@ func serveResourceDelivery(c *gin.Context, delivery *service.ResourceDelivery, c
 		http.ServeContent(c.Writer, c.Request, resource.ID, resource.UpdatedAt, seeker)
 		return
 	}
+	if c.Request.Method == http.MethodHead {
+		c.Header("Content-Type", mimeType)
+		if stream.ContentLength >= 0 {
+			c.Header("Content-Length", strconv.FormatInt(stream.ContentLength, 10))
+		}
+		c.Status(stream.StatusCode)
+		return
+	}
 	c.DataFromReader(stream.StatusCode, stream.ContentLength, mimeType, stream.Body, nil)
-}
-
-// publicResourceCacheControl 为带时间窗签名的公开资源地址生成浏览器缓存头：
-// 同一签名窗内 URL 逐字节稳定且资源 ID 不可变，浏览器可直接命中本地磁盘缓存；
-// 缩略图回落原件或显式下载时仍回退为 no-cache，避免把临时回落长时间钉死在缓存里。
-func publicResourceCacheControl(delivery *service.ResourceDelivery, options service.ResourceAccessOptions, now time.Time) string {
-	if delivery == nil || delivery.Access == nil {
-		return "private, no-cache"
-	}
-	if options.Purpose == assets.PurposeDownload {
-		return "private, no-cache"
-	}
-	if options.Variant == assets.VariantThumbnail && delivery.Access.ActualVariant != assets.VariantThumbnail {
-		return "private, no-cache"
-	}
-	if delivery.Access.ExpiresAt == nil {
-		return "private, no-cache"
-	}
-	remaining := int64(delivery.Access.ExpiresAt.Sub(now).Seconds())
-	if remaining > 86400 {
-		remaining = 86400
-	}
-	if remaining < 60 {
-		return "private, no-cache"
-	}
-	return fmt.Sprintf("private, max-age=%d, immutable", remaining)
 }
 
 func workspaceResourceCacheControl(teamID string, delivery *service.ResourceDelivery, options service.ResourceAccessOptions) string {

@@ -151,31 +151,6 @@ func (s *Service) processResourceOffloadJob(ctx context.Context, job *model.Reso
 		s.logResourceOffload(job, resource, started, err)
 		return
 	}
-	// 若本地已生成缩略图，顺手同步上传到派生的云端缩略图路径，切换后画布零中断继续秒开缩略图。
-	resetThumbAfterSwitch := false
-	if resource.Kind == "image" && resource.ThumbnailStatus == model.ThumbnailStatusReady && resource.ThumbnailMimeType != "" {
-		if thumbKey := assets.ThumbnailObjectKey(job.TargetObjectKey, resource.ThumbnailMimeType); thumbKey != "" {
-			thumbPath, pathErr := thumbnailLocalPath(s.dataDir, resource.ID, resource.ThumbnailMimeType)
-			if pathErr != nil {
-				resetThumbAfterSwitch = true
-			} else if thumbFile, openErr := os.Open(thumbPath); openErr == nil {
-				thumbSize := resource.ThumbnailSize
-				if st, statErr := thumbFile.Stat(); statErr == nil {
-					thumbSize = st.Size()
-				}
-				thumbCtx, thumbCancel := context.WithTimeout(ctx, resourceOffloadUploadTimeout)
-				_, thumbErr := putOSSObjectContext(thumbCtx, runtimeSetting, thumbKey, resource.ThumbnailMimeType, thumbSize, thumbFile)
-				thumbCancel()
-				_ = thumbFile.Close()
-				if thumbErr != nil {
-					slog.Warn("resource offload thumbnail upload failed", "jobId", job.ID, "resourceId", job.ResourceID, "error", thumbErr)
-					resetThumbAfterSwitch = true
-				}
-			} else {
-				resetThumbAfterSwitch = true
-			}
-		}
-	}
 	switched, err := s.repo.SwitchResourceToObjectStorage(job, etag)
 	if err != nil {
 		s.retryResourceOffload(job, owner, "switch_failed", err.Error())
@@ -188,24 +163,6 @@ func (s *Service) processResourceOffloadJob(ctx context.Context, job *model.Reso
 		}
 		s.cancelResourceOffload(job, owner, latest, "上传完成时资源已变化")
 		return
-	}
-	if resetThumbAfterSwitch {
-		if _, resetErr := s.repo.UpdateResourceThumbnail(resource.UserID, resource.ID, map[string]any{
-			"thumbnail_status":    "",
-			"thumbnail_mime_type": "",
-			"thumbnail_size":      int64(0),
-			"thumbnail_width":     0,
-			"thumbnail_height":    0,
-		}); resetErr == nil {
-			switchedResource := *resource
-			switchedResource.Provider = job.TargetProvider
-			switchedResource.Endpoint = job.TargetEndpoint
-			switchedResource.Bucket = job.TargetBucket
-			switchedResource.StorageSettingID = job.TargetStorageSettingID
-			switchedResource.ObjectKey = job.TargetObjectKey
-			switchedResource.ThumbnailStatus = ""
-			s.maybeStartImageThumbnail(&switchedResource)
-		}
 	}
 	deleteAfter := time.Now().Add(resourceOffloadLocalRetention)
 	if err := s.repo.FinishResourceOffloadJob(job.ID, owner, model.ResourceOffloadStatusDone, map[string]any{"local_playback_key": resource.PlaybackObjectKey, "local_delete_after": &deleteAfter, "last_error_code": "", "last_error": ""}); err != nil {
@@ -243,6 +200,10 @@ func (s *Service) removeUnreferencedLocalObject(objectKey, playbackKey string) b
 		slog.Warn("resource offload local cleanup failed", "error", err)
 		return false
 	}
+	if err := s.deleteLocalResourceObject(assets.ThumbnailObjectKey(objectKey)); err != nil {
+		slog.Warn("resource offload thumbnail cleanup failed", "error", err)
+		return false
+	}
 	if playbackKey != "" {
 		if err := os.Remove(filepath.Join(s.dataDir, playbackDirName, filepath.Base(playbackKey))); err != nil && !errors.Is(err, os.ErrNotExist) {
 			slog.Warn("resource offload playback cleanup failed", "error", err)
@@ -264,9 +225,6 @@ func (s *Service) cleanupOffloadedLocalFiles() {
 		}
 		// 仍有资源行引用本地文件时保留文件，只结束清理，避免反复检查。
 		if referenced || s.removeUnreferencedLocalObject(job.LocalObjectKey, job.LocalPlaybackKey) {
-			if !referenced {
-				s.deleteLocalThumbnailFiles(job.ResourceID)
-			}
 			if err := s.repo.MarkResourceOffloadLocalDeleted(job.ID); err != nil {
 				slog.Warn("resource offload cleanup mark failed", "jobId", job.ID, "error", err)
 			}

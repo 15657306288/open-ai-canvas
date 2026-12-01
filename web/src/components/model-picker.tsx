@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { Check, ChevronDown, Coins } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, Coins } from "lucide-react";
 import { Popover } from "antd";
 import { usePopoverAnchorAlign } from "@/hooks/use-popover-anchor-align";
 
@@ -41,7 +41,7 @@ type ModelPickerProps = {
     catalogSource?: "session" | "provided";
     /** 调用方额外的不可选原因（例如短剧只能用平台模型）；返回非空串时选项置灰并显示原因。 */
     modelDisabledReason?: (model: string) => string;
-    /** 窄宽度时渐进收纳触发器文案（全量→只留分组名→只留图标），由容器查询实现；仅画布 Agent 输入框启用。 */
+    /** 将型号与渠道拆开显示，供调用方按可用空间收纳。 */
     adaptiveTrigger?: boolean;
 };
 
@@ -93,7 +93,11 @@ export function ModelPicker({
         // 按需加载，避免静态模型展示也初始化整个用户会话模块。
         void import("@/lib/user-session").then(({ refreshSystemChannels }) => refreshSystemChannels()).catch(() => {});
     };
-    const optionGroups = useMemo(() => groupModelsForPicker(config, options), [config, options]);
+    const getOptionGroups = useMemo(() => {
+        let groups: ModelPickerGroup[] | undefined;
+        return () => (groups ??= groupModelsForPicker(config, options));
+    }, [config, options]);
+    const optionGroups = open ? getOptionGroups() : [];
     const storedCurrent = value?.trim() || "";
     // 参数档位会在选中模型后由调用方归一到其能力配置，不能因为旧模型留下的参数而禁止切换。
     const selectionRequirements = requirements ? { ...requirements, videoSeconds: undefined, imageSize: undefined, options: undefined } : undefined;
@@ -169,6 +173,7 @@ export function ModelPicker({
         if (nextOpen && !options.length && !catalogPending) onMissingConfig?.();
         if (nextOpen) window.dispatchEvent(new CustomEvent("model-picker-open", { detail: pickerId }));
         if (nextOpen) {
+            const optionGroups = getOptionGroups();
             setActiveGroupKey(optionGroups.find((group) => group.models.some((item) => item.models.includes(current)))?.key ?? null);
         }
         setOpen(nextOpen);
@@ -186,6 +191,10 @@ export function ModelPicker({
         setPickerOpen(true);
         focusMenuOption(event.key === "ArrowUp");
     };
+    const showModelGroups = () => {
+        setActiveGroupKey(null);
+        focusMenuOption();
+    };
     const handleMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
         if (event.key === "Escape") {
             event.preventDefault();
@@ -195,8 +204,7 @@ export function ModelPicker({
         }
         if (event.key === "ArrowLeft" && activeGroupKey !== null) {
             event.preventDefault();
-            setActiveGroupKey(null);
-            focusMenuOption();
+            showModelGroups();
             return;
         }
         if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
@@ -207,7 +215,7 @@ export function ModelPicker({
         const nextIndex = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : event.key === "ArrowUp" ? Math.max(0, activeIndex - 1) : Math.min(buttons.length - 1, activeIndex + 1);
         focusPickerOption(buttons[nextIndex]);
     };
-    const content = (
+    const renderMenu = () => (
         <div
             ref={menuRef}
             data-canvas-no-zoom
@@ -302,6 +310,10 @@ export function ModelPicker({
                             .filter((group) => group.key === activeGroupKey)
                             .map((group) => (
                                 <section key={group.key} className="canvas-model-picker-group canvas-model-picker-model-pane min-w-0">
+                                    <button type="button" className="canvas-model-picker-return" onClick={showModelGroups}>
+                                        <ChevronLeft aria-hidden="true" />
+                                        返回模型列表
+                                    </button>
                                     <div className="grid min-w-0 gap-1">
                                         {group.models.map((modelGroup) => {
                                             const selected = modelGroup.models.includes(current);
@@ -379,7 +391,8 @@ export function ModelPicker({
                 align={{ overflow: { adjustY: true, shiftX: true } }}
                 arrow={false}
                 motion={{ motionName: "" }}
-                content={content}
+                destroyOnHidden
+                content={open ? renderMenu() : <></>}
                 classNames={{
                     root: cn("canvas-model-picker-popover", "creation-model-picker-popover", popoverClassName),
                     container: cn("canvas-composer-popover-surface", "creation-model-picker-surface"),

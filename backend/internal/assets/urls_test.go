@@ -30,22 +30,3 @@ func TestResourceID(t *testing.T) {
 		t.Fatalf("ResourceID accepted traversal: %q", got)
 	}
 }
-
-func TestThumbnailObjectKey(t *testing.T) {
-	cases := []struct {
-		key  string
-		mime string
-		want string
-	}{
-		{"open-ai-canvas/users/u1/image/2026/11/22/abc.png", "image/jpeg", "open-ai-canvas/users/u1/image/2026/11/22/thumbs/abc.jpg"},
-		{"users/u1/image/cutout.png", "image/png", "users/u1/image/thumbs/cutout.png"},
-		{"plain.webp", "image/jpeg", "thumbs/plain.jpg"},
-		{"users/u1/image/a.png", "image/gif", ""},
-		{"", "image/jpeg", ""},
-	}
-	for _, tc := range cases {
-		if got := ThumbnailObjectKey(tc.key, tc.mime); got != tc.want {
-			t.Fatalf("ThumbnailObjectKey(%q, %q) = %q, want %q", tc.key, tc.mime, got, tc.want)
-		}
-	}
-}

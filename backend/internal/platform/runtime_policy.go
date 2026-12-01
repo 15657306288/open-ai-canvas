@@ -151,7 +151,7 @@ type PublicRuntimeLimits struct {
 func DefaultRuntimePolicy() RuntimePolicySetting {
 	return RuntimePolicySetting{
 		Resource: RuntimeResourcePolicy{
-			AgentHistoryQuota:       model.AgentHistoryQuota{AgentHistoryMB: model.DefaultAgentHistoryMB},
+			AgentHistoryQuota:       model.AgentHistoryQuota{AgentHistoryMB: model.DefaultAgentHistoryMB, AgentHistoryGlobalMB: model.DefaultAgentHistoryGlobalMB},
 			ResourceUploadMB:        50,
 			GeneratedFileMB:         64,
 			DailyUploadMB:           2048,
@@ -213,7 +213,7 @@ func DefaultRuntimePolicy() RuntimePolicySetting {
 func selfUseRuntimePolicy() RuntimePolicySetting {
 	value := DefaultRuntimePolicy()
 	value.Resource = RuntimeResourcePolicy{
-		AgentHistoryQuota: model.AgentHistoryQuota{AgentHistoryMB: model.MaxAgentHistoryMB},
+		AgentHistoryQuota: model.AgentHistoryQuota{AgentHistoryMB: model.MaxAgentHistoryMB, AgentHistoryGlobalMB: model.MaxAgentHistoryGlobalMB},
 		ResourceUploadMB:  maxRuntimeUploadMB, GeneratedFileMB: maxRuntimeUploadMB,
 		DailyUploadMB: maxRuntimeDataMB, StoredFileGB: maxRuntimeStorageGB, StructuredDataMB: maxRuntimeDataMB,
 		TaskDataGB: maxRuntimeStorageGB, AssetCount: maxRuntimeCount, CanvasCount: maxRuntimeCount,
@@ -371,9 +371,11 @@ func (s *Service) readRuntimePolicy() (*model.SystemSetting, RuntimePolicySettin
 		return nil, value, validateRuntimePolicy(value)
 	}
 	value := DefaultRuntimePolicy()
+	value.Resource.AgentHistoryGlobalMB = 0
 	if strings.TrimSpace(setting.ValueJSON) == "" || json.Unmarshal([]byte(setting.ValueJSON), &value) != nil {
 		return nil, RuntimePolicySetting{}, errors.New("资源与请求策略配置格式无效")
 	}
+	value.Resource.AgentHistoryGlobalMB = value.Resource.EffectiveGlobalMB()
 	if err := validateRuntimePolicy(value); err != nil {
 		return nil, RuntimePolicySetting{}, err
 	}
@@ -384,6 +386,14 @@ func validateRuntimePolicy(value RuntimePolicySetting) error {
 	resource := value.Resource
 	if _, err := resource.AgentHistoryQuota.LimitBytes(); err != nil {
 		return kernel.BadAuthRequest(err.Error())
+	}
+	globalHistoryBytes, err := resource.AgentHistoryQuota.GlobalLimitBytes()
+	if err != nil {
+		return kernel.BadAuthRequest(err.Error())
+	}
+	accountHistoryBytes, _ := resource.AgentHistoryQuota.LimitBytes()
+	if globalHistoryBytes < accountHistoryBytes {
+		return kernel.BadAuthRequest("平台 Agent 热历史容量不能小于每账号 Agent 历史容量")
 	}
 	for label, item := range map[string]int64{
 		"普通资源单文件": resource.ResourceUploadMB,
@@ -421,8 +431,8 @@ func validateRuntimePolicy(value RuntimePolicySetting) error {
 	if storage.TransferTimeoutSeconds < 10 || storage.TransferTimeoutSeconds > 3_600 {
 		return kernel.BadAuthRequest("对象存储传输超时必须是 10-3600 秒的整数")
 	}
-	if storage.AccessURLTTLSeconds < 60 || storage.AccessURLTTLSeconds > 86_400 {
-		return kernel.BadAuthRequest("对象存储访问地址有效期必须是 60-86400 秒的整数")
+	if storage.AccessURLTTLSeconds < 60 || storage.AccessURLTTLSeconds > 2_592_000 {
+		return kernel.BadAuthRequest("对象存储访问地址有效期必须是 60-2592000 秒的整数")
 	}
 	if storage.ProviderAccessURLTTLSeconds < 300 || storage.ProviderAccessURLTTLSeconds > 86_400 {
 		return kernel.BadAuthRequest("模型输入资源地址有效期必须是 300-86400 秒的整数")

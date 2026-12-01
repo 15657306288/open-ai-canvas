@@ -33,13 +33,15 @@ func (s *Service) applyVideoReplicationModelLimits(userID string, params *VideoR
 	}
 	if params.MaxReferenceVideos > 0 {
 		params.MaxReferenceVideos = min(refs.MaxVideos, videoReplicationParamSanityMax)
-		if refs.MaxVideoDuration > 0 {
-			params.MaxReferenceVideoSeconds = refs.MaxVideoDuration
+		if refs.MaxTotalVideoDuration != nil && *refs.MaxTotalVideoDuration > 0 {
+			params.MaxReferenceVideoSeconds = *refs.MaxTotalVideoDuration
 		}
 	}
 	if params.ReferenceMode == "reference" {
 		params.MaxReferenceAudios = min(refs.MaxAudios, videoReplicationParamSanityMax)
-		params.MaxReferenceAudioSeconds = refs.MaxAudioDuration
+		if refs.MaxTotalAudioDuration != nil {
+			params.MaxReferenceAudioSeconds = *refs.MaxTotalAudioDuration
+		}
 	}
 	params.PromptMaxChars = refs.PromptMaxChars
 	// 单段时长档位也按后台能力配置重写：管理员可以用 enum 排除上游实际不支持的个别时长
