@@ -5,9 +5,10 @@ import { useEffect, useRef, useState } from "react";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { MediaPlaceholder } from "@/components/ui/product/media-placeholder";
-import { catalogIdOf, inspirationSourceOf, type CreationInspiration } from "@/lib/inspirations/catalog";
+import { catalogIdOf, inspirationSourceOf, playableInspirationVideoUrl, type CreationInspiration } from "@/lib/inspirations/catalog";
 import { isCustomInspiration } from "@/lib/inspirations/resolve";
-import { modeLabels } from "@/pages/create/creation-types";
+import { modeLabels } from "@/components/creation-shared/creation-types";
+import { InspirationVideo } from "./inspiration-video";
 import { useUserStore } from "@/stores/use-user-store";
 
 function MetaRow({ label, children }: { label: string; children: React.ReactNode }) {
@@ -61,7 +62,8 @@ export function InspirationDetailModal({
             {item ? (
                 <div className="inspiration-detail-layout">
                     <div className="inspiration-detail-cover">
-                        <InspirationCover key={item.image} image={item.image} />
+                        {item.mode === "video" && playableInspirationVideoUrl(item) ? <InspirationVideo key={catalogIdOf(item)} item={item} detail /> : <InspirationCover key={item.image} image={item.image} />}
+                        {item.mode === "video" && !playableInspirationVideoUrl(item) ? <span className="inspiration-video-unavailable is-cover">原视频暂不可播放</span> : null}
                     </div>
 
                     <div className="inspiration-detail-panel">

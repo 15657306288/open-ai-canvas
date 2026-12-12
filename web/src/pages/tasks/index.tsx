@@ -18,6 +18,8 @@ import { CONTENT_MODERATION_ERROR_CODE, isContentModerationError } from "@/lib/g
 import { formatTaskKind, operationOptions } from "@/lib/generation-task-display";
 import { buildVideoOperationPrompt } from "@/lib/prompts";
 import { backendProviderConfig, logicalModelIDForConfig } from "@/services/api/generation-task";
+import { resourceFileUrl, resourceVariantUrl } from "@/services/api/resources";
+import { formatCredits } from "@/constant/credits";
 
 import {
     createGenerationTask,
@@ -85,6 +87,7 @@ export default function TasksPage() {
     const projects = useCanvasStore((state) => state.projects);
     const shortDramaEnabled = useUserStore((state) => state.features.shortDramaEnabled);
     const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
+    const isAdmin = useUserStore((state) => state.user?.role === "admin");
     const [form] = Form.useForm<CreateTaskInput & { operation: string }>();
     const { view: viewPreferenceKey, group: groupPreferenceKey } = preferenceKeys();
     const [domainProjects, setDomainProjects] = useState<ProjectSummary[]>([]);
@@ -307,7 +310,7 @@ export default function TasksPage() {
             const next = await loadTasks(initial);
             if (stopped) return;
             const items = next || tasksRef.current;
-            const hasActiveTasks = items.some((task) => task.status === "queued" || task.status === "running");
+            const hasActiveTasks = items.some((task) => task.status === "queued" || task.status === "running" || task.status === "reconciling");
             timer = window.setTimeout(() => void poll(false), document.hidden ? 60_000 : hasActiveTasks ? 10_000 : 60_000);
         };
         const handleVisibility = () => {
@@ -329,7 +332,7 @@ export default function TasksPage() {
         try {
             const currentTask = await queryGenerationTask(id);
             const savingMedia = Boolean(currentTask.mediaStage);
-            const next = currentTask.status === "queued" || currentTask.status === "running" || currentTask.status === "succeeded" ? currentTask : savingMedia ? await recoverGenerationTaskMedia(id) : await retryGenerationTask(id);
+            const next = currentTask.status === "queued" || currentTask.status === "running" || currentTask.status === "reconciling" || currentTask.status === "succeeded" ? currentTask : savingMedia ? await recoverGenerationTaskMedia(id) : await retryGenerationTask(id);
             setTasks((items) => items.map((item) => (item.id === id ? next : item)));
             setDetailTask((current) => (current?.id === id ? { ...current, ...next } : current));
             setStatusFilter("active");

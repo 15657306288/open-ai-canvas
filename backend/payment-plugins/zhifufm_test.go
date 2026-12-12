@@ -10,8 +10,8 @@ import (
 )
 
 func TestZhiFuFMProviderCreateOrderAndVerifyNotification(t *testing.T) {
-	merchantNum := "694771317639364608"
-	secretKey := "f17bc85d99c1d2b4b4d81eaba1489c7e"
+	merchantNum := "12345678"
+	secretKey := "synthetic-test-secret"
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/startOrder" {

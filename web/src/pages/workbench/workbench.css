@@ -417,6 +417,62 @@
 .wb-scene-glyph:is([data-tone="video"], [data-tone="creative"]) {
     --wb-tone: var(--product-accent-blue);
 }
+.wb-scene-current {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-3);
+    width: 100%;
+    min-width: 0;
+    padding: var(--space-2) var(--space-3) var(--space-2) var(--space-2);
+    border: 0;
+    border-radius: var(--r-lg);
+    background: var(--wb-muted);
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color var(--wb-motion);
+}
+.wb-scene-current:hover {
+    background: var(--wb-hover);
+}
+.wb-scene-current-copy {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+}
+.wb-scene-current-copy strong {
+    overflow: hidden;
+    color: var(--wb-ink);
+    font-size: var(--fs-body);
+    font-weight: 600;
+    line-height: var(--lh-heading);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wb-scene-current-copy small {
+    display: -webkit-box;
+    overflow: hidden;
+    color: var(--wb-ink-3);
+    font-size: var(--fs-caption);
+    line-height: 1.5;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+.wb-scene-current-switch {
+    padding: 4px var(--space-3);
+    border-radius: var(--r-full);
+    background: var(--wb-panel);
+    color: var(--wb-ink-2);
+    font-size: var(--fs-caption);
+    white-space: nowrap;
+}
+.wb-scene-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
 /* 素材 */
 .wb-slot-list {
     display: grid;
@@ -1998,6 +2054,20 @@
         grid-template-columns: minmax(0, 1fr);
     }
 }
+/* A short landscape/keyboard viewport cannot fit the pinned header and footer. */
+@media (max-width: 1023px) and (max-height: 480px) {
+    .wb-composer {
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    .wb-composer-head,
+    .wb-composer-scroll {
+        flex: 0 0 auto;
+    }
+    .wb-composer-scroll {
+        overflow: visible;
+    }
+}
 @media (hover: none) {
     .wb-ref-remove,
     .wb-batch-actions,
@@ -2020,4 +2090,78 @@
     .wb-tile-progress > span {
         transition: none;
     }
+}
+
+/* ---------- 影棚视频：创作模式入口（出品场景上方） ---------- */
+.vr-mode {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-1);
+    margin-top: var(--space-2);
+    padding: var(--space-1);
+    border-radius: var(--r-xl);
+    background: var(--wb-muted);
+}
+.vr-mode button {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: var(--space-2) var(--space-3);
+    border: 0;
+    border-radius: var(--r-lg);
+    background: transparent;
+    color: var(--wb-ink-2);
+    text-align: left;
+    cursor: pointer;
+    transition:
+        background-color var(--wb-motion),
+        color var(--wb-motion),
+        box-shadow var(--wb-motion);
+}
+.vr-mode button > svg {
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+}
+.vr-mode button span {
+    display: grid;
+    min-width: 0;
+}
+.vr-mode strong {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: inherit;
+    font-size: var(--fs-ui);
+    font-weight: 600;
+}
+.vr-mode strong em {
+    padding: 0 5px;
+    border-radius: var(--r-full);
+    background: color-mix(in srgb, var(--product-accent-violet) 16%, transparent);
+    color: var(--product-accent-violet);
+    font-size: 10px;
+    font-style: normal;
+    font-weight: 600;
+    line-height: 16px;
+}
+.vr-mode small {
+    overflow: hidden;
+    color: var(--wb-ink-3);
+    font-size: var(--fs-caption);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.vr-mode button:hover {
+    color: var(--wb-ink);
+}
+.vr-mode button.is-active {
+    background: var(--wb-panel);
+    color: var(--wb-ink);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.vr-mode button:focus-visible {
+    outline: 2px solid var(--wb-selected-line);
+    outline-offset: 1px;
 }

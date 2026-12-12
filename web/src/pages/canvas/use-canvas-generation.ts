@@ -6,7 +6,7 @@ import { App } from "antd";
 import { applyGenerationTaskResultToNodes, generationTaskCanReloadResource, generationTaskNodeId, generationTaskOutputsApplied, shouldRecoverCanvasImageOutputs } from "@/lib/canvas/canvas-generation-task-sync";
 import { commitCanvasGenerationResult } from "@/lib/canvas/canvas-generation-result";
 import { reconcileImageBatchRoot } from "@/lib/canvas/canvas-image-batch-retry";
-import { canvasTaskBindingStatus, isInterruptedCanvasPreparation, markCanvasTaskRecoveryUnconfirmed, resetGenerationTaskMetadata } from "@/lib/canvas/canvas-task-state";
+import { canvasTaskBindingStatus, isInterruptedCanvasPreparation, markCanvasTaskRecoveryUnconfirmed, resetGenerationTaskMetadata, restoreVideoDraftAfterUpgradeFailure } from "@/lib/canvas/canvas-task-state";
 import { applyCanvasGenerationTaskNodeEffect, CanvasGenerationDurableAckError, isCanvasGenerationDurableAckError } from "@/services/canvas-generation-consumer";
 import { consumeGenerationTaskNode, ensureCanvasNodeAsset, isGenerationOutputAssetDeletedError, retryCanvasAssetSyncAfterRateLimit, subscribeCanvasProjectAssetLinkFailures } from "@/services/project-asset-sync";
 import { listGenerationTasks, listTaskLogs, queryGenerationTask, recoverMissingVideoResult, subscribeGenerationTasks, type GenerationTask, type TaskLog } from "@/services/api/task-center";
@@ -111,7 +111,18 @@ export async function recoverCanvasGenerationTaskNode(input: {
         if (input.completed.projectId && input.completed.projectId !== input.projectId) throw new Error(translate("canvasPage.taskRecovery.notThisCanvas"));
         if (!isCurrentProject()) return;
         if (input.completed.status === "failed" || input.completed.status === "cancelled") {
-            throw new Error(input.completed.error || (input.completed.status === "cancelled" ? translate("canvasPage.taskStatus.canceled") : translate("canvasPage.taskStatus.failed")));
+            const details = input.completed.error || (input.completed.status === "cancelled" ? translate("canvasPage.taskStatus.canceled") : translate("canvasPage.taskStatus.failed"));
+            if (!input.continuationOnly && input.node.metadata?.videoDraftStage === "final_generating") {
+                input.setNodes((current) =>
+                    current.map((node) =>
+                        node.id === input.node.id && node.metadata?.taskId === input.completed.id && node.metadata.videoDraftStage === "final_generating"
+                            ? { ...node, metadata: restoreVideoDraftAfterUpgradeFailure({ ...node.metadata, ...generationTaskMetadata(input.completed) }, details) }
+                            : node,
+                    ),
+                );
+                return;
+            }
+            throw new Error(details);
         }
         if (!input.continuationOnly) {
             if (input.node.type === CanvasNodeType.Script && input.completed.type === "canvas_text" && input.completed.operation === "storyboard") {
@@ -260,26 +271,31 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
 
     const bindGenerationTask = useCallback(
         (targetNodeId: string, task: GenerationTask) => {
-            setNodes((current) =>
-                current.map((node) => {
+            setNodes((current) => {
+                let changed = false;
+                const next = current.map((node) => {
                     if (node.id !== targetNodeId) return node;
                     const failed = task.status === "failed" || task.status === "cancelled";
                     const extraction = node.metadata?.layerExtraction;
                     const rejectedLayer = extraction?.rejectedTaskId === task.id;
-                    const failure = failed
-                        ? generationFailureMetadata(task.error || (task.status === "cancelled" ? translate("canvasPage.taskStatus.canceled") : translate("canvasPage.taskStatus.failed")), nodeGenerationPrompt(node) || task.prompt || "")
-                        : undefined;
+                    const failure = failed ? generationFailureMetadata(task.error || (task.status === "cancelled" ? "任务已取消" : "任务失败"), nodeGenerationPrompt(node) || task.prompt || "") : undefined;
+                    const incoming = generationTaskMetadata(task);
+                    const status = canvasTaskBindingStatus(node, task);
+                    const stableKeys = Object.keys(incoming).filter((key) => key !== "taskUpdatedAt") as (keyof typeof incoming)[];
+                    if (!failure && !rejectedLayer && node.metadata?.status === status && stableKeys.every((key) => node.metadata?.[key] === incoming[key]) && !node.metadata?.errorDetails && !node.metadata?.generationErrorCode && !node.metadata?.resourceReloadAvailable && !node.metadata?.failedPromptFingerprint) return node;
+                    changed = true;
                     return {
                         ...node,
                         metadata: {
                             ...node.metadata,
-                            ...generationTaskMetadata(task),
-                            status: canvasTaskBindingStatus(node, task),
+                            ...incoming,
+                            status,
                             ...(failure || (rejectedLayer ? {} : { errorDetails: undefined, generationErrorCode: undefined, resourceReloadAvailable: undefined, failedPromptFingerprint: undefined })),
                         },
                     };
-                }),
-            );
+                });
+                return changed ? next : current;
+            });
         },
         [setNodes],
     );

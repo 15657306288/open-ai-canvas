@@ -156,7 +156,7 @@ func (s *Service) Wallet(user *model.User, entryType string, page int, limit int
 			entries[index].PaymentProviderName = s.paymentProviderDisplayName(entries[index].PaymentProviderID)
 		}
 	}
-	policy, err := s.publicCreditPolicy(user.ID)
+	policy, err := s.publicCreditPolicy(user)
 	if err != nil {
 		return nil, err
 	}
@@ -239,10 +239,10 @@ func normalizeRedeemAllowedCapability(raw string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "all":
 		return model.RedeemCapabilityAll, nil
-	case model.RedeemCapabilityImage:
-		return model.RedeemCapabilityImage, nil
-	case model.RedeemCapabilityVideo:
-		return model.RedeemCapabilityVideo, nil
+	case model.RedeemCapabilityImage, model.RedeemCapabilityVideo:
+		// 本站个人订单为下单直扣（DeductedUpfront），只从通用余额扣款与退款；
+		// 专享积分池仅接入预留路径。直扣支持专享池之前不发放专享积分，避免用户兑换后无法使用。
+		return "", BadAuthRequest("本站暂不支持发放图片或视频专享积分，请选择无限制")
 	default:
 		return "", BadAuthRequest("兑换码限制能力仅支持无限制、图片或视频")
 	}
@@ -500,6 +500,14 @@ func (s *Service) taskBillingOrder(userID string, task *model.Task, input map[st
 	if !enabled {
 		return nil, nil
 	}
+	order, err := s.modelTaskBillingOrder(userID, task, input)
+	if err == nil && order != nil && ecommercePackageUsesFixedRecognitionPrice(task, input) {
+		setEcommercePackageRecognitionPrice(order)
+	}
+	return order, err
+}
+
+func (s *Service) modelTaskBillingOrder(userID string, task *model.Task, input map[string]any) (*model.BillingOrder, error) {
 	if task.LogicalModelID != "" {
 		return s.newLogicalModelBillingOrder(userID, task, input)
 	}
@@ -657,6 +665,10 @@ func (s *Service) ReserveProxyBilling(userID string, channelID string, modelKey 
 }
 
 func (s *Service) ReserveProxyBillingWithBody(userID string, channelID string, modelKey string, capability string, scene string, idempotencyKey string, quantity int64, requestBody []byte) (*model.BillingOrder, error) {
+	return s.reserveProxyBillingWithBody(userID, channelID, modelKey, capability, scene, idempotencyKey, quantity, requestBody)
+}
+
+func (s *Service) reserveProxyBillingWithBody(userID string, channelID string, modelKey string, capability string, scene string, idempotencyKey string, quantity int64, requestBody []byte) (*model.BillingOrder, error) {
 	enabled, err := s.FeatureEnabled(FeatureCredits)
 	if err != nil {
 		return nil, err
@@ -905,7 +917,7 @@ type tierCreditPrices struct {
 // groupTierPrices 把价格档按模型计价货币和用户分组换算成微积分，并合成全局积分策略倍率与分组倍率。
 // 目录展示和账单共用这一函数，保证用户看到的单价与实际预留一致。
 func (s *Service) groupTierPrices(access *userGroupAccess, item *model.ChannelModel, tier *model.ChannelModelPriceTier, modelKey string) (groupPricing, tierCreditPrices, error) {
-	policy, err := s.creditPolicy()
+	policy, err := s.readCreditPolicy()
 	if err != nil {
 		return groupPricing{}, tierCreditPrices{}, err
 	}

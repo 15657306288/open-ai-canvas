@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, Check, Library, Plus, RotateCcw, Search, Upload, Zo
 import { useQueryClient } from "@tanstack/react-query";
 
 import { CanvasImagePreview } from "@/components/canvas/canvas-image-preview";
-import { AppDrawer } from "@/components/ui/product/app-drawer";
+import { AppModal } from "@/components/ui/product/app-modal";
 import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import type { DramaCast, DramaSegment, DramaSegmentReferencePatch, DramaShot } from "@/services/api/drama";
 import { uploadResourceFile } from "@/services/api/resources";
@@ -215,6 +215,7 @@ export function ReferenceBoard({
             />
         );
     };
+    const hasTail = Boolean(request.firstFrameResourceId || request.firstFramePending);
     const independent = !request.firstFrameResourceId && !request.firstFramePending;
     const voiceActions = (
         <>
@@ -248,7 +249,8 @@ export function ReferenceBoard({
             <div className="drama-sdx-section-head">
                 <strong>本段资产</strong>
                 <span className="drama-sdx-count">
-                    {request.references.length} 项 · 随请求发送 {request.references.filter((ref) => ref.sent).length} 张
+                    {request.references.length} 项素材 · {hasTail ? "1 张尾帧 + " : ""}
+                    {request.references.filter((ref) => ref.sent).length} 张参考图
                 </span>
                 <small>
                     {segment.referenceMode === "custom" ? "手动指定" : "按镜头自动取"} · 本段最多发送 {request.referenceCapacity} 张{request.modelMaxImages ? ` · 模型上限 ${request.modelMaxImages} 张（含首帧）` : ""}
@@ -263,22 +265,27 @@ export function ReferenceBoard({
                 <Button size="small" icon={<Library className="size-3.5" />} aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
                     项目资产窗口
                 </Button>
-                <AppDrawer
+                <AppModal
                     open={menuOpen}
-                    onClose={() => setMenuOpen(false)}
-                    title="项目资产 · 选择本段参考"
-                    size="min(1040px, 100vw)"
-                    rootClassName="drama-root drama-asset-drawer"
-                    extra={
-                        <Button
-                            onClick={() => {
-                                setMenuOpen(false);
-                                onOpenAssets();
-                            }}
-                        >
-                            按集核查
-                        </Button>
+                    onCancel={() => setMenuOpen(false)}
+                    title={
+                        <div className="drama-asset-modal-head">
+                            <span>项目资产 · 选择本段参考</span>
+                            <Button
+                                size="small"
+                                onClick={() => {
+                                    setMenuOpen(false);
+                                    onOpenAssets();
+                                }}
+                            >
+                                按集核查
+                            </Button>
+                        </div>
                     }
+                    footer={null}
+                    centered
+                    width="min(1040px, calc(100vw - 48px))"
+                    rootClassName="drama-root drama-asset-modal"
                 >
                     <AssetMenu
                         casts={[...castById.values()]}
@@ -307,7 +314,7 @@ export function ReferenceBoard({
                             setProjectSource(source);
                         }}
                     />
-                </AppDrawer>
+                </AppModal>
                 <Button size="small" icon={<Library className="size-3.5" />} disabled={busy} onClick={() => setLibraryOpen(true)}>
                     从素材库导入
                 </Button>
@@ -359,7 +366,7 @@ export function ReferenceBoard({
                                 <strong>{name}</strong>
                                 <span>
                                     <span className="drama-asset-kind">{KIND_LABEL[ref.kind]}</span>
-                                    {request.referenceAttachmentsOnly ? null : <span>{ref.label}</span>}
+                                    {ref.sent && !(request.unnumberedReferences || request.referenceAttachmentsOnly) ? <span>{ref.label}</span> : null}
                                 </span>
                                 {!ref.sent ? <small>未附图</small> : null}
                             </button>

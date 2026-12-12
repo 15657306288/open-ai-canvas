@@ -22,6 +22,7 @@ export type InspirationDraft = {
     title: string;
     description: string;
     image: string;
+    videoUrl?: string;
     mode: CreationInspiration["mode"];
     prompt: string;
     promptZh?: string;
@@ -80,10 +81,15 @@ export function normalizeDraft(input: unknown): InspirationDraft {
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("灵感内容格式不正确");
     const raw = input as Record<string, unknown>;
     if (raw.mode !== "text" && raw.mode !== "image" && raw.mode !== "video") throw new Error("创作类型只能是 text、image 或 video");
+    const videoUrl = typeof raw.videoUrl === "string" ? raw.videoUrl.trim() : "";
+    if (videoUrl && !/^https:\/\/[^\s]+$/i.test(videoUrl) && !/^\/(?!\/)[^\s]*$/.test(videoUrl)) {
+        throw new Error("视频地址必须是 HTTPS 或站内路径");
+    }
     return {
         title: nonEmpty(raw.title, "标题"),
         description: typeof raw.description === "string" ? raw.description.trim() : "",
         image: nonEmpty(raw.image, "封面地址"),
+        ...(videoUrl ? { videoUrl } : {}),
         mode: raw.mode,
         prompt: nonEmpty(raw.prompt, "提示词正文"),
         ...(typeof raw.promptZh === "string" && raw.promptZh.trim() ? { promptZh: raw.promptZh.trim() } : {}),

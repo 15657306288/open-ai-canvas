@@ -1,7 +1,6 @@
 package app
 
 import (
-	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -23,74 +22,55 @@ func (s *Service) applyVideoReplicationModelLimits(userID string, params *VideoR
 	if err != nil {
 		return false
 	}
-	profile := s.videoReplicationModelProfile(provider)
+	profile := s.viralVideoProfile(provider)
 	if profile == nil {
 		return false
 	}
-	refs := profile.References
-	if params.ReferenceMode == "reference" && refs.MaxImages > 0 {
-		params.MaxReferenceImages = min(refs.MaxImages, videoReplicationParamSanityMax)
-	}
-	if params.MaxReferenceVideos > 0 {
-		params.MaxReferenceVideos = min(refs.MaxVideos, videoReplicationParamSanityMax)
-		if refs.MaxTotalVideoDuration != nil && *refs.MaxTotalVideoDuration > 0 {
-			params.MaxReferenceVideoSeconds = *refs.MaxTotalVideoDuration
-		}
-	}
-	if params.ReferenceMode == "reference" {
-		params.MaxReferenceAudios = min(refs.MaxAudios, videoReplicationParamSanityMax)
-		if refs.MaxTotalAudioDuration != nil {
-			params.MaxReferenceAudioSeconds = *refs.MaxTotalAudioDuration
-		}
-	}
-	params.PromptMaxChars = refs.PromptMaxChars
-	// 单段时长档位也按后台能力配置重写：管理员可以用 enum 排除上游实际不支持的个别时长
-	// （例如 yuxibox seedance2.5-flash-官转 声明 5–30 整秒，但上游单独拒绝 12 秒）。
-	// 旧项目里存的过期 ShotSeconds 因此在开始/再次生成时被刷新，不必等前端重建项目。
-	if shotSeconds := videoReplicationDurationSecondsFromProfile(profile); len(shotSeconds) > 0 {
-		params.ShotSeconds = shotSeconds
-	}
+	applyVideoReplicationProfile(params, profile, provider.InterfaceType, provider.Model)
 	return true
 }
 
-// videoReplicationDurationSecondsFromProfile 把模型能力配置的 duration 展开成允许的单段秒数列表。
-// enum 直接取 values；range 按 min/max/step 展开。durationSupported=false 或配置不可用时返回 nil（不重写）。
-func videoReplicationDurationSecondsFromProfile(profile *VideoCapabilityConfig) []int {
-	if profile == nil {
-		return nil
+// The total is a route constraint, not a universal Seedance image limit.
+func videoModelReferenceTotalLimit(protocol, modelKey string) int {
+	if protocol == "lec-video" && modelKey == "lec-jw-seedance-2-0-fast" {
+		return 9
 	}
-	if profile.DurationSupported != nil && !*profile.DurationSupported {
-		return nil
+	return 0
+}
+
+func applyVideoReplicationProfile(params *VideoReplicationParameters, profile *VideoCapabilityConfig, protocol, modelKey string) {
+	params.MaxReferenceTotal = videoModelReferenceTotalLimit(protocol, modelKey)
+	params.ShotSeconds = viralVideoSeconds(profile)
+	if !videoRatioAllowed(profile.Ratios, params.Ratio) {
+		params.Ratio = profile.DefaultRatio
 	}
-	duration := profile.Duration
-	var result []int
-	switch duration.Selection {
-	case "enum":
-		seen := make(map[int]bool, len(duration.Values))
-		for _, value := range duration.Values {
-			if value >= videoReplicationMinSegmentSeconds && value <= 60 && !seen[value] {
-				seen[value] = true
-				result = append(result, value)
+	if len(profile.Resolutions) > 0 && videoResolutionNameRequest(profile, params.Resolution) == "" {
+		params.Resolution = profile.DefaultResolution
+	}
+	if !profile.GenerateAudio.Supported {
+		params.GenerateAudio = profile.GenerateAudio.Default
+	}
+	refs := profile.References
+	if params.ReferenceMode == "reference" {
+		params.MaxReferenceImages = min(refs.MaxImages, videoReplicationParamSanityMax)
+		if params.ReplaceMode != "" && !params.Dance && (refs.MaxImages < 1 || !containsString(profile.Operations, "reference_to_video")) {
+			if refs.MaxImages < 1 {
+				params.ReferenceMode = "none"
+			} else {
+				params.ReferenceMode = "first_frame"
 			}
 		}
-	case "range":
-		step := duration.Step
-		if step <= 0 {
-			step = 1
-		}
-		if duration.Min > 0 && duration.Max >= duration.Min {
-			for value := duration.Min; value <= duration.Max && value <= 60; value += step {
-				if value >= videoReplicationMinSegmentSeconds {
-					result = append(result, value)
-				}
-			}
-		}
 	}
-	if len(result) == 0 {
-		return nil
+	if params.MaxReferenceVideos > 0 {
+		params.MaxReferenceVideos = min(refs.MaxVideos, videoReplicationParamSanityMax)
+		params.MaxReferenceVideoSeconds = refs.MaxVideoDuration
+		params.MaxReferenceOutputSeconds = max(0, refs.MaxVideoOutputTotal)
 	}
-	sort.Ints(result)
-	return result
+	if params.ReferenceMode == "reference" {
+		params.MaxReferenceAudios = min(refs.MaxAudios, videoReplicationParamSanityMax)
+		params.MaxReferenceAudioSeconds = refs.MaxAudioDuration
+	}
+	params.PromptMaxChars = refs.PromptMaxChars
 }
 
 // videoReplicationElementLimit 是元素替换清单最多几条：模型每段能收的参考图减去替换目标（商品 / 人物……各至少一张），
@@ -148,25 +128,35 @@ func videoReplicationVoiceBudgetMs(params VideoReplicationParameters, clipSecond
 	return max(0, int64(limit-clipSeconds)*1000-300)
 }
 
-func videoReplicationVoiceSegmentSeconds(params VideoReplicationParameters, voiceCount int) int {
-	seconds := params.SegmentSeconds
-	if voiceCount == 0 || params.AudioMode != "replace" || !videoReplicationEditMode(params) || params.MaxReferenceVideoSeconds <= 0 {
-		return seconds
-	}
-	reserve := max(5, (voiceCount*2000+300+999)/1000)
-	limit := min(seconds, params.MaxReferenceVideoSeconds-reserve)
-	if limit < videoReplicationMinSegmentSeconds {
+// videoReplicationVoiceReserveSeconds 是原片编辑时给上传音色让出的参考时长（每段音色约 2 秒，合计至少 5 秒）。
+// 不带音色、不是原片编辑或模型没声明参考视频时长时为 0。
+func videoReplicationVoiceReserveSeconds(params VideoReplicationParameters, voiceCount int) int {
+	if voiceCount <= 0 || !videoReplicationEditMode(params) || params.MaxReferenceVideoSeconds <= 0 {
 		return 0
 	}
-	options := videoReplicationSegmentOptions(params.ShotSeconds)
-	if len(options) == 0 {
-		return limit
+	return max(5, (voiceCount*2000+300+999)/1000)
+}
+
+// videoReplicationClipSeconds 是本段作为参考视频发给模型的原片片段最长多少秒。
+// 分段只按模型单次最长生成时长决定（用户规则：模型能出 30 秒，≤30 秒就一段直出）；参考视频时长上限和音色预留
+// 只缩短发过去的原片片段（取本段开头），不再因此多切段。
+func videoReplicationClipSeconds(params VideoReplicationParameters, segmentSeconds, voiceCount int) int {
+	clip := segmentSeconds
+	if params.MaxReferenceVideoSeconds > 0 {
+		clip = min(clip, params.MaxReferenceVideoSeconds-videoReplicationVoiceReserveSeconds(params, voiceCount))
 	}
-	best := 0
-	for _, option := range options {
-		if option >= videoReplicationMinSegmentSeconds && option <= limit {
-			best = max(best, option)
-		}
+	if params.MaxReferenceOutputSeconds > 0 && videoReplicationEditMode(params) {
+		clip = min(clip, params.MaxReferenceOutputSeconds-segmentSeconds)
 	}
-	return best
+	return max(0, clip)
+}
+
+// videoReplicationSegmentMaxSeconds 是本项目单段最长秒数：模型单次最长生成时长；模型有「参考视频 + 输出」合计上限且要发原片时，
+// 单段不超过合计上限的一半（如 Lec Wan 3.0 合计 30 秒 → 单段 15 秒，每段都能带完整原片），宁可拆段也不缩短原片参考。
+func videoReplicationSegmentMaxSeconds(params VideoReplicationParameters, fallback int) int {
+	seconds := videoReplicationModelMaxSeconds(params.ShotSeconds, fallback)
+	if params.MaxReferenceOutputSeconds > 0 && videoReplicationEditMode(params) {
+		seconds = min(seconds, max(videoReplicationModelMinSeconds(params.ShotSeconds), params.MaxReferenceOutputSeconds/2))
+	}
+	return videoReplicationAutoSegmentSeconds(seconds, params.ShotSeconds)
 }

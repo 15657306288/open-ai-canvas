@@ -6,9 +6,11 @@ export type SyncProjectProgress = {
     projectId: string;
     total: number;
     completed: number;
-    phase: "local" | "pending" | "uploading" | "saving" | "done" | "error";
+    phase: "local" | "pending" | "uploading" | "saving" | "reconciling" | "done" | "error" | "conflict";
     message?: string;
-    errorKind?: "local" | "network" | "conflict" | "resources";
+    draftCount?: number;
+    draftError?: string;
+    errorKind?: "local" | "network" | "conflict" | "draft" | "resources" | "missing";
     localPhase?: LocalCanvasPersistencePhase;
     localSavedAt?: string;
     localError?: string;

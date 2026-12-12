@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { json } from "@codemirror/lang-json";
 import { Annotation, Compartment, EditorState, EditorView, Prec, defaultLightThemeOption, getDefaultExtensions, oneDark, type Extension } from "@uiw/react-codemirror";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
@@ -60,6 +61,7 @@ function languageExtension(path: string): Extension {
  * 主题、只读通过 Compartment 在切换时统一重配，避免旧状态带着过期配置。
  */
 export const SkillCodeEditor = forwardRef<SkillCodeEditorHandle, SkillCodeEditorProps>(function SkillCodeEditor({ path, value, readOnly, theme, onChange, onCursor }, ref) {
+    useTranslation();
     const hostRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
     const tabsRef = useRef(new Map<string, SavedTab>());

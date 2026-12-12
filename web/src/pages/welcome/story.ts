@@ -1,11 +1,11 @@
 /** 界面文案字段（label、title、subtitle 等）保存 i18n 键，渲染时翻译；首幕标题是品牌名，直接显示。 */
 export const chapters = [
-    { id: "opening", label: "account.welcome.chapters.opening.label", title: "影策", subtitle: "account.welcome.chapters.opening.subtitle", description: "account.welcome.chapters.opening.description" },
-    { id: "story", label: "account.welcome.chapters.story.label", title: "account.welcome.chapters.story.title" },
-    { id: "world", label: "account.welcome.chapters.world.label", title: "account.welcome.chapters.world.title" },
-    { id: "shots", label: "account.welcome.chapters.shots.label", title: "account.welcome.chapters.shots.title" },
-    { id: "motion", label: "account.welcome.chapters.motion.label", title: "account.welcome.chapters.motion.title" },
-    { id: "canvas", label: "account.welcome.chapters.canvas.label", title: "account.welcome.chapters.canvas.title" },
+    { id: "opening", label: "序幕", title: "MeiyeAI", subtitle: "让一个故事，从文字走向银幕。", description: "面向 AI 影视与短剧创作的开源工作台。" },
+    { id: "story", label: "故事", title: "一念，成故事。" },
+    { id: "world", label: "角色", title: "让想象，有了面孔。" },
+    { id: "shots", label: "分镜", title: "字里行间，皆是镜头。" },
+    { id: "motion", label: "生成", title: "这一刻，动起来。" },
+    { id: "canvas", label: "画布", title: "一个世界，一张画布。" },
 ] as const;
 
 export type WelcomeLook = {

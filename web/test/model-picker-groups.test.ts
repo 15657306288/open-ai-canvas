@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
 import { groupModelsForPicker, modelChannelLabel } from "../src/lib/model-picker-groups";
 import { groupModelsByDisplayName, modelCompatibilityError, modelGroupReferenceLimits, resolveCompatibleModel } from "../src/lib/model-selection";
 import { modelQuoteRequest, priceTiersForCurrentSelection, priceTierSummaryLabel } from "../src/lib/model-pricing";
@@ -8,6 +8,19 @@ import { defaultConfig, normalizeConfigSnapshot, resolveModelRequestConfig, sele
 import { defaultModelCapabilityConfig } from "../src/lib/model-capabilities";
 import { buildGenerationConfig } from "../src/lib/canvas/canvas-project-generation";
 import { CanvasNodeType } from "../src/types/canvas";
+import { useUserStore } from "../src/stores/use-user-store";
+
+beforeEach(() => useUserStore.getState().setUser({ id: "admin", username: "admin", displayName: "管理员", role: "admin", status: "active" }));
+
+test("regular users see configured public labels and original model names without cached channel names", () => {
+    const config = fixture();
+    useUserStore.getState().setUser({ id: "user", username: "user", displayName: "用户", role: "user", status: "active" });
+    expect(modelChannelLabel(config, "b::seedance-2.0")).toBe("优惠渠道-993");
+    expect(groupModelsForPicker(config, selectableModelsByCapability(config, "video"))[0].models.map((item) => item.label)).toEqual(["seedance-2.0", "优惠渠道-993", "特惠渠道-730"]);
+    config.channels[1].modelCosts![0].channelLabel = "渠道 B";
+    expect(modelChannelLabel(config, "b::seedance-2.0")).toBe("seedance-2.0");
+    expect(config.channels[1].modelCosts![0].logicalPriceTiers![0].unitPriceMicrocredits).toBe(300000);
+});
 
 function model(label = "", price = 300000, modelKey = "seedance-2.0", displayName = modelKey === "seedance-2.0" ? "Seedance 2.0" : modelKey): PublicChannelModel {
     return {

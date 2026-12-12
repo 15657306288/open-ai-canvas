@@ -2,7 +2,8 @@ import { Check, CheckCircle2, ChevronDown, CircleAlert, Download, Image as Image
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { getNodeInputKind } from "@/lib/canvas/node-registry";
+import { SegmentedControl } from "@/components/ui/base/segmented-control";
+import { RollingCreditAmount } from "@/components/rolling-credit-text";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import {
     createDefaultMediaConversionState,
@@ -10,7 +11,6 @@ import {
     mediaConversionOperationDescription,
     mediaConversionOperationLabel,
     mediaConversionSourceFingerprint,
-    MEDIA_CONVERSION_OPERATION_LABELS,
     type MediaConversionNodeState,
     type MediaConversionOperation,
 } from "@/lib/media-conversion/contracts";
@@ -21,9 +21,16 @@ import { runLocalLineartEstimation } from "@/services/lineart-runtime";
 import { runLocalPoseEstimation } from "@/services/pose-runtime";
 import { resolveImageUrl, setImageBlob } from "@/services/image-storage";
 import { resolveMediaUrl } from "@/services/file-storage";
+import { downloadBrowserMedia } from "@/services/browser-download";
 import { LocalRuntimeClientError } from "@/services/local-runtime-session";
 import { useLocalRuntimeStore } from "@/stores/use-local-runtime-store";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
+import { useUserStore } from "@/stores/use-user-store";
+import { managedMediaNodeEnabled } from "@/lib/media-conversion/managed-nodes";
+import { executeManagedMediaNode } from "@/lib/media-conversion/managed-executor";
+import { quoteManagedMediaNode } from "@/lib/media-conversion/managed-executor";
+import { useEffectiveConfig } from "@/stores/use-config-store";
+import { useParams } from "react-router";
 
 import { useCanvasNodeActions } from "../canvas-node-action-context";
 import { useUpstreamNodes } from "../canvas-node-graph-context";
@@ -33,7 +40,9 @@ type MediaConversionNodeContentProps = {
     theme: CanvasTheme;
 };
 
-const OPERATIONS = Object.keys(MEDIA_CONVERSION_OPERATION_LABELS) as MediaConversionOperation[];
+const OPERATIONS = ["grayscale", "edge-canny", "lineart", "depth", "pose", "cutout"] as MediaConversionOperation[];
+const UPSCALE_OPTIONS = [{ value: "2", label: "2 倍" }, { value: "4", label: "4 倍" }];
+const EXPAND_ASPECT_OPTIONS = ["16:9", "4:3", "1:1", "3:4", "9:16"].map((value) => ({ value, label: value }));
 // 本机模型服务不随发行版提供，提示里不能指向不存在的启动脚本。
 const LOCAL_RUNTIME_UNAVAILABLE_NOTICE = "未检测到本机模型服务。AI 线稿、深度图和姿态骨架需要另行部署本机模型服务，当前发行版未附带；可先改用灰度图或 Canny 边缘";
 
@@ -43,42 +52,61 @@ export function MediaConversionNodeContent({ node, theme }: MediaConversionNodeC
     const localRuntimeConnection = useLocalRuntimeStore((runtime) => runtime.connection);
     const localRuntimeConnecting = useLocalRuntimeStore((runtime) => runtime.connecting);
     const reconnectLocalRuntime = useLocalRuntimeStore((runtime) => runtime.connect);
-    const mediaInputs = upstream.filter((item) => item.type === CanvasNodeType.Image || item.type === CanvasNodeType.Video);
-    const input = mediaInputs[0];
-    const inputKind = input ? getNodeInputKind(input.type) : undefined;
+    const config = useEffectiveConfig();
+    const { id: projectId = "" } = useParams<{ id: string }>();
+    const mediaInputs = upstream.filter((item) => mediaNodeKind(item) === "image" || mediaNodeKind(item) === "video");
+    const isManaged = Boolean(node.metadata?.canvasNodeId);
+    const input = isManaged && node.metadata?.mediaConversion?.operation.startsWith("video-") ? mediaInputs.find((item) => mediaNodeKind(item) === "video") || mediaInputs[0] : mediaInputs[0];
+    const inputKind = input ? mediaNodeKind(input) : undefined;
     const storedState = node.metadata?.mediaConversion;
     const state = storedState || createDefaultMediaConversionState();
-    const currentFingerprint = input ? mediaConversionSourceFingerprint(input) : "";
-    const hasMultipleInputs = mediaInputs.length > 1;
+    const nodeEnabled = useUserStore((store) => managedMediaNodeEnabled(node.metadata?.canvasNodeId || "", store.features.canvasNodesEnabled));
+    const currentFingerprint = input ? mediaInputs.map(mediaConversionSourceFingerprint).sort().join(":") : "";
+    const hasMultipleInputs = mediaInputs.length > (state.operation === "video-replace-background" ? 2 : 1);
     const isStale = Boolean(state.status === "completed" && (!currentFingerprint || state.sourceFingerprint !== currentFingerprint));
     const status = isStale ? "stale" : state.status;
     const [sourceUrl, setSourceUrl] = useState("");
     const [resultUrl, setResultUrl] = useState("");
     const [showResult, setShowResult] = useState(status === "completed" || status === "stale");
     const [notice, setNotice] = useState("");
+    const [quoteMicrocredits, setQuoteMicrocredits] = useState<number | null>(null);
+    const [quoteError, setQuoteError] = useState("");
     const abortRef = useRef<AbortController | null>(null);
+    const videoDurationMs = state.operation.startsWith("video-") ? mediaInputs.find((item) => mediaNodeKind(item) === "video")?.metadata?.durationMs || 0 : 0;
+
+    useEffect(() => {
+        if (!isManaged) return;
+        const controller = new AbortController();
+        setQuoteMicrocredits(null);
+        setQuoteError("");
+        void quoteManagedMediaNode(config, state.operation, videoDurationMs, controller.signal)
+            .then((amount) => { if (!controller.signal.aborted) setQuoteMicrocredits(amount); })
+            .catch((error) => { if (!controller.signal.aborted) setQuoteError(error instanceof Error ? error.message : "后台报价失败"); });
+        return () => controller.abort();
+    }, [config, isManaged, state.operation, videoDurationMs]);
 
     useEffect(() => {
         let active = true;
         const fallback = input?.metadata?.previewContent || input?.metadata?.content || "";
         setSourceUrl(fallback);
         if (!input?.metadata?.storageKey) return () => { active = false; };
-        const resolver = input.type === CanvasNodeType.Image ? resolveImageUrl : resolveMediaUrl;
+        const resolver = inputKind === "image" ? resolveImageUrl : resolveMediaUrl;
         void resolver(input.metadata.storageKey, fallback)
             .then((resolved) => { if (active) setSourceUrl(resolved || fallback); })
             .catch(() => { if (active) setSourceUrl(fallback); });
         return () => { active = false; };
-    }, [input?.id, input?.metadata?.content, input?.metadata?.previewContent, input?.metadata?.storageKey, input?.type]);
+    }, [input?.id, input?.metadata?.content, input?.metadata?.previewContent, input?.metadata?.storageKey, inputKind]);
 
     useEffect(() => {
         let active = true;
         setResultUrl("");
         if (!state.resultStorageKey) return () => { active = false; };
-        void resolveImageUrl(state.resultStorageKey)
+        const resolver = state.outputKind === "image" ? resolveImageUrl : resolveMediaUrl;
+        void resolver(state.resultStorageKey)
             .then((resolved) => { if (active) setResultUrl(resolved); })
             .catch(() => { if (active) setResultUrl(""); });
         return () => { active = false; };
-    }, [state.resultStorageKey]);
+    }, [state.resultStorageKey, state.outputKind]);
 
     useEffect(() => {
         if ((!updateNode && !updateMetadata) || !currentFingerprint || state.status !== "completed" || state.sourceFingerprint === currentFingerprint) return;
@@ -140,12 +168,41 @@ export function MediaConversionNodeContent({ node, theme }: MediaConversionNodeC
 
     const run = async () => {
         setNotice("");
+        if (!nodeEnabled) {
+            setNotice("该节点已由后台关闭，所有用户均不能执行");
+            return;
+        }
         if (!input || !currentFingerprint) {
             setNotice("请先连接一张图片或一个视频");
             return;
         }
-        if (hasMultipleInputs) {
+        if (!isManaged && hasMultipleInputs) {
             setNotice("转换节点只能连接一个输入，请移除多余连线");
+            return;
+        }
+        if (isManaged) {
+            abortRef.current?.abort();
+            const controller = new AbortController();
+            abortRef.current = controller;
+            const startedAt = new Date().toISOString();
+            updateState({ status: "processing", sourceNodeId: input.id, sourceFingerprint: currentFingerprint, outputKind: state.operation.startsWith("video-") ? "video" : state.operation === "psd-layers" ? "file" : "image", errorCode: undefined, errorMessage: undefined, startedAt, updatedAt: startedAt });
+            try {
+                if (!projectId) throw new Error("画布项目尚未保存");
+                const result = await executeManagedMediaNode({ projectId, nodeId: node.id, operation: state.operation, inputs: mediaInputs, config, scale: state.scale, aspectRatio: state.aspectRatio, prompt: state.expansionPrompt, signal: controller.signal });
+                if (controller.signal.aborted) return;
+                const completedAt = new Date().toISOString();
+                const patch = { storageKey: result.storageKey, content: "", previewContent: "", mimeType: result.mimeType, bytes: result.bytes, naturalWidth: result.width, naturalHeight: result.height };
+                const conversion = { ...state, status: "completed" as const, sourceNodeId: input.id, sourceFingerprint: currentFingerprint, outputKind: result.outputKind, resultStorageKey: result.storageKey, resultWidth: result.width, resultHeight: result.height, layerCount: result.layerCount, errorCode: undefined, errorMessage: undefined, startedAt, updatedAt: completedAt };
+                if (updateNode) updateNode(node.id, (current) => ({ ...current, metadata: { ...current.metadata, ...patch, mediaConversion: conversion } }));
+                else updateMetadata?.(node.id, { ...patch, mediaConversion: conversion });
+                setResultUrl(result.url);
+                setShowResult(true);
+            } catch (error) {
+                if (controller.signal.aborted) return;
+                const message = error instanceof Error ? error.message : "媒体处理失败";
+                updateState({ status: "error", errorCode: "managed_node_failed", errorMessage: message, updatedAt: new Date().toISOString() });
+                setNotice(message);
+            }
             return;
         }
         if (inputKind === "video") {
@@ -254,15 +311,19 @@ export function MediaConversionNodeContent({ node, theme }: MediaConversionNodeC
 
     const downloadResult = () => {
         if (!resultUrl) return;
-        const link = document.createElement("a");
-        link.href = resultUrl;
-        link.download = `${node.title || "转换结果"}-${state.operation}.png`;
-        link.click();
+        void downloadBrowserMedia({
+            fileName: `${node.title || "转换结果"}-${state.operation}.${state.outputKind === "file" ? "psd" : state.outputKind === "video" ? "mp4" : "png"}`,
+            storageKey: state.resultStorageKey,
+            url: resultUrl,
+        }).catch((error) => setNotice(error instanceof Error ? error.message : "下载失败，请重试"));
     };
 
     const effectiveResult = Boolean(resultUrl && (status === "completed" || status === "stale"));
     const displayResult = showResult && effectiveResult;
-    const buttonDisabled = !input || hasMultipleInputs || status === "processing";
+    const managedInputReady = state.operation === "video-replace-background"
+        ? mediaInputs.length === 2 && mediaInputs.filter((item) => mediaNodeKind(item) === "video").length === 1 && mediaInputs.filter((item) => mediaNodeKind(item) === "image").length === 1
+        : state.operation.startsWith("video-") ? mediaInputs.length === 1 && inputKind === "video" : mediaInputs.length === 1 && inputKind === "image";
+    const buttonDisabled = !nodeEnabled || !input || hasMultipleInputs || status === "processing" || isManaged && (!managedInputReady || quoteMicrocredits === null);
     const statusText = mediaConversionStatusLabel(status);
     const previewStatusText = state.operation === "pose" && status === "completed" && typeof state.detectedPeople === "number"
         ? `${statusText} · ${state.detectedPeople} 人`
@@ -292,28 +353,34 @@ export function MediaConversionNodeContent({ node, theme }: MediaConversionNodeC
                 </span>
                 <div className="min-w-0 flex-1">
                     <div className="truncate text-[var(--fs-label)] font-semibold">{node.title || "转换"}</div>
-                    <div className="truncate text-[var(--fs-tiny)]" style={{ color: theme.node.muted }}>本地处理 · 单图优先</div>
+                    <div className="truncate text-[var(--fs-tiny)]" style={{ color: theme.node.muted }}>{node.metadata?.canvasNodeId ? "云端处理" : "本地处理 · 单图优先"}</div>
                 </div>
                 <StatusBadge status={status} />
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col gap-2">
                 <div className="relative min-h-0 flex-1 overflow-hidden rounded-[var(--r-md)] border" style={{ borderColor: theme.node.edge, background: theme.node.fill }}>
-                    {displayResult ? (
+                    {displayResult && state.outputKind === "video" ? (
+                        <video src={resultUrl} className="absolute inset-0 size-full object-contain" controls preload="metadata" />
+                    ) : displayResult && state.outputKind === "file" ? (
+                        <div className="absolute inset-0 grid place-items-center text-[var(--fs-label)]">PSD · {state.layerCount || 0} 层</div>
+                    ) : displayResult ? (
                         <img src={resultUrl} alt={`${mediaConversionOperationLabel(state.operation)}结果`} className="absolute inset-0 size-full object-contain" draggable={false} />
-                    ) : input?.type === CanvasNodeType.Image && sourceUrl ? (
+                    ) : node.metadata?.toolboxRole === "function" && status === "idle" ? (
+                        <img src={`/toolbox/${node.metadata.toolboxPresetId}.webp`} alt="效果示意，尚未生成" className="absolute inset-0 size-full object-cover" draggable={false} />
+                    ) : inputKind === "image" && sourceUrl ? (
                         <img src={sourceUrl} alt="转换输入" className="absolute inset-0 size-full object-contain" draggable={false} />
-                    ) : input?.type === CanvasNodeType.Video && sourceUrl ? (
+                    ) : inputKind === "video" && sourceUrl ? (
                         <video src={sourceUrl} className="absolute inset-0 size-full object-contain" controls preload="metadata" />
                     ) : (
                         <div className="absolute inset-0 grid place-items-center" style={{ color: theme.node.muted }}>
-                            {input?.type === CanvasNodeType.Video ? <Video className="size-8 opacity-35" aria-hidden="true" /> : <ImageIcon className="size-8 opacity-35" aria-hidden="true" />}
+                            {inputKind === "video" ? <Video className="size-8 opacity-35" aria-hidden="true" /> : <ImageIcon className="size-8 opacity-35" aria-hidden="true" />}
                         </div>
                     )}
                     <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 bg-gradient-to-t from-black/75 to-transparent px-2 pb-2 pt-8 text-white">
                         <div className="min-w-0">
-                            <div className="truncate text-[var(--fs-micro)] font-semibold">{displayResult ? (status === "stale" ? "上次结果 · 待更新" : "转换结果") : input?.title || "等待输入"}</div>
-                            <div className="mt-0.5 truncate text-[var(--fs-micro)] opacity-75">{hasMultipleInputs ? "已连接多个输入" : input ? `${input.type === CanvasNodeType.Video ? "视频" : "图片"} · ${previewStatusText}` : "连接图片或视频节点"}</div>
+                            <div className="truncate text-[var(--fs-micro)] font-semibold">{displayResult ? (status === "stale" ? "上次结果 · 待更新" : "真实生成结果") : node.metadata?.toolboxRole === "function" && status === "idle" ? "效果示意 · 尚未生成" : input?.title || "等待输入"}</div>
+                            <div className="mt-0.5 truncate text-[var(--fs-micro)] opacity-75">{hasMultipleInputs ? "已连接多个输入" : input ? `${inputKind === "video" ? "视频" : "图片"} · ${previewStatusText}` : "连接图片或视频节点"}</div>
                         </div>
                         {state.resultWidth && state.resultHeight && displayResult ? <span className="shrink-0 text-[var(--fs-micro)] tabular-nums">{state.resultWidth} × {state.resultHeight}</span> : null}
                     </div>
@@ -331,11 +398,36 @@ export function MediaConversionNodeContent({ node, theme }: MediaConversionNodeC
             </div>
 
             <div className="flex flex-col gap-3" data-canvas-no-zoom onWheel={(event) => event.stopPropagation()}>
+                {(state.operation === "image-upscale" || state.operation === "video-upscale") && isManaged ? (
+                    <SegmentedControl
+                        ariaLabel="分辨率倍率"
+                        block
+                        size="sm"
+                        value={String(state.scale || 2)}
+                        options={UPSCALE_OPTIONS}
+                        disabled={status === "processing"}
+                        onChange={(value) => updateState({ scale: Number(value) as 2 | 4 })}
+                    />
+                ) : null}
+                {state.operation === "image-expand" && isManaged ? (
+                    <div className="flex flex-col gap-1">
+                        <SegmentedControl
+                            ariaLabel="扩张画幅"
+                            block
+                            size="sm"
+                            value={state.aspectRatio || "16:9"}
+                            options={EXPAND_ASPECT_OPTIONS}
+                            disabled={status === "processing"}
+                            onChange={(aspectRatio) => updateState({ aspectRatio })}
+                        />
+                        <input aria-label="扩张提示词" placeholder="英文描述扩张区域（可选）" value={state.expansionPrompt || ""} disabled={status === "processing"} onChange={(event) => updateState({ expansionPrompt: event.target.value })} className="rounded-[var(--r-sm)] border bg-transparent px-2 py-1 text-[var(--fs-label)]" />
+                    </div>
+                ) : null}
                 <OperationPicker
                     theme={theme}
                     nodeId={node.id}
                     value={state.operation}
-                    disabled={status === "processing"}
+                    disabled={status === "processing" || Boolean(node.metadata?.canvasNodeId)}
                     onSelect={selectOperation}
                 />
                 <button
@@ -348,12 +440,13 @@ export function MediaConversionNodeContent({ node, theme }: MediaConversionNodeC
                     onMouseDown={(event) => event.stopPropagation()}
                 >
                     {status === "processing" ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : null}
-                    {status === "processing" ? "处理中" : status === "completed" || status === "stale" ? "重新转换" : "开始转换"}
+                    <span>{status === "processing" ? "处理中" : status === "completed" || status === "stale" ? "重新转换" : "开始转换"}</span>
+                    {isManaged ? <span className="border-l pl-2 font-medium" style={{ borderColor: "currentColor" }}><RollingCreditAmount value={quoteMicrocredits === null ? null : quoteMicrocredits / 1_000_000} />{quoteMicrocredits === null ? quoteError ? "报价失败" : "读取积分…" : " 积分"}</span> : null}
                 </button>
             </div>
 
             <div className="flex min-h-4 items-center gap-2 text-[var(--fs-micro)]" style={{ color: status === "unavailable" || status === "skipped" ? "var(--status-warning)" : notice || status === "error" ? "var(--status-error)" : theme.node.muted }}>
-                <span className="min-w-0 flex-1 truncate" title={notice || mediaConversionOperationDescription(state.operation)}>{notice || mediaConversionOperationDescription(state.operation)}</span>
+                <span className="min-w-0 flex-1 truncate" title={notice || mediaConversionOperationDescription(state.operation)}>{!nodeEnabled ? "该节点已由后台关闭" : isManaged && !managedInputReady ? state.operation === "video-replace-background" ? "请连接一个源视频和一张背景图片" : state.operation.startsWith("video-") ? "请连接一个视频" : "请连接一张图片" : notice || mediaConversionOperationDescription(state.operation)}</span>
                 {showRuntimeRecovery ? (
                     <button
                         type="button"
@@ -369,6 +462,16 @@ export function MediaConversionNodeContent({ node, theme }: MediaConversionNodeC
             </div>
         </div>
     );
+}
+
+function mediaNodeKind(node: CanvasNodeData): "image" | "video" | undefined {
+    if (node.type === CanvasNodeType.Image) return "image";
+    if (node.type === CanvasNodeType.Video) return "video";
+    if (node.type === CanvasNodeType.MediaConversion && node.metadata?.mediaConversion?.status === "completed") {
+        const output = node.metadata.mediaConversion.outputKind;
+        if (output === "image" || output === "video") return output;
+    }
+    return undefined;
 }
 
 function PreviewToggle({ theme, pressed, label, onClick }: { theme: CanvasTheme; pressed: boolean; label: string; onClick: () => void }) {

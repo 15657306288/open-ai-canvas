@@ -34,6 +34,41 @@ export function agentPlanVisible(items: readonly CloudAgentPlanItem[]): boolean 
     return items.length > 0 && items.some((entry) => entry.status !== "done");
 }
 
+/** Reconcile replayed omni events from the server's verified tool receipts. */
+export function advanceOmniPlanFromTool(items: readonly CloudAgentPlanItem[], payload: Record<string, unknown>): CloudAgentPlanItem[] {
+    const index = items.findIndex((item) => item.status === "doing");
+    const active = index >= 0 ? index : items.findIndex((item) => item.status !== "done");
+    if (active < 0) return [...items];
+    const title = items[active].title.toLowerCase();
+    if (/核对|质检|交付|审核/u.test(title)) return [...items];
+    const result = payload.result && typeof payload.result === "object" && !Array.isArray(payload.result) ? payload.result as Record<string, unknown> : {};
+    let args: Record<string, unknown> = {};
+    try { args = JSON.parse(String(payload.arguments || "{}")) as Record<string, unknown>; } catch { return [...items]; }
+    let matched = false;
+    if (payload.toolName === "canvas_apply_ops" && result.committed === true && Array.isArray(args.ops)) {
+        matched = args.ops.some((candidate) => {
+            const op = candidate && typeof candidate === "object" ? candidate as Record<string, unknown> : {};
+            const patch = op.patch && typeof op.patch === "object" ? op.patch as Record<string, unknown> : {};
+            const textWrite = (op.type === "add_node" && ["text", "markdown"].includes(String(op.nodeType)) && String(op.content || "").trim()) || (op.type === "update_node" && String(patch.content || "").trim());
+            return Boolean(textWrite && /文案|策划|剧本|文本|markdown|提示词/u.test(title)) || (op.type === "connect_nodes" && /连线|连接/u.test(title));
+        });
+    } else if (payload.toolName === "generate_media" && result.phase === "completion" && result.status === "succeeded" && typeof result.nodeId === "string" && result.nodeId && !result.writebackError && !/(?:[2-9][0-9]*|[二三四五六七八九十多])\s*(?:张|段|幅|个镜头|镜头)/u.test(title)) {
+        matched = args.mode === "image" ? /图片|插画|生图|海报/u.test(title) : args.mode === "video" ? /视频|动画|短片/u.test(title) : args.mode === "audio" ? /音频|配音|音效/u.test(title) : false;
+    }
+    if (!matched) return [...items];
+    const next = items.map((item) => ({ ...item }));
+    next[active].status = "done";
+    next[active].verified = true;
+    const pending = next.findIndex((item, position) => position > active && item.status === "pending");
+    if (pending >= 0) next[pending].status = "doing";
+    return next;
+}
+
+export function preserveOmniVerifiedPlan(previous: readonly CloudAgentPlanItem[], incoming: readonly CloudAgentPlanItem[]): CloudAgentPlanItem[] {
+    const completed = new Set(previous.filter((item) => item.status === "done" && item.verified).map((item) => `${item.id}\u0000${item.title}`));
+    return incoming.map((item) => completed.has(`${item.id}\u0000${item.title}`) ? { ...item, status: "done", verified: true } : item);
+}
+
 type QuestionCarrier = { role: string; question?: CloudAgentUserQuestion };
 
 /**

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { creationResultAssetRatio, MediaResult } from "@/pages/create/creation-workspace-messages";
-import type { CreationMessage } from "@/pages/create/creation-types";
+import { creationResultAssetRatio, MediaResult } from "@/components/creation-shared/creation-workspace-messages";
+import type { CreationMessage } from "@/components/creation-shared/creation-types";
 import type { ImageAsset } from "@/stores/use-asset-store";
 
 const noop = () => {};
@@ -24,6 +24,23 @@ function renderResult(item: Partial<CreationMessage>) {
 }
 
 describe("首页图片结果在加载完成前就占好位置", () => {
+    test("四张从提交时就有独立占位，已完成图片不等其余任务保存", () => {
+        const markup = renderResult({
+            status: "pending",
+            resultStorageKeys: ["resource:ready"],
+            settings: { ratio: "4:3", seconds: "", quality: "", videoQuality: "", count: "4" },
+            generationImages: [
+                { id: "ready", status: "succeeded", stage: "completed", previewUrl: "/api/resources/ready/file" },
+                { id: "saving", status: "running", stage: "作品已生成，正在保存", mediaStage: "upload", previewUrl: "/api/tasks/saving/image-preview" },
+            ],
+        });
+        expect(markup.match(/class="generation-image-preview"/g)).toHaveLength(2);
+        expect(markup.match(/class="creation-media-pending is-image"/g)).toHaveLength(4);
+        expect(markup).toContain("/api/resources/ready/file");
+        expect(markup).toContain("/api/tasks/saving/image-preview");
+        expect(markup).not.toContain("正在保存");
+        expect(markup).toContain("正在载入图片");
+    });
     test("图片还没加载出来时按生成比例预留尺寸并显示加载态", () => {
         const markup = renderResult({ resultStorageKeys: ["resource:image-1"], resultUrls: ["/api/resources/image-1/file"] });
         expect(markup).toContain('data-media-state="loading"');
@@ -51,9 +68,10 @@ describe("首页图片结果在加载完成前就占好位置", () => {
         expect(creationResultAssetRatio([{ ...asset, data: { ...asset.data, width: 0 } }], "resource:image-1")).toBeUndefined();
     });
 
-    test("访问地址还在解析、也没有可用 hint 时同样渲染占位块，而不是空白", () => {
+    test("没有历史地址时直接加载稳定的缩略图，并保留占位尺寸", () => {
         const markup = renderResult({ resultStorageKeys: ["resource:image-1"] });
-        expect(markup).toContain('<i class="creation-image-result" data-media-state="loading"');
+        expect(markup).toContain('data-media-state="loading"');
+        expect(markup).toContain('src="/api/resources/image-1/file?variant=thumbnail"');
         expect(markup).not.toContain("暂时没有可预览的结果");
     });
 });

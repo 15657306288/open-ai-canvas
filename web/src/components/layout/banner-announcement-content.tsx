@@ -1,55 +1,120 @@
-import { ChevronRight } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Gift, Megaphone, Rocket, TriangleAlert, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 
-import { bannerNoticeSurfaceCSS } from "@/lib/announcements/banner-notice";
-import { bannerTitleRunStyle, type BannerTitleRun } from "@/lib/announcements/banner-title";
+import { bannerNoticeSurfaceCSS, normalizeBannerNoticeType, type BannerNoticeType } from "@/lib/announcements/banner-notice";
+import { BANNER_TITLE_DEFAULT_FONT_SIZE, bannerTitleRunStyle, type BannerTitleRun } from "@/lib/announcements/banner-title";
+import { BannerSideEffects } from "./banner-announcement-effects";
+import "./banner-announcement.css";
 
-/**
- * 通知条的展示单元：底色、富文本标题、详情入口。
- *
- * 首页通知条与后台「前台效果预览」共用这里的每一个部件——后台 DIY 出来的结果之所以能原样回显，
- * 靠的就是两处不各写一份渲染，而不是靠两边样式对齐。
- * 图标素材（emoji）是标题文本的一部分，随 BannerAnnouncementTitle 一起渲染，这里不单独处理。
- */
+const noticeIcons = {
+    notice: Megaphone,
+    activity: Gift,
+    update: Rocket,
+    warning: TriangleAlert,
+} satisfies Record<BannerNoticeType, typeof Megaphone>;
 
-/** 通知条底色：由通知类型决定，明暗两档交给 token 在各自主题下解析，组件不感知主题。 */
 export function bannerAnnouncementBarStyle(noticeType?: string | null) {
     return { backgroundColor: bannerNoticeSurfaceCSS(noticeType) };
 }
 
-/** 「详情 ›」入口；仅在通知可点击时由调用方渲染。 */
-export function BannerAnnouncementLinkHint({ chevronClassName }: { chevronClassName?: string }) {
+export function BannerNoticeIcon({ type }: { type: BannerNoticeType }) {
+    const Icon = noticeIcons[type];
+    return <Icon aria-hidden="true" />;
+}
+
+type BannerAnnouncementBarProps = {
+    noticeType?: string | null;
+    title: string;
+    runs?: BannerTitleRun[] | null;
+    link?: string;
+    previewLink?: string;
+    animationKey: string | number;
+    onDismiss?: () => void;
+    rotation?: { index: number; total: number; onNext: () => void };
+};
+
+export function BannerAnnouncementBar({ noticeType, title, runs, link, previewLink, animationKey, onDismiss, rotation }: BannerAnnouncementBarProps) {
     const { t } = useTranslation();
-    return (
-        <span className="flex shrink-0 items-center gap-1 text-[var(--fs-label)] font-semibold text-white">
-            <span>{t("account.layout.banner.details")}</span>
-            <ChevronRight className={chevronClassName || "size-3.5"} aria-hidden="true" />
+    const type = normalizeBannerNoticeType(noticeType);
+    const target = link || previewLink || "";
+    const external = /^https?:\/\//i.test(target);
+    const internal = /^\/(?![/\\])/.test(target) && !target.includes("\\");
+    const clickable = Boolean(link && (external || internal));
+    const content = (
+        <span className="banner-announcement-content" key={animationKey}>
+            <span className="banner-announcement-category">
+                <span className="banner-announcement-icon">
+                    <BannerNoticeIcon type={type} />
+                </span>
+                <span className="banner-announcement-label">{t(`account.layout.banner.types.${type}`)}</span>
+            </span>
+            <span className="banner-announcement-title" title={title}>
+                <BannerAnnouncementTitle runs={runs} fallbackText={title} />
+            </span>
+            {external || internal ? (
+                <span className="banner-announcement-details">
+                    <span>{t("account.layout.banner.details")}</span>
+                    {external ? <ArrowUpRight aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+                </span>
+            ) : null}
         </span>
+    );
+
+    return (
+        <div
+            className="banner-announcement"
+            data-banner-type={type}
+            data-banner-rotation={rotation ? "" : undefined}
+            data-banner-preview={onDismiss ? undefined : ""}
+            style={{ ...bannerAnnouncementBarStyle(type), fontSize: BANNER_TITLE_DEFAULT_FONT_SIZE }}
+        >
+            <div className="banner-announcement-inner">
+                <BannerSideEffects key={`start:${animationKey}`} side="start" type={type} />
+                <BannerSideEffects key={`end:${animationKey}`} side="end" type={type} />
+                {clickable && link ? (
+                    external ? (
+                        <a className="banner-announcement-main" href={link} target="_blank" rel="noopener noreferrer">
+                            {content}
+                        </a>
+                    ) : (
+                        <Link className="banner-announcement-main" to={link}>
+                            {content}
+                        </Link>
+                    )
+                ) : (
+                    <div className="banner-announcement-main">{content}</div>
+                )}
+                <div className="banner-announcement-actions">
+                    {rotation ? (
+                        <button type="button" className="banner-announcement-control banner-announcement-next" onClick={rotation.onNext} aria-label={t("account.layout.banner.next")} title={t("account.layout.banner.next")}>
+                            <span aria-hidden="true">
+                                {rotation.index} / {rotation.total}
+                            </span>
+                            <ChevronRight aria-hidden="true" />
+                        </button>
+                    ) : null}
+                    {onDismiss ? (
+                        <button type="button" className="banner-announcement-control" onClick={onDismiss} aria-label={t("account.layout.banner.dismiss")} title={t("common.close")}>
+                            <X aria-hidden="true" />
+                        </button>
+                    ) : (
+                        <span className="banner-announcement-control" aria-hidden="true">
+                            <X />
+                        </span>
+                    )}
+                </div>
+            </div>
+        </div>
     );
 }
 
-/**
- * 通知标题：按样式分段输出行内 span，未设置样式的维度沿用外层类名（通知条为白色 12px 半粗）。
- * 分段为空时回落到纯文本标题，避免旧数据不显示。
- */
-export function BannerAnnouncementTitle({ runs, fallbackText }: { runs?: BannerTitleRun[] | null; fallbackText?: string }) {
-    if (!runs || !runs.length) {
-        return <>{fallbackText || ""}</>;
-    }
-    return (
-        <>
-            {runs.map((run, index) => {
-                const style = bannerTitleRunStyle(run);
-                return (
-                    <span
-                        key={`${index}:${run.text}`}
-                        style={style}
-                        className={!run.color ? "text-white" : undefined}
-                    >
-                        {run.text}
-                    </span>
-                );
-            })}
-        </>
-    );
+function BannerAnnouncementTitle({ runs, fallbackText }: { runs?: BannerTitleRun[] | null; fallbackText: string }) {
+    if (!runs?.length) return <>{fallbackText}</>;
+
+    return runs.map((run, index) => (
+        <span key={`${index}:${run.text}`} style={bannerTitleRunStyle(run)}>
+            {run.text}
+        </span>
+    ));
 }

@@ -24,6 +24,14 @@ type taskAdmission struct {
 	NonBillable  bool
 }
 
+// Only use this after admission rejects before persistence, or after the
+// reservation transaction rolls back. Clients may safely wait and resubmit.
+func activeTaskLimitError(limit int) *AppError {
+	err := RateLimited(fmt.Sprintf("同时排队或运行的任务最多 %d 个，请等待已有任务完成", limit))
+	err.Details = map[string]any{"scope": "active_tasks", "taskCreated": false, "limit": limit}
+	return err
+}
+
 // CreateTask 收敛任务进入系统前的 admission 流程：输入标准化、逻辑模型路由、
 // 能力/额度校验和持久化。执行阶段由 worker 与 provider 相关模块负责。
 // CreateTask 校验并创建一条生成任务。
@@ -32,6 +40,16 @@ type taskAdmission struct {
 func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task, error) {
 	if req.admission == nil && (strings.HasPrefix(req.Operation, "cloud_agent") || req.Input["cloudAgent"] != nil) {
 		return nil, BadAuthRequest("Agent 任务必须通过 Agent 接口创建")
+	}
+	if req.Operation == "yoru_assistant" && req.admission == nil {
+		return nil, BadAuthRequest("站内助手任务必须通过助手接口创建")
+	}
+	submissionID, submissionHash, existing, receiptErr := s.taskSubmissionReceipt(userID, req)
+	if receiptErr != nil {
+		return nil, receiptErr
+	}
+	if existing != nil {
+		return existing, nil
 	}
 	if s.IsDraining() {
 		return nil, &AppError{Status: 503, Code: 503, Message: "服务正在维护，暂不接受新的生成任务", Retryable: true}
@@ -45,8 +63,43 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireTaskGenerationFeatures(userID, req.ProjectID, taskType, req.Operation, req.workbenchKind, normalizedInput); err != nil {
+	metadata, _ := normalizedInput["metadata"].(map[string]any)
+	if metadata == nil {
+		metadata = map[string]any{}
+		normalizedInput["metadata"] = metadata
+	}
+	delete(metadata, "clientSubmissionHash")
+	// Only the server-bound reference execution can attach a text contract.
+	// Public task metadata must not select a renderer or supply its source/copy.
+	delete(metadata, "referenceTextLayer")
+	if req.creationPrepare != nil && req.creationPrepare.ReferenceTextLayer != nil {
+		metadata["referenceTextLayer"] = req.creationPrepare.ReferenceTextLayer
+	}
+	if submissionID != "" {
+		metadata["clientSubmissionHash"] = submissionHash
+	}
+	if stringValue(metadata["source"]) == "ecommerce-agent" && stringValue(metadata["stage"]) == ecommercePackageRecognitionStage {
+		if taskType != "canvas_text" || stringValue(normalizedInput["mode"]) != "text" || taskInputUsesCustomChannel(normalizedInput) || taskInputUsesWorkflowProvider(normalizedInput) {
+			return nil, BadAuthRequest("商品识别须使用后台配置的电商识图模型")
+		}
+		req.Operation = "text"
+	}
+	draftBinding, err := s.prepareVideoDraftTask(userID, &req, normalizedInput)
+	if err != nil {
 		return nil, err
+	}
+	if err := s.requireTaskGenerationFeatures(userID, req.ProjectID, taskType, req.Operation, req.workbenchKind, normalizedInput, req.creationPrepare != nil && req.creationPrepare.Ecommerce); err != nil {
+		return nil, err
+	}
+	if metadata, ok := normalizedInput["metadata"].(map[string]any); ok && stringValue(metadata["source"]) == "ecommerce-tryon" {
+		if err := s.RequireEcommerceTryOn(userID, stringValue(metadata["tryonFunction"])); err != nil {
+			return nil, err
+		}
+	}
+	if req.creationPrepare == nil {
+		if metadata, ok := normalizedInput["metadata"].(map[string]any); ok {
+			delete(metadata, "ecommerceResumeAfter")
+		}
 	}
 	prompt, err = s.prepareEcommerceWorkbenchTask(userID, normalizedInput, prompt)
 	if err != nil {
@@ -54,7 +107,11 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	}
 	if metadata, ok := normalizedInput["metadata"].(map[string]any); ok && stringValue(metadata["source"]) == "ecommerce-agent" {
 		stage := stringValue(metadata["stage"])
-		if stage == "planning" || stage == "creative-directions" || stage == "product-understanding" {
+		// Every analysis model is fixed by the administrator and users cannot
+		// choose one. The page quotes the administrator's model, so a task that
+		// routes elsewhere (a stale page or a crafted request) is refused rather
+		// than billed or silently rerouted to a model the user was not quoted.
+		if stage == "planning" || stage == "creative-directions" || stage == "product-understanding" || stage == ecommercePackageRecognitionStage {
 			setting, settingErr := s.EcommerceAgentSetting()
 			if settingErr != nil {
 				return nil, settingErr
@@ -63,8 +120,14 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 				if !ecommerceTaskUsesModel(setting.planningRef(), req.LogicalModelID, normalizedInput) {
 					return nil, InvalidModelSelection("电商 Agent 策划模型已由管理员更新，请刷新页面后重试")
 				}
-			} else if !ecommerceTaskUsesModel(setting.visionRef(), req.LogicalModelID, normalizedInput) {
-				return nil, InvalidModelSelection("电商 Agent 识图模型已由管理员更新，请刷新页面后重试")
+			} else {
+				ref := setting.visionRef()
+				if stage == ecommercePackageRecognitionStage && ref.LogicalModelID == "" && ref.ChannelModelID == "" {
+					return nil, InvalidModelSelection("请先在后台配置电商 Agent 识图模型")
+				}
+				if !ecommerceTaskUsesModel(ref, req.LogicalModelID, normalizedInput) {
+					return nil, InvalidModelSelection("电商 Agent 识图模型已由管理员更新，请刷新页面后重试")
+				}
 			}
 			// 工作台走通用任务队列，阶段思考意图同模型一样由后台配置决定，不能信任客户端覆盖。
 			thinking := setting.VisionThinkingLevel
@@ -77,6 +140,20 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 			}
 			options["thinkingLevel"] = defaultString(strings.TrimSpace(thinking), ThinkingIntentAuto)
 			normalizedInput["textOptions"] = options
+		}
+	}
+	if metadata, ok := normalizedInput["metadata"].(map[string]any); ok {
+		if nodeID := strings.TrimSpace(stringValue(metadata["canvasNodeId"])); nodeID != "" {
+			if err := s.RequireCanvasNode(nodeID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if config, ok := normalizedInput["config"].(map[string]any); ok && strings.TrimSpace(req.LogicalModelID) == "" {
+		if testOnly, testErr := s.IsSmartRouterTestChannel(stringValue(config["channelId"])); testErr != nil {
+			return nil, testErr
+		} else if testOnly {
+			return nil, InvalidModelSelection("测试渠道只允许通过授权智能路由组使用")
 		}
 	}
 	// 视频处理（kind=processing）以源视频为主体，不要求 prompt；提示词由服务端生成，
@@ -126,12 +203,56 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		if err != nil {
 			return nil, err
 		}
+		if logicalModelID != "" {
+			published, explicit, publicationErr := s.explicitPublicationForUser(userID, logicalModelID)
+			if publicationErr != nil {
+				return nil, publicationErr
+			}
+			if explicit {
+				if !published {
+					return nil, BadAuthRequest("该前台模型未向当前用户发布，请刷新模型目录")
+				}
+				frontendEnabled = true
+			} else if req.Operation == "yoru_assistant" && req.admission != nil {
+				// The administrator-selected route remains usable when the
+				// public picker is off. Explicit publication still takes precedence.
+				frontendEnabled = true
+			} else if !frontendEnabled {
+				frontendEnabled, err = s.smartRouteAdmission(userID, logicalModelID)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
 	}
 
 	if !workflowProviderTask {
+		// The configured assistant uses its server-side model selection even when
+		// the general frontend model picker is disabled. Public task requests
+		// cannot supply the internal admission marker.
+		if req.Operation == "yoru_assistant" && req.admission != nil && logicalModelID != "" {
+			frontendEnabled = true
+		}
 		routed, normalizedInput, err = s.resolveTaskModelSelection(userID, normalizedInput, logicalModelID, taskType, req.Operation, frontendEnabled)
 		if err != nil {
 			return nil, err
+		}
+	}
+	if err := requireBriaManagedCanvasTask(normalizedInput, taskType); err != nil {
+		return nil, err
+	}
+	if req.creationPrepare != nil || req.admission != nil {
+		if config, ok := normalizedInput["config"].(map[string]any); ok && strings.HasPrefix(strings.TrimSpace(stringValue(config["interfaceType"])), "bria-") {
+			return nil, InvalidModelSelection("创作与 Agent 任务不能使用画布媒体处理专用的 Bria 协议")
+		}
+	}
+	// Gate the resolved protocol as well as the client node tag. A caller cannot
+	// bypass a disabled node by dropping canvasNodeId from task metadata.
+	if config, ok := normalizedInput["config"].(map[string]any); ok {
+		if nodeID := managedCanvasNodeForProtocol(strings.TrimSpace(stringValue(config["interfaceType"]))); nodeID != "" {
+			if err := s.RequireCanvasNode(nodeID); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -141,12 +262,15 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		}
 		return nil, errors.New("视频任务缺少可执行的模型配置")
 	}
+	if err := s.requireCustomChannelsForTaskInput(normalizedInput); err != nil {
+		return nil, err
+	}
+	if err := s.requireAdminForCustomTask(userID, normalizedInput); err != nil {
+		return nil, err
+	}
 	// 前端自管的文本持久化任务：直连模型生成、增量上报 text-deltas，不排入 worker 队列生成。
 	if isTextReplayTaskRequest(normalizedInput) {
 		return s.createTextReplayTask(userID, req, normalizedInput)
-	}
-	if err := s.requireCustomChannelsForTaskInput(normalizedInput); err != nil {
-		return nil, err
 	}
 	if err := s.ValidateTaskCapability(normalizedInput); err != nil {
 		return nil, err
@@ -163,7 +287,7 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		return nil, err
 	}
 	if activeTasks >= int64(policy.Task.ActiveTaskLimit) {
-		return nil, BadAuthRequest(fmt.Sprintf("同时排队或运行的任务最多 %d 个，请等待已有任务完成", policy.Task.ActiveTaskLimit))
+		return nil, activeTaskLimitError(policy.Task.ActiveTaskLimit)
 	}
 	// 媒体任务在扣费和调用上游前确认账号文件容量，避免容量已满仍然计费却无法回存产物。
 	// 调用方已持锁时走不加锁的版本；这里不能再抢同一把 storageMu。
@@ -181,6 +305,9 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		workbenchKind = workbenchKindFromTaskInput(normalizedInput, taskType)
 	}
 	task := model.Task{ID: newID(), UserID: userID, TraceID: req.TraceID, RequestID: req.RequestID, ProjectID: req.ProjectID, Type: taskType, WorkbenchKind: workbenchKind, Status: model.TaskStatusQueued, Stage: "等待队列调度", Progress: 5, Prompt: prompt, Operation: req.Operation, Provider: req.Provider, Model: req.Model}
+	if submissionID != "" {
+		task.ID = submissionID
+	}
 	var selected *model.ChannelModel
 	if routed != nil {
 		selected = &routed.ChannelModel
@@ -189,6 +316,11 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	if err != nil {
 		return nil, err
 	}
+	if draftBinding != nil {
+		if err := requireSameVideoDraftBinding(*draftBinding, task.ProtocolBindingJSON); err != nil {
+			return nil, err
+		}
+	}
 	if req.admission != nil {
 		task.ID = req.admission.ID
 		task.AgentRunID = req.admission.AgentRunID
@@ -196,13 +328,22 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		task.ApprovalID = req.admission.ApprovalID
 	}
 	if routed != nil {
+		task.SmartRouteActive, err = s.smartRouteAdmission(userID, routed.LogicalModel.ID)
+		if err != nil {
+			return nil, err
+		}
 		task.LogicalModelID = routed.LogicalModel.ID
 		task.LogicalModelRevisionID = routed.Revision.ID
 		task.RouteID = routed.Route.ID
 		task.ChannelModelID = routed.ChannelModel.ID
 		task.RouteRun = 1
 		task.Model = routed.LogicalModel.Code
+		task.SelectedExecutionModelID = firstNonEmpty(routed.ChannelModel.ProviderModelKey, routed.ChannelModel.ModelKey)
+		task.ActualExecutionModelID = task.SelectedExecutionModelID
 		task.Provider = "managed"
+	} else {
+		task.SelectedExecutionModelID = task.Model
+		task.ActualExecutionModelID = task.Model
 	}
 	if err := s.ensureTaskProjectActive(userID, req.ProjectID); err != nil {
 		return nil, err
@@ -230,6 +371,27 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	billingOrder, err := s.taskBillingOrder(userID, &task, normalizedInput)
 	if err != nil {
 		return nil, err
+	}
+	if task.SmartRouteActive && billingOrder != nil {
+		policy, policyErr := s.repo.SmartRoutePolicy(task.LogicalModelID)
+		if policyErr != nil {
+			return nil, policyErr
+		}
+		var costEnvelope tokenBillingEstimate
+		if billingOrder.Capability == "text" && routed != nil {
+			costEnvelope = s.smartRouteTokenCostEnvelope(routed.ChannelModel, normalizedInput, prompt)
+		}
+		if policy == nil || !smartRouteCostWithinCap(billingOrder.BillingCostSnapshot, billingOrder.Capability, policy.MaxAttempts, policy.MaxUpstreamCostMicrocredits, costEnvelope) {
+			return nil, BadAuthRequest("智能路由的上游成本预算不足或无法确认，尚未创建任务")
+		}
+	}
+	if routed != nil && billingOrder != nil {
+		// A route switch may change the supplier cost, never the price accepted by
+		// the user at admission. The repository checks this cap atomically when
+		// replacing a route's price snapshot or settling the final order.
+		billingOrder.ChargeLimitSet = true
+		billingOrder.ChargeLimitMicrocredits = billingOrder.AmountMicrocredits
+		task.AuthorizedChargeMicrocredits = billingOrder.AmountMicrocredits
 	}
 	if req.admission != nil && billingOrder != nil {
 		if billingOrder.AmountMicrocredits > req.admission.MaxCharge {
@@ -265,8 +427,19 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		task.BillingOrderID = billingOrder.ID
 	}
 	err = s.createTaskWithinStorageQuota(&task, billingOrder, policy)
+	if err != nil && submissionID != "" {
+		if stored, readErr := s.repo.TaskForUser(userID, submissionID); readErr == nil {
+			var saved map[string]any
+			if json.Unmarshal([]byte(stored.InputJSON), &saved) == nil {
+				metadata, _ := saved["metadata"].(map[string]any)
+				if metadata["clientSubmissionHash"] == submissionHash {
+					return taskForOutput(*stored), nil
+				}
+			}
+		}
+	}
 	if errors.Is(err, repository.ErrActiveTaskLimit) {
-		return nil, BadAuthRequest(fmt.Sprintf("同时排队或运行的任务最多 %d 个，请等待已有任务完成", policy.Task.ActiveTaskLimit))
+		return nil, activeTaskLimitError(policy.Task.ActiveTaskLimit)
 	}
 	var poolErr *repository.InsufficientPoolCreditsError
 	if errors.As(err, &poolErr) {
@@ -283,6 +456,7 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	}
 	s.recordActivity(userID, "task", 1)
 	_ = s.log(userID, task.ID, "info", "任务已进入队列", "")
+	s.wakeTaskDispatcher()
 	if req.admission == nil {
 		// 用户直接在节点上生成时，关闭 Agent 对同一节点仍在等待的生成审批。
 		s.supersedeCloudAgentApprovalsForNodeTask(userID, &task, normalizedInput)
@@ -290,12 +464,66 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	return taskForOutput(task), nil
 }
 
+func managedCanvasNodeForProtocol(protocol string) string {
+	switch protocol {
+	case "bria-image-remove-background", "bria-v2-image-edit-remove-background":
+		return "image-remove-background"
+	case "bria-v2-image-edit-erase-foreground":
+		return "psd-layers"
+	case "bria-image-increase-resolution", "bria-v2-image-edit-increase-resolution":
+		return "image-upscale"
+	case "image-tools-layer-decomposition":
+		return "psd-layers"
+	case "bria-video-replace-background", "bria-v2-video-edit-replace-background":
+		return "video-replace-background"
+	case "bria-video-increase-resolution", "bria-v2-video-edit-increase-resolution":
+		return "video-upscale"
+	case "bria-image-expand", "bria-v2-image-edit-expand":
+		return "image-expand"
+	default:
+		return ""
+	}
+}
+
+func briaManagedCanvasNode(protocol string) string {
+	if !strings.HasPrefix(protocol, "bria-") {
+		return ""
+	}
+	return managedCanvasNodeForProtocol(protocol)
+}
+
+func requireBriaManagedCanvasTask(input map[string]any, taskType string) error {
+	config, _ := input["config"].(map[string]any)
+	protocol := strings.TrimSpace(stringValue(config["interfaceType"]))
+	if !strings.HasPrefix(protocol, "bria-") {
+		return nil
+	}
+	nodeID := briaManagedCanvasNode(protocol)
+	metadata, _ := input["metadata"].(map[string]any)
+	requestedNodeID := strings.TrimSpace(stringValue(metadata["canvasNodeId"]))
+	matchingNode := requestedNodeID == nodeID || (protocol == "bria-v2-image-edit-remove-background" && requestedNodeID == "psd-layers")
+	if nodeID == "" || !matchingNode ||
+		(taskType != "canvas_image" && taskType != "canvas_video") ||
+		(taskType == "canvas_image" && strings.HasPrefix(nodeID, "video-")) ||
+		(taskType == "canvas_video" && !strings.HasPrefix(nodeID, "video-")) {
+		return InvalidModelSelection("Bria 协议仅供对应的画布媒体处理节点使用")
+	}
+	return nil
+}
+
 // Admission uses server-owned workbench identity and an owned ecommerce project.
 // Client metadata can request a stricter gate, but cannot grant an exemption.
-func (s *Service) requireTaskGenerationFeatures(userID, projectID, taskType, operation, workbenchKind string, input map[string]any) error {
+func (s *Service) requireTaskGenerationFeatures(userID, projectID, taskType, operation, workbenchKind string, input map[string]any, preparingCommerce ...bool) error {
+	if operation == "yoru_assistant" {
+		actor, err := s.repo.User(userID)
+		if err != nil {
+			return err
+		}
+		return s.requireYoruChat(actor)
+	}
 	metadata, _ := input["metadata"].(map[string]any)
 	ecommerceID := strings.TrimSpace(stringValue(metadata["ecommerceProjectId"]))
-	ecommerce := false
+	ecommerce := len(preparingCommerce) > 0 && preparingCommerce[0] && taskType == "canvas_image"
 	if ecommerceID != "" {
 		if _, err := s.repo.EcommerceProject(userID, ecommerceID); err != nil {
 			return NotFound("电商项目不存在")
@@ -309,8 +537,18 @@ func (s *Service) requireTaskGenerationFeatures(userID, projectID, taskType, ope
 			return err
 		}
 	}
-	if stringValue(metadata["source"]) == "ecommerce-agent" && !ecommerce {
-		return BadAuthRequest("电商任务必须关联当前用户的电商项目")
+	if stringValue(metadata["source"]) == "ecommerce-agent" {
+		switch stringValue(metadata["stage"]) {
+		case ecommercePackageRecognitionStage:
+			if taskType != "canvas_text" || stringValue(input["mode"]) != "text" {
+				return BadAuthRequest("商品识别只接收多模态文本任务")
+			}
+			ecommerce = true
+		default:
+			if !ecommerce {
+				return BadAuthRequest("电商任务必须关联当前用户的电商项目")
+			}
+		}
 	}
 	if ecommerce {
 		if err := s.RequireFeature(FeatureEcommerce); err != nil {
@@ -334,6 +572,11 @@ func (s *Service) requireTaskGenerationFeatures(userID, projectID, taskType, ope
 		return s.RequireFeature(FeatureVideoWorkbench)
 	}
 	if taskType == "canvas_image" || stringValue(input["mode"]) == "image" || workbenchKind == WorkbenchKindImage {
+		// The retired standalone toolbox is a separate product entry. An owned
+		// ecommerce project is governed by ecommerce availability instead.
+		if ecommerce {
+			return nil
+		}
 		return s.RequireFeature(FeatureImageWorkbench)
 	}
 	return nil
@@ -354,7 +597,8 @@ func (s *Service) resolveTaskModelSelection(userID string, input map[string]any,
 			return nil, input, err
 		}
 		intent := ModelRequestIntentFromTaskInput(input, taskType, operation)
-		routed, err := s.ResolveLogicalModel(access, logicalModelID, intent)
+		metadata, _ := input["metadata"].(map[string]any)
+		routed, err := s.resolveLogicalModel(access, logicalModelID, intent, metadataString(metadata, "videoDraftRouteId"))
 		if err != nil {
 			return nil, input, err
 		}
@@ -558,6 +802,17 @@ func (s *Service) requireCustomChannelsForTaskInput(input map[string]any) error 
 	return s.RequireFeature(FeatureCustomChannels)
 }
 
+func (s *Service) requireAdminForCustomTask(userID string, input map[string]any) error {
+	if !taskInputUsesCustomChannel(input) {
+		return nil
+	}
+	user, err := s.repo.User(userID)
+	if err != nil {
+		return err
+	}
+	return s.RequireAdmin(user)
+}
+
 // resolveSystemChannelModelSelection 是系统渠道任务的 admission 边界。
 // 客户端只负责表达创作参数；模型协议、能力合同、价格档和上游模型标识必须从服务端记录重建，
 // 避免出现“按一个规格校验/计费，却按另一个规格执行”的跨阶段漂移。
@@ -594,6 +849,9 @@ func (s *Service) resolveSystemChannelModelSelection(access *userGroupAccess, in
 	}
 	if channelModel.Protocol == "" {
 		return input, InvalidModelSelection("指定的模型未配置请求协议")
+	}
+	if channel.APIFormat == "bria" && briaManagedCanvasNode(string(channelModel.Protocol)) == "" {
+		return input, InvalidModelSelection("Bria 渠道只开放画布媒体处理节点协议")
 	}
 
 	nextConfig := make(map[string]any, len(config)+6)

@@ -1,7 +1,7 @@
 import { Alert, App, Button, DatePicker, Grid } from "antd";
 import { AdminModal } from "@/pages/admin/ui/overlays";
 import dayjs, { type Dayjs } from "dayjs";
-import { CalendarDays, Download, RefreshCw } from "lucide-react";
+import { CalendarDays, Download, Eye, Play, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 
@@ -10,6 +10,7 @@ import { MediaPreview } from "@/components/media-preview";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { batchRecoverAdminApiLogs, exportAdminApiLogs, listAdminApiLogs, type ApiCallLog } from "@/services/api/auth";
 import { ApiLogDetailDrawer } from "../components/api-log-detail-drawer";
+import { ApiLogUser } from "../components/api-log-user";
 import { AdminPageFrame } from "../components/admin-shell";
 import { AdminBatchBar, AdminDataTable, AdminExportButton, AdminTableEmpty } from "../components/admin-ui";
 import { AdminTooltip } from "../ui/controls";
@@ -21,6 +22,8 @@ import "./logs-header.css";
 import { Select } from "@/components/ui/base/select";
 import { useAdminContext } from "../admin-context";
 import { useAdminUserOptions } from "../components/use-admin-user-options";
+
+type LogTableColumn = ReturnType<typeof getLogColumns>[number];
 
 // 后端单次查询最多覆盖 366 天（含首尾），超出时服务端会静默截断，所以在界面上直接拒绝。
 const MAX_RANGE_DAYS = 366;
@@ -129,7 +132,25 @@ export default function LogsPage() {
         };
     }, [debouncedKeyword, status, recordType, capability, fromDay, toDay, userId, modelFilter, channelId, page, pageSize, retry]);
 
-    const columns = useMemo(() => getLogColumns(view, setDetailLogId, setPreviewLog, pinActions), [view, pinActions]);
+    const columns = useMemo(() => {
+        // 生产「内容」视图：按作品和提示词识别用户生成内容；共享列仍来自上游 getLogColumns。
+        const base = getLogColumns(view === "content" ? "troubleshoot" : view, setDetailLogId, setPreviewLog, pinActions);
+        const promptColumn = (lines: 2 | 3, width: number): LogTableColumn => ({ key: "prompt", title: "提示词", width, className: "admin-log-prompt-cell", render: (_, log) => <PromptExcerpt log={log} lines={lines} /> });
+        if (view === "content") {
+            return [
+                ...base.filter((column) => column.key === "time" || column.key === "request"),
+                { key: "user", title: "用户", width: 160, render: (_, log) => <ApiLogUser log={log} /> },
+                { key: "media", title: "生成作品", width: 150, render: (_, log) => <ContentMediaResult log={log} onPreview={setPreviewLog} /> },
+                promptColumn(3, 360),
+                ...base.filter((column) => column.key === "actions"),
+            ] satisfies LogTableColumn[];
+        }
+        if (view === "all") {
+            const previewIndex = base.findIndex((column) => column.key === "preview");
+            if (previewIndex >= 0) return [...base.slice(0, previewIndex + 1), promptColumn(2, 240), ...base.slice(previewIndex + 1)];
+        }
+        return base;
+    }, [view, pinActions]);
 
     const applyDateRange = (start: Dayjs | null, end: Dayjs | null) => {
         if (start && end && end.diff(start, "day") + 1 > MAX_RANGE_DAYS) {
@@ -386,4 +407,41 @@ function utcDefaultRange() {
 }
 function normalizeStatus(value: string | null): "all" | "succeeded" | "failed" {
     return value === "succeeded" || value === "failed" ? value : "all";
+}
+
+function PromptExcerpt({ log, lines }: { log: ApiCallLog; lines: 2 | 3 }) {
+    if (!log.taskPrompt) return <span className="admin-log-missing">—</span>;
+    return (
+        <div className={`admin-log-prompt ${lines === 3 ? "line-clamp-3" : "line-clamp-2"} text-xs leading-5 text-foreground/75`} title={log.taskPrompt}>
+            {log.taskPrompt}
+        </div>
+    );
+}
+
+// 内容视图的大尺寸作品缩略图，点开沿用页面统一的预览弹窗。
+function ContentMediaResult({ log, onPreview }: { log: ApiCallLog; onPreview: (log: ApiCallLog) => void }) {
+    const url = log.mediaPreviewUrl;
+    const kind = log.mediaPreviewKind;
+    const [unavailableUrl, setUnavailableUrl] = useState("");
+    if (!url || (kind !== "image" && kind !== "video")) return <span className="admin-log-missing">—</span>;
+    const previewUnavailable = unavailableUrl === url;
+    const label = previewUnavailable ? "预览不可用，素材可能已删除" : `预览${kind === "video" ? "视频" : "图片"}`;
+    return (
+        <button
+            type="button"
+            title={label}
+            aria-label={label}
+            disabled={previewUnavailable}
+            className="group relative h-[72px] w-24 shrink-0 overflow-hidden rounded border border-border/75 bg-black/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => onPreview(log)}
+        >
+            <MediaPreview src={url} kind={kind} alt="生成结果" loading="lazy" className="size-full object-cover" fallbackClassName="text-white/55" fallbackLabel="预览不可用" onUnavailable={() => setUnavailableUrl(url)} />
+            {!previewUnavailable ? (
+                <span className="absolute inset-0 grid place-items-center bg-black/0 text-white opacity-0 transition group-hover:bg-black/35 group-hover:opacity-100 group-focus-visible:bg-black/35 group-focus-visible:opacity-100">
+                    {kind === "video" ? <Play className="size-4 fill-current" /> : <Eye className="size-4" />}
+                </span>
+            ) : null}
+            {!previewUnavailable && log.mediaCount > 1 ? <span className="absolute bottom-0.5 right-0.5 rounded-sm bg-black/65 px-1 text-[var(--fs-micro)] leading-4 text-white">{log.mediaCount}</span> : null}
+        </button>
+    );
 }

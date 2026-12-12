@@ -26,22 +26,22 @@ const cloudAgentOperation = "cloud_agent"
 // turns reference the previous run, not a mutable in-memory conversation. This
 // reuses transactional billing, worker leases, cancellation and text replay.
 type CloudAgentRequest struct {
-	// PageContext 是当前页面冻结的业务对象身份；镜头工具只允许在这份上下文内读写。
-	PageContext     *CloudAgentPageContext `json:"pageContext,omitempty"`
-	ReasoningMode   string                 `json:"reasoningMode,omitempty"`
-	ProfileRevision string                 `json:"profileRevision,omitempty"`
-	CanvasID        string                 `json:"canvasId"`
-	Prompt          string                 `json:"prompt"`
-	Model           string                 `json:"model,omitempty"`
-	LogicalModelID  string                 `json:"logicalModelId,omitempty"`
-	ChannelID       string                 `json:"channelId,omitempty"`
-	ChannelModelKey string                 `json:"channelModelKey,omitempty"`
-	PermissionMode  string                 `json:"permissionMode"`
-	// PinnedSkillIDs 是用户为对话固定或在本条消息里点名的技能；其他已安装技能可按需检索。
-	PinnedSkillIDs        []string `json:"pinnedSkillIds,omitempty"`
-	ContextScope          []string `json:"contextScope"`
-	FocusNodeIDs          []string `json:"focusNodeIds,omitempty"`
-	FocusNodeOmittedCount int      `json:"focusNodeOmittedCount,omitempty"`
+	ReasoningMode         string                       `json:"reasoningMode,omitempty"`
+	ProfileRevision       string                       `json:"profileRevision,omitempty"`
+	CanvasID              string                       `json:"canvasId"`
+	Prompt                string                       `json:"prompt"`
+	Model                 string                       `json:"model,omitempty"`
+	LogicalModelID        string                       `json:"logicalModelId,omitempty"`
+	ChannelID             string                       `json:"channelId,omitempty"`
+	ChannelModelKey       string                       `json:"channelModelKey,omitempty"`
+	PermissionMode        string                       `json:"permissionMode"`
+	OmniAuthorization     *CloudAgentOmniAuthorization `json:"omniAuthorization,omitempty"`
+	SkillIDs              []string                     `json:"skillIds,omitempty"`
+	PinnedSkillIDs        []string                     `json:"pinnedSkillIds,omitempty"`
+	ContextScope          []string                     `json:"contextScope"`
+	FocusNodeIDs          []string                     `json:"focusNodeIds,omitempty"`
+	FocusNodeOmittedCount int                          `json:"focusNodeOmittedCount,omitempty"`
+	PageContext           *CloudAgentPageContext       `json:"pageContext,omitempty"`
 	Budget                struct {
 		MaxCredits         float64 `json:"maxCredits"`
 		MaxGenerationTasks int     `json:"maxGenerationTasks,omitempty"`
@@ -91,6 +91,7 @@ func cloudAgentStepLimit(req CloudAgentRequest) int {
 }
 
 type cloudAgentState struct {
+	OmniQuote                      *CloudAgentOmniQuote      `json:"omniQuote,omitempty"`
 	Version                        int                       `json:"version"`
 	Request                        CloudAgentRequest         `json:"request"`
 	ParentID                       string                    `json:"parentId"`
@@ -110,6 +111,9 @@ type cloudAgentState struct {
 }
 
 type CloudAgentRun struct {
+	OmniPaused             bool                              `json:"omniPaused"`
+	BudgetMaxCredits       float64                           `json:"budgetMaxCredits,omitempty"`
+	BudgetRemainingCredits float64                           `json:"budgetRemainingCredits"`
 	PageContext            *CloudAgentPageContext            `json:"pageContext,omitempty"`
 	PendingPageObservation *CloudAgentPendingPageObservation `json:"pendingPageObservation,omitempty"`
 	ID                     string                            `json:"id"`
@@ -171,8 +175,11 @@ func validateCloudAgentRequest(req *CloudAgentRequest) error {
 	if err := validateCloudAgentID(req.IdempotencyKey, "幂等键", 128); err != nil || utf8.RuneCountInString(req.IdempotencyKey) < 8 {
 		return BadAuthRequest("需要 8–128 个字符的幂等键")
 	}
-	if req.PermissionMode != "read_only" && req.PermissionMode != "request_approval" && req.PermissionMode != "auto" {
+	if req.PermissionMode != "read_only" && req.PermissionMode != "request_approval" && req.PermissionMode != "auto" && req.PermissionMode != cloudAgentOmniMode {
 		return BadAuthRequest("无效的 Agent 执行权限")
+	}
+	if err := validateCloudAgentOmniAuthorization(*req); err != nil {
+		return err
 	}
 	for value, spec := range map[string]struct {
 		label string
@@ -420,6 +427,9 @@ func (s *Service) CreateCloudAgentRun(userID string, req CloudAgentRequest, pare
 		page := *req.PageContext
 		req.PageContext = &page
 	}
+	if req.PermissionMode == cloudAgentOmniMode && !s.CloudAgentOmniAvailable(userID) {
+		return nil, kernel.NewAppError(403, "全能自动尚未开放当前账号验收")
+	}
 	// Explicit snapshots make an accepted request independently replayable after
 	// profile edits or canvas deletion. Compare the entire frozen request before
 	// bypassing mutable admission checks; a changed model/body still conflicts.
@@ -463,6 +473,24 @@ func (s *Service) CreateCloudAgentRun(userID string, req CloudAgentRequest, pare
 	if !explicitProfile {
 		if replay, found, err := s.replayCloudAgentRequest(userID, req, parentID); found || err != nil {
 			return replay, err
+		}
+	}
+	var omniQuote *CloudAgentOmniQuote
+	if req.PermissionMode == cloudAgentOmniMode {
+		quote, err := s.CloudAgentOmniQuote(userID, req)
+		if err != nil {
+			return nil, err
+		}
+		if req.OmniAuthorization.EstimateHash != quote.Hash {
+			return nil, creationConflict("项目素材、技能或价格已变化，请重新查看预估并确认预算")
+		}
+		omniQuote = quote
+		for _, item := range quote.Items {
+			if item.Capability == "text" {
+				req.ChannelID, req.ChannelModelKey, req.LogicalModelID = item.ChannelID, item.ChannelModelKey, item.LogicalModelID
+				req.Model = item.ChannelModelKey
+				break
+			}
 		}
 	}
 	var history []providerTextMessage
@@ -559,7 +587,26 @@ func (s *Service) CreateCloudAgentRun(userID string, req CloudAgentRequest, pare
 	} else {
 		creativeAnchor = cloudAgentCreativeAnchor{Version: 2, UserPrompt: req.Prompt}
 	}
-	skillPool, err := s.cloudAgentBuildSkillPool(userID, req.Prompt, req.PinnedSkillIDs)
+	skillIDs := append([]string(nil), req.PinnedSkillIDs...)
+	seenSkills := make(map[string]bool, len(skillIDs)+len(req.SkillIDs))
+	for _, id := range skillIDs {
+		seenSkills[id] = true
+	}
+	for _, id := range req.SkillIDs {
+		if !seenSkills[id] {
+			skillIDs = append(skillIDs, id)
+			seenSkills[id] = true
+		}
+	}
+	if req.PermissionMode == cloudAgentOmniMode {
+		skillIDs, err = s.cloudAgentOmniSkillIDs(userID, req.Prompt, skillIDs)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// 技能范围（已安装且允许自动使用 + 本轮固定）与记忆快照都在建 run 时冻结：目录进 system，
+	// 固定技能提示和记忆作为有来源的数据消息在每次模型请求前重新插入。
+	skillPool, err := s.cloudAgentBuildSkillPool(userID, req.Prompt, skillIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -602,7 +649,15 @@ func (s *Service) CreateCloudAgentRun(userID string, req CloudAgentRequest, pare
 		return nil, err
 	}
 	state := cloudAgentState{Version: 1, Request: req, ParentID: parentID, Fingerprint: fingerprint, CreativeAnchor: creativeAnchor, Plan: inheritedPlan, ConfirmationRounds: inheritedConfirmationRounds, ConfirmationFingerprints: inheritedConfirmationFingerprints, Skills: skillPool.Pinned, SkillVersions: skillPool.Versions, SkillHints: skillPool.Hints, Memory: memory, Profile: profile, Policy: policy, CatalogRevision: catalogRevision}
+	state.OmniQuote = omniQuote
 	canonical := cloudAgentCanonicalFor(system, history, req.Prompt, req, len(profile.Layers) > 0)
+	if req.PermissionMode == cloudAgentOmniMode {
+		canonical.SystemPrompt += cloudAgentOmniInstructions
+		canonical, err = s.cloudAgentOmniSkillContext(userID, canonical, skillPool.Pinned)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if req.PageContext != nil {
 		catalog := map[string]any{"role": "user", "content": cloudAgentPageScopeNotice(nil, req.PageContext), cloudAgentContextSourceKey: "page_context"}
 		last := canonical.Messages[len(canonical.Messages)-1]

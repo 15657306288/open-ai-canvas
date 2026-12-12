@@ -129,7 +129,7 @@ function ResolvedCanvasVideoPreview({ node }: { node: CanvasNodeData }) {
         let cancelled = false;
         setSrc(node.metadata?.storageKey ? "" : node.metadata?.content || "");
         setFailed(false);
-        void resolveMediaUrl(node.metadata?.storageKey, node.metadata?.content || "")
+        void resolveMediaUrl(node.metadata?.storageKey, node.metadata?.content || "", "playback")
             .then((url) => {
                 if (!cancelled) {
                     setSrc(url);

@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type VoiceRecordingState = "idle" | "recording" | "paused";
@@ -132,7 +133,7 @@ export function useVoiceRecording({ maxDuration = 60, onComplete }: UseVoiceReco
                 if (active.current) finish(active.current, false);
                 else stream?.getTracks().forEach((track) => track.stop());
                 if (mounted.current) {
-                    setError(cause instanceof Error ? cause.message : "无法访问麦克风");
+                    setError(cause instanceof Error ? cause.message : translate("home.voice.micUnavailable"));
                     setState("idle");
                 }
             }

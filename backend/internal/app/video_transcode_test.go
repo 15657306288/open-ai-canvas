@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,18 @@ import (
 
 	"yingce/backend/internal/model"
 )
+
+func TestClipTextPreservesUTF8(t *testing.T) {
+	for _, maxBytes := range []int{200, 600} {
+		prefix := strings.Repeat("a", maxBytes-4) + "稿"
+		if got := clipText(prefix+"失败", maxBytes); got != prefix {
+			t.Fatalf("clipText at %d bytes produced %d bytes, want %d", maxBytes, len(got), len(prefix))
+		}
+	}
+	if got := clipText("脚本通过", 12); got != "脚本通过" {
+		t.Fatalf("clipText removed a character at an exact boundary: %q", got)
+	}
+}
 
 // stsdBox 构造仅含 first-sample-entry fourcc 的最小 stsd box（置于 moov 切片内）。
 func stsdBoxWithFourcc(fourcc string) []byte {

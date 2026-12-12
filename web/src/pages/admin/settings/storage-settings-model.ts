@@ -15,8 +15,14 @@ export type OSSFormValues = {
     endpoint: string;
     cdnBaseUrl: string;
     cdnAuthMode: "" | "public" | "qiniu" | string;
+	cdnPrimaryKey: string;
+	cdnBackupKey: string;
+	cdnUrlTtlSeconds: number;
+	cdnSignParam: string;
+	cdnAuthAlgorithm: string;
     requireCDN: boolean;
     allowPrivateProxy: boolean;
+    privateMediaProxy: boolean;
     bucket: string;
     accessKeyId: string;
     accessKeySecret: string;
@@ -35,8 +41,14 @@ export type StoragePayload = Pick<
     | "endpoint"
     | "cdnBaseUrl"
     | "cdnAuthMode"
+	| "cdnPrimaryKey"
+	| "cdnBackupKey"
+	| "cdnUrlTtlSeconds"
+	| "cdnSignParam"
+	| "cdnAuthAlgorithm"
     | "requireCDN"
     | "allowPrivateProxy"
+    | "privateMediaProxy"
     | "bucket"
     | "accessKeyId"
     | "accessKeySecret"
@@ -56,8 +68,14 @@ export function formValues(setting: AdminOSSSetting): OSSFormValues {
         endpoint: setting.endpoint || "",
         cdnBaseUrl: setting.cdnBaseUrl || "",
         cdnAuthMode: setting.cdnAuthMode || "",
+		cdnPrimaryKey: "",
+		cdnBackupKey: "",
+		cdnUrlTtlSeconds: setting.cdnUrlTtlSeconds || 300,
+		cdnSignParam: setting.cdnSignParam || "sign",
+		cdnAuthAlgorithm: setting.cdnAuthAlgorithm || "sha256",
         requireCDN: setting.requireCDN === true,
         allowPrivateProxy: setting.allowPrivateProxy === true,
+        privateMediaProxy: setting.privateMediaProxy === true,
         bucket: setting.bucket || "",
         accessKeyId: setting.accessKeyId || "",
         accessKeySecret: "",
@@ -76,8 +94,14 @@ export function providerDraftValues(mode: Exclude<StorageMode, "local">, setting
             endpoint: setting.endpoint || "",
             cdnBaseUrl: setting.cdnBaseUrl || "",
             cdnAuthMode: setting.cdnAuthMode || "",
+			cdnPrimaryKey: "",
+			cdnBackupKey: "",
+			cdnUrlTtlSeconds: setting.cdnUrlTtlSeconds || 300,
+			cdnSignParam: setting.cdnSignParam || "sign",
+			cdnAuthAlgorithm: setting.cdnAuthAlgorithm || "sha256",
             requireCDN: setting.requireCDN === true,
             allowPrivateProxy: setting.allowPrivateProxy === true,
+            privateMediaProxy: setting.privateMediaProxy === true,
             bucket: setting.bucket || "",
             accessKeyId: setting.accessKeyId || "",
             accessKeySecret: "",
@@ -92,8 +116,14 @@ export function providerDraftValues(mode: Exclude<StorageMode, "local">, setting
         endpoint: "",
         cdnBaseUrl: "",
         cdnAuthMode: "",
+		cdnPrimaryKey: "",
+		cdnBackupKey: "",
+		cdnUrlTtlSeconds: 300,
+		cdnSignParam: "sign",
+		cdnAuthAlgorithm: "sha256",
         requireCDN: false,
         allowPrivateProxy: false,
+        privateMediaProxy: false,
         bucket: "",
         accessKeyId: "",
         accessKeySecret: "",
@@ -119,8 +149,14 @@ export function normalizeStoragePayload(values: Partial<OSSFormValues>, setting:
         endpoint,
         cdnBaseUrl: trimTrailingSlash(values.cdnBaseUrl || ""),
         cdnAuthMode: values.cdnAuthMode || "",
+		cdnPrimaryKey: values.cdnPrimaryKey?.trim() || "",
+		cdnBackupKey: values.cdnBackupKey?.trim() || "",
+		cdnUrlTtlSeconds: Number(values.cdnUrlTtlSeconds || 300),
+		cdnSignParam: values.cdnAuthMode === "volcengine_a" ? values.cdnSignParam?.trim() || "sign" : "",
+		cdnAuthAlgorithm: values.cdnAuthMode === "volcengine_a" ? values.cdnAuthAlgorithm || "sha256" : "",
         requireCDN: values.requireCDN === true,
         allowPrivateProxy: values.allowPrivateProxy === true,
+        privateMediaProxy: mode !== "local" && values.privateMediaProxy === true,
         bucket,
         accessKeyId: values.accessKeyId?.trim() || "",
         accessKeySecret: values.accessKeySecret?.trim() || "",
@@ -137,8 +173,8 @@ export function hasStorageChanges(values: Partial<OSSFormValues>, setting: Admin
     if (!setting) return false;
     const draft = normalizeStoragePayload(values, setting);
     const saved = normalizeStoragePayload(formValues(setting), setting);
-    if (draft.accessKeySecret || draft.sessionToken) return true;
-    return (Object.keys(saved) as Array<keyof StoragePayload>).some((key) => key !== "accessKeySecret" && key !== "sessionToken" && draft[key] !== saved[key]);
+    if (draft.accessKeySecret || draft.sessionToken || draft.cdnPrimaryKey || draft.cdnBackupKey) return true;
+    return (Object.keys(saved) as Array<keyof StoragePayload>).some((key) => key !== "accessKeySecret" && key !== "sessionToken" && key !== "cdnPrimaryKey" && key !== "cdnBackupKey" && draft[key] !== saved[key]);
 }
 
 export function validateStorageDraft(values: OSSFormValues, setting: AdminOSSSetting) {
@@ -158,8 +194,24 @@ export function validateStorageDraft(values: OSSFormValues, setting: AdminOSSSet
     if (draft.provider === "s3" && !draft.region) return "请填写 S3 Region";
     if (draft.provider === "volcengine" && !draft.region) return "请填写火山引擎 TOS Region";
     if (draft.provider === "volcengine" && volcengineTOSLocationError(draft.region, draft.endpoint)) return volcengineTOSLocationError(draft.region, draft.endpoint);
+    if (draft.privateMediaProxy && (draft.provider !== "aliyun" || !!draft.cdnBaseUrl || !!draft.cdnAuthMode || draft.requireCDN)) return "私有媒体代理仅支持未配置 CDN 的阿里云 OSS";
+    if (draft.privateMediaProxy && !draft.endpoint.startsWith("https://")) return "私有媒体代理需要 HTTPS Endpoint";
     if (!isHTTPURL(draft.endpoint)) return "Endpoint 必须是完整的 http/https 地址";
     if (draft.cdnBaseUrl && !isValidCDNBaseURL(draft.cdnBaseUrl)) return "CDN 或绑定域名只能填写 http/https 根地址，不能包含认证、路径、查询参数或片段";
+	if (draft.cdnAuthMode === "aliyun_a") {
+		if (draft.provider !== "aliyun" || !draft.cdnBaseUrl) return "阿里云 CDN A 方式需要阿里云 OSS 和加速域名";
+		if (!draft.cdnPrimaryKey && !setting.hasCdnPrimaryKey) return "请填写阿里云 CDN 主 KEY";
+		if (!Number.isInteger(draft.cdnUrlTtlSeconds) || draft.cdnUrlTtlSeconds < 1 || draft.cdnUrlTtlSeconds > 3600) return "CDN URL 有效期须为 1–3600 秒";
+	}
+	if (draft.cdnAuthMode === "volcengine_a") {
+		if (draft.provider !== "volcengine" || !draft.cdnBaseUrl) return "火山引擎 CDN A 类型鉴权需要火山引擎 TOS 和加速域名";
+		if (!draft.cdnPrimaryKey && !setting.hasCdnPrimaryKey) return "请填写火山引擎 CDN 主 KEY";
+		if (draft.cdnPrimaryKey && !/^[\x21-\x7e]{6,120}$/.test(draft.cdnPrimaryKey)) return "火山引擎 CDN KEY 须为 6–120 位可见 ASCII 字符（不含空格）";
+		const signParam = draft.cdnSignParam || "";
+		if (!/^[A-Za-z0-9_.,!-]{1,100}$/.test(signParam) || !/[A-Za-z0-9]/.test(signParam)) return "签名参数名须为 1–100 位字母、数字或 _ - . , !";
+		if (draft.cdnAuthAlgorithm !== "md5" && draft.cdnAuthAlgorithm !== "sha256") return "鉴权算法须为 MD5 或 SHA256";
+		if (!Number.isInteger(draft.cdnUrlTtlSeconds) || draft.cdnUrlTtlSeconds < 1 || draft.cdnUrlTtlSeconds > 3600) return "CDN URL 有效期须为 1–3600 秒";
+	}
     if (!draft.accessKeyId) return `请填写 ${accessKeyIdLabel(draft.provider)}`;
     if (!draft.accessKeySecret && !(setting.provider === draft.provider && setting.hasAccessKeySecret)) return `请填写 ${accessKeySecretLabel(draft.provider)}`;
     return "";
@@ -180,9 +232,11 @@ export function validatePublicBaseURL(value: string) {
 
 export function storageResponseMatches(setting: AdminOSSSetting, expected: StoragePayload) {
     const actual = normalizeStoragePayload(formValues(setting), setting);
-    const fields: Array<keyof StoragePayload> = ["enabled", "provider", "region", "endpoint", "cdnBaseUrl", "cdnAuthMode", "requireCDN", "allowPrivateProxy", "bucket", "accessKeyId", "publicBaseUrl", "pathPrefix", "s3Preset", "pathStyle", "allowUserS3"];
+    const fields: Array<keyof StoragePayload> = ["enabled", "provider", "region", "endpoint", "cdnBaseUrl", "cdnAuthMode", "cdnUrlTtlSeconds", "cdnSignParam", "cdnAuthAlgorithm", "requireCDN", "allowPrivateProxy", "privateMediaProxy", "bucket", "accessKeyId", "publicBaseUrl", "pathPrefix", "s3Preset", "pathStyle", "allowUserS3"];
     if (expected.accessKeySecret && !setting.hasAccessKeySecret) return false;
     if (expected.sessionToken && !setting.hasSessionToken) return false;
+	if (expected.cdnPrimaryKey && !setting.hasCdnPrimaryKey) return false;
+	if (expected.cdnBackupKey && !setting.hasCdnBackupKey) return false;
     return fields.every((key) => actual[key] === expected[key]);
 }
 
@@ -197,8 +251,12 @@ export function isAdminOSSSetting(value: unknown): value is AdminOSSSetting {
         typeof setting.endpoint === "string" &&
         typeof setting.cdnBaseUrl === "string" &&
         typeof setting.cdnAuthMode === "string" &&
+		typeof setting.hasCdnPrimaryKey === "boolean" &&
+		typeof setting.hasCdnBackupKey === "boolean" &&
+		typeof setting.cdnUrlTtlSeconds === "number" &&
         typeof setting.requireCDN === "boolean" &&
         typeof setting.allowPrivateProxy === "boolean" &&
+        typeof setting.privateMediaProxy === "boolean" &&
         typeof setting.bucket === "string" &&
         typeof setting.accessKeyId === "string" &&
         typeof setting.hasAccessKeySecret === "boolean" &&
@@ -216,14 +274,14 @@ export function storageConfigurationReady(mode: StorageMode, values: StoragePayl
 }
 
 export function storageProviderLabel(provider?: StorageMode) {
-    return provider === "s3" ? "S3 兼容存储" : provider === "tencent" ? "腾讯云 COS" : provider === "qiniu" ? "七牛云 Kodo" : provider === "volcengine" ? "火山引擎 TOS" : provider === "aliyun" ? "阿里云 OSS" : "服务器本地";
+    return provider === "volcengine" ? "火山引擎 TOS" : provider === "s3" ? "S3 兼容存储" : provider === "tencent" ? "腾讯云 COS" : provider === "qiniu" ? "七牛云 Kodo" : provider === "aliyun" ? "阿里云 OSS" : "服务器本地";
 }
 
 export function providerGuidance(mode: Exclude<StorageMode, "local">) {
+    if (mode === "volcengine") return "火山引擎 TOS 通过 S3 兼容接口接入：填写 Region（如 cn-beijing）即可自动生成 Endpoint；AccessKey 在火山引擎控制台「访问控制 → 密钥管理」创建，并授予该 Bucket 的 TOS 读写权限。";
     if (mode === "s3") return "使用预设快速填写 Region 与 Endpoint，也可以选择自定义；自托管 S3 仍受服务端私网主机白名单约束。";
     if (mode === "tencent") return "腾讯云可只填写 Region，由服务端生成标准 COS Endpoint；也可填写完整 Endpoint 覆盖。";
     if (mode === "qiniu") return "七牛上传必须配置上传 Endpoint；绑定域名可选，留空时资源由当前后端使用 AK/SK 代理读取。";
-    if (mode === "volcengine") return "火山引擎可只填写 Region，由服务端生成 S3 兼容 Endpoint；粘贴控制台的原生域名或 Bucket 域名也会换算为同地域 tos-s3 地址。浏览器直连源站时需在 Bucket 配置跨域访问。";
     return "阿里云需要完整 OSS Endpoint、Bucket 和访问密钥；CDN 域名可选。";
 }
 
@@ -264,6 +322,12 @@ export function connectionInput(values: Partial<OSSFormValues>) {
         region: values.region,
         endpoint: values.endpoint,
         cdnBaseUrl: values.cdnBaseUrl,
+		cdnAuthMode: values.cdnAuthMode,
+		cdnPrimaryKey: values.cdnPrimaryKey,
+		cdnBackupKey: values.cdnBackupKey,
+		cdnUrlTtlSeconds: values.cdnUrlTtlSeconds,
+		cdnSignParam: values.cdnAuthMode === "volcengine_a" ? values.cdnSignParam : "",
+		cdnAuthAlgorithm: values.cdnAuthMode === "volcengine_a" ? values.cdnAuthAlgorithm : "",
         bucket: values.bucket,
         accessKeyId: values.accessKeyId,
         accessKeySecret: values.accessKeySecret,

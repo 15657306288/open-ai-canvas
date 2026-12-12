@@ -32,6 +32,28 @@ type ManifestUpload struct {
 	ManifestOperation
 	Kinds []string `json:"kinds"`
 	ID    any      `json:"id"`
+	// Message 在响应没有素材 ID 时取上游的错误说明，便于把真实原因展示给用户。
+	Message any `json:"message,omitempty"`
+	// Transfer 声明“申请上传地址 → 直传文件”式上传：上面的请求只换取素材 ID 与预签名地址，
+	// 宿主随后把媒体原始字节直传到 Transfer.URL 求值得到的 HTTPS 地址。直传请求不附带渠道鉴权
+	// 与自定义请求头，仍经过宿主出站安全校验。模板里可用 response.*（申请响应）与 media.*。
+	Transfer *ManifestUploadTransfer `json:"transfer,omitempty"`
+	// Confirm 是直传完成后的确认请求（走渠道鉴权），模板可引用 upload.id；Assert 为假时上传失败。
+	Confirm *ManifestUploadConfirm `json:"confirm,omitempty"`
+}
+
+// ManifestUploadTransfer 是直传步骤：Method 默认 PUT，URL 与 Headers 是基于申请响应求值的表达式。
+type ManifestUploadTransfer struct {
+	Method  string         `json:"method,omitempty"`
+	URL     any            `json:"url"`
+	Headers map[string]any `json:"headers,omitempty"`
+}
+
+// ManifestUploadConfirm 是直传后的确认请求；Assert 基于确认响应求值，Message 给出失败说明。
+type ManifestUploadConfirm struct {
+	ManifestOperation
+	Assert  any `json:"assert,omitempty"`
+	Message any `json:"message,omitempty"`
 }
 
 type ManifestReceipt struct {
@@ -400,6 +422,23 @@ func ValidateManifest(manifest Manifest) error {
 					return fmt.Errorf("provider %q upload kind %q is unsupported", provider.ID, kind)
 				}
 			}
+			if transfer := provider.Upload.Transfer; transfer != nil {
+				method := strings.ToUpper(strings.TrimSpace(transfer.Method))
+				if method != "" && method != http.MethodPut && method != http.MethodPost {
+					return fmt.Errorf("provider %q upload transfer method %q is unsupported", provider.ID, transfer.Method)
+				}
+				if transfer.URL == nil {
+					return fmt.Errorf("provider %q upload transfer requires a url mapping", provider.ID)
+				}
+			}
+			if confirm := provider.Upload.Confirm; confirm != nil {
+				if provider.Upload.Transfer == nil {
+					return fmt.Errorf("provider %q upload confirm requires a transfer step", provider.ID)
+				}
+				if err := validateManifestOperation(confirm.ManifestOperation, false); err != nil {
+					return fmt.Errorf("provider %q upload confirm operation: %w", provider.ID, err)
+				}
+			}
 		}
 		if provider.Cancel != nil {
 			if err := validateManifestOperation(*provider.Cancel, false); err != nil {
@@ -412,6 +451,28 @@ func ValidateManifest(manifest Manifest) error {
 			}
 		}
 		bindingNames := make(map[string]bool, len(provider.RequestBindings))
+		if provider.FinalizeDraft != nil {
+			if len(provider.VideoDrafts) == 0 {
+				return fmt.Errorf("provider %q must declare video drafts to override finalization", provider.ID)
+			}
+			if err := validateManifestOperation(*provider.FinalizeDraft, false); err != nil {
+				return fmt.Errorf("provider %q draft finalization: %w", provider.ID, err)
+			}
+		}
+		for modelID, draft := range provider.VideoDrafts {
+			if strings.TrimSpace(modelID) == "" || !hasCapability(provider.Capabilities, CapabilityVideo) ||
+				strings.TrimSpace(draft.Resolution) == "" || len(draft.FinalResolutions) == 0 {
+				return fmt.Errorf("provider %q has invalid video draft limits for %q", provider.ID, modelID)
+			}
+			seen := map[string]bool{strings.ToLower(strings.TrimSpace(draft.Resolution)): true}
+			for _, resolution := range draft.FinalResolutions {
+				key := strings.ToLower(strings.TrimSpace(resolution))
+				if key == "" || seen[key] {
+					return fmt.Errorf("provider %q has invalid final video resolution for %q", provider.ID, modelID)
+				}
+				seen[key] = true
+			}
+		}
 		for modelID, output := range provider.VideoOutputs {
 			if len(provider.VideoModes[modelID]) == 0 || output.MinSeconds < 1 || output.MaxSeconds < output.MinSeconds || len(output.Resolutions) == 0 {
 				return fmt.Errorf("provider %q has invalid video output limits for %q", provider.ID, modelID)
@@ -544,6 +605,7 @@ func normalizeManifestForProvider(manifest *Manifest, index int) error {
 	manifest.Metadata.VideoReferences = provider.VideoReferences
 	manifest.Metadata.VideoModes = provider.VideoModes
 	manifest.Metadata.VideoOutputs = provider.VideoOutputs
+	manifest.Metadata.VideoDrafts = provider.VideoDrafts
 	manifest.Metadata.Create = operationSummary(provider.Create)
 	manifest.Metadata.Agent = operationSummaryPtr(provider.Agent)
 	manifest.Metadata.Poll = operationSummaryPtr(provider.Poll)
@@ -567,6 +629,7 @@ func normalizeManifestForProvider(manifest *Manifest, index int) error {
 	manifest.Metadata.Kind = provider.Kind
 	manifest.Metadata.Execution = manifest.Runtime.Backend
 	manifest.Create = provider.Create
+	manifest.FinalizeDraft = provider.FinalizeDraft
 	manifest.Receipt = provider.Receipt
 	manifest.Upload = provider.Upload
 	manifest.Agent = provider.Agent

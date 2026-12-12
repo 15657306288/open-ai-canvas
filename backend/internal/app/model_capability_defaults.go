@@ -5,6 +5,7 @@ package app
 import (
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,9 +35,13 @@ var videoModelPresets = func() map[[2]string]VideoCapabilityConfig {
 }()
 
 func officialVideoPreset(provider, modelName string) *VideoCapabilityConfig {
-	profile, ok := videoModelPresets[[2]string{provider, strings.TrimSpace(modelName)}]
+	lookupProvider := provider
+	if lookupProvider == string(model.ChannelInterfaceVolcengineArkAgentPlanVideo) {
+		lookupProvider = string(model.ChannelInterfaceVolcengineArkVideo)
+	}
+	profile, ok := videoModelPresets[[2]string{lookupProvider, strings.TrimSpace(modelName)}]
 	if !ok {
-		profile, ok = videoModelPresets[[2]string{provider, "*"}]
+		profile, ok = videoModelPresets[[2]string{lookupProvider, "*"}]
 	}
 	if !ok && provider == "volcengine-ark-seedance-25" {
 		profile, ok = videoModelPresets[[2]string{provider, ""}]
@@ -76,6 +81,35 @@ func DefaultImageCapabilityConfig(protocol string, modelName string) *ImageCapab
 		MaxOutputs:            15,
 	}
 	switch model.ChannelInterfaceType(protocol) {
+	case "apimart-midjourney":
+		// APIMart Imagine accepts a ratio and quality multiplier, not a pixel
+		// resolution. The 1K presets only let the canvas select those ratios.
+		ratios := []struct {
+			value  string
+			width  int
+			height int
+		}{
+			{"1:1", 1024, 1024}, {"16:9", 1824, 1024}, {"9:16", 1024, 1824},
+			{"4:3", 1360, 1024}, {"3:4", 1024, 1360}, {"3:2", 1536, 1024},
+			{"2:3", 1024, 1536}, {"4:5", 1024, 1280}, {"5:4", 1280, 1024},
+			{"21:9", 2048, 878},
+		}
+		values := make([]string, 0, len(ratios))
+		presets := make([]ImageSizePreset, 0, len(ratios))
+		for _, ratio := range ratios {
+			values = append(values, ratio.value)
+			presets = append(presets, ImageSizePreset{
+				Tier: "1k", Ratio: ratio.value, Width: ratio.width, Height: ratio.height,
+				Size: fmt.Sprintf("%dx%d", ratio.width, ratio.height),
+			})
+		}
+		image.References = ImageReferenceConfig{PromptMaxChars: 4000, MaxImages: 20, MaxImageBytes: 30 * 1024 * 1024, MaskSupported: false}
+		image.Size = ImageSizeConfig{Parameter: "aspect_ratio", Values: values, Default: "1:1", AllowCustom: false, Presets: presets}
+		image.Quality = ImageQualityConfig{Supported: true, Values: []string{"0.25", "0.5", "1", "2"}, Default: "1"}
+		image.TransparentBackground = VideoBooleanConfig{Supported: false}
+		image.ResponseFormat = ParameterSupport{Supported: false}
+		image.OutputFormat = ParameterSupport{Supported: false}
+		image.MaxOutputs = 1
 	case model.ChannelInterfaceOpenAIImage:
 		// OpenAI Images 只收 WIDTHxHEIGHT：默认配置声明了 1K/2K/4K，就必须自带档位换算表，
 		// 否则运行时换算会被静默跳过（见 imageSizePresetMissing），实际出图档位与所选档位不一致。
@@ -231,6 +265,49 @@ func DefaultModelCapabilityConfigForModel(protocol string, modelName string) *Mo
 		DefaultOperation:  "text_to_video",
 	}
 	switch model.ChannelInterfaceType(protocol) {
+	case model.ChannelInterfaceLecVideo:
+		video.References.MaxImages, video.References.MaxImageBytes = 30, 20*1024*1024
+		video.References.MaxVideos, video.References.MaxVideoBytes = 10, 20*1024*1024
+		video.References.MaxAudios, video.References.MaxAudioBytes = 10, 20*1024*1024
+		video.Duration = VideoDurationConfig{Selection: "range", Min: 4, Max: 30, Step: 1, Default: 4}
+		video.Ratios = []string{"16:9", "9:16", "1:1", "21:9", "3:4", "4:3"}
+		video.Resolutions = []string{"480p", "720p", "1080p"}
+		video.DefaultResolution = "480p"
+		video.Operations = append(video.Operations, "reference_to_video", "audio_to_video")
+	case "nezhagate-seedance-25":
+		video.References.PromptMaxChars = 11000
+		video.References.MaxImages, video.References.MaxImageBytes = 30, 16*1024*1024
+		video.References.MaxVideos, video.References.MaxVideoBytes, video.References.MaxVideoDuration = 10, 50*1024*1024, 30
+		video.References.MaxAudios, video.References.MaxAudioBytes, video.References.MaxAudioDuration = 10, 15*1024*1024, 30
+		video.Duration = VideoDurationConfig{Selection: "range", Min: 4, Max: 30, Step: 1, Default: 4}
+		video.Ratios = []string{"16:9", "9:16", "1:1", "4:3", "3:4"}
+		video.Resolutions = []string{"480P", "720P", "1080P"}
+		video.DefaultResolution = "720P"
+		video.GenerateAudio = VideoBooleanConfig{Supported: false, Default: true}
+		video.Operations = append(video.Operations, "reference_to_video", "audio_to_video")
+	case "nezhagate-seedance-25-30s":
+		video.References.PromptMaxChars = 5000
+		video.References.MaxImageBytes = 16 * 1024 * 1024
+		video.Duration = VideoDurationConfig{Selection: "enum", Values: []int{30}, Default: 30}
+		video.Ratios = []string{"16:9", "9:16", "1:1", "4:3", "3:4"}
+		video.Resolutions = []string{"720P"}
+		video.DefaultResolution = "720P"
+		video.GenerateAudio = VideoBooleanConfig{Supported: false, Default: true}
+	case "apimart-seedance-2":
+		video.References.PromptMaxChars = 4000
+		if strings.EqualFold(strings.TrimSpace(modelName), "seedance-2.0-mini") {
+			video.References.PromptMaxChars = DefaultVideoPromptMaxChars
+		}
+		video.References.MaxVideos, video.References.MaxAudios = 3, 3
+		video.References.MaxVideoDuration, video.References.MaxAudioDuration = 15, 15
+		video.Duration = VideoDurationConfig{Selection: "range", Min: 4, Max: 15, Step: 1, Default: 5}
+		video.Ratios = []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive"}
+		video.Resolutions = []string{"480p", "720p"}
+		if strings.EqualFold(strings.TrimSpace(modelName), "seedance-2.0") {
+			video.Resolutions = append(video.Resolutions, "1080p", "4k")
+		}
+		video.GenerateAudio = VideoBooleanConfig{Supported: true, Default: true}
+		video.Operations = append(video.Operations, "reference_to_video", "audio_to_video")
 	case model.ChannelInterfaceVolcengineJiMengVideo:
 		video.Duration = VideoDurationConfig{Selection: "enum", Values: []int{5, 10}, Default: 5}
 		video.Resolutions = []string{"720p"}
@@ -252,14 +329,16 @@ func DefaultModelCapabilityConfigForModel(protocol string, modelName string) *Mo
 		video.GenerateAudio = VideoBooleanConfig{}
 		video.Watermark = VideoBooleanConfig{}
 	case model.ChannelInterfaceVolcengineArkVideo, model.ChannelInterfaceVolcengineArkAgentPlanVideo:
-		video.Operations = append(video.Operations, "reference_to_video", "audio_to_video")
+		video.Operations = append(video.Operations, "reference_to_video")
 		video.References.MaxVideos, video.References.MaxAudios = 3, 3
 		video.References.MaxVideoBytes, video.References.MaxAudioBytes = 200*1024*1024, 15*1024*1024
+		video.References.MaxTotalVideoDuration, video.References.MaxTotalAudioDuration = ptr(15), ptr(15)
+		video.Duration = VideoDurationConfig{Selection: "range", Min: 1, Max: 15, Step: 1, Default: 5}
+		video.Ratios = []string{"adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}
 		video.GenerateAudio = VideoBooleanConfig{Supported: true, Default: true}
 		video.Watermark = VideoBooleanConfig{Supported: true, Default: false}
 		video.Resolutions = []string{"480p", "720p", "1080p"}
 	case model.ChannelInterfaceNewAPIChannel1, model.ChannelInterfaceNewAPIChannel2:
-		video.Operations = append(video.Operations, "reference_to_video", "audio_to_video")
 		video.References.MaxVideos, video.References.MaxAudios = 3, 3
 		video.References.MaxVideoBytes, video.References.MaxAudioBytes = 200*1024*1024, 15*1024*1024
 		video.GenerateAudio = VideoBooleanConfig{Supported: true, Default: true}
@@ -312,5 +391,5 @@ func DefaultModelCapabilityConfigForModel(protocol string, modelName string) *Mo
 		video.Operations, video.DefaultOperation = []string{VideoProcessingOperationDepth}, VideoProcessingOperationDepth
 		video.Processing = &VideoProcessingConfig{FPSPolicy: VideoProcessingFPSKeepSource, MaxSourceSeconds: MediaKitDepthMaxSourceSeconds}
 	}
-	return &ModelCapabilityConfig{Version: 1, Text: text, Image: DefaultImageCapabilityConfig(protocol, modelName), Video: video}
+	return &ModelCapabilityConfig{Version: 1, Text: text, Image: DefaultImageCapabilityConfig(protocol, modelName), Video: applyModelSpecificVideoCapability(video, protocol, modelName)}
 }

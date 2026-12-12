@@ -1,8 +1,9 @@
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
+import { hasCanvasGenerationLayoutMotion } from "./canvas-media-reflow";
 
 type NodeGeometry = Pick<CanvasNodeData, "position" | "width" | "height">;
 type StartAnimation = (update: (progress: number) => void, complete: () => void) => () => void;
-type ResizeMotion = { geometry: NodeGeometry; target: NodeGeometry; stop: () => void };
+type ResizeMotion = { geometry: NodeGeometry; target: NodeGeometry; stop: () => void; layout: boolean };
 
 /** 临时显示几何不写入画布状态；DOM、SVG 和 Leafer 共用同一段过渡。 */
 export function createCanvasNodeResizeMotion(startAnimation: StartAnimation) {
@@ -35,20 +36,20 @@ export function createCanvasNodeResizeMotion(startAnimation: StartAnimation) {
             for (const node of nodes) {
                 const before = previous.get(node.id);
                 const running = active.get(node.id);
-                if (running && !supportsRatioMotion(node)) {
-                    finish(node.id);
+                if (running && sameGeometry(running.target, node)) {
+                    if (node.metadata?.locked || (!running.layout && !supportsRatioMotion(node))) finish(node.id);
                     continue;
                 }
-                if (running && sameGeometry(running.target, node)) continue;
                 const from = running?.geometry || before;
-                if (!enabled || !before || !from || !isRatioChange(before, node) || sameGeometry(from, node)) {
+                const layoutChange = hasCanvasGenerationLayoutMotion(node) && !node.metadata?.locked && validGeometry(node);
+                if (!enabled || !before || !from || !(layoutChange || isRatioChange(before, node)) || sameGeometry(from, node)) {
                     finish(node.id);
                     continue;
                 }
                 // 连续切换从屏幕当前尺寸接续；已停止的回调不能覆盖新动画。
                 running?.stop();
                 const target = geometryOf(node);
-                const motion: ResizeMotion = { geometry: geometryOf(from), target, stop: () => {} };
+                const motion: ResizeMotion = { geometry: geometryOf(from), target, stop: () => {}, layout: layoutChange };
                 active.set(node.id, motion);
                 emit(node.id);
                 motion.stop = startAnimation(

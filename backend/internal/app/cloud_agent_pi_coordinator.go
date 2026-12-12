@@ -25,7 +25,7 @@ import (
 
 // startCloudAgentPi 是唯一的生产入口
 func (s *Service) startCloudAgentPi(userID, runID string) {
-	if s == nil || s.disablePiRuntime || runID == "" {
+	if s == nil || s.disablePiRuntime || runID == "" || agentHandoffGateClosed() {
 		return
 	}
 
@@ -77,7 +77,7 @@ func (s *Service) startCloudAgentPi(userID, runID string) {
 // 会话快照，用户很快批准时它可能还没退出；这时不能像普通重复启动那样丢弃，
 // 而是登记一次重启，等旧会话退出后用已保存的恢复提示词继续。
 func (s *Service) resumeCloudAgentPi(userID, runID string) {
-	if s == nil || s.disablePiRuntime || runID == "" {
+	if s == nil || s.disablePiRuntime || runID == "" || agentHandoffGateClosed() {
 		return
 	}
 	s.piRunnerMu.Lock()
@@ -119,7 +119,7 @@ func (s *Service) closeCloudAgentPiRunners() {
 }
 
 func (s *Service) startApprovedCloudAgentMediaWaiter(userID, runID, mediaTaskID string) {
-	if s == nil || runID == "" || mediaTaskID == "" {
+	if s == nil || runID == "" || mediaTaskID == "" || agentHandoffGateClosed() {
 		return
 	}
 	key := runID + ":" + mediaTaskID
@@ -228,7 +228,7 @@ func (s *Service) stopCloudAgentPi(runID string) {
 }
 
 func (s *Service) recoverCloudAgentPiRunners() {
-	if s == nil || s.repo == nil {
+	if s == nil || s.repo == nil || agentHandoffGateClosed() {
 		return
 	}
 
@@ -302,6 +302,9 @@ func (s *Service) runCloudAgentPiSession(ctx context.Context, userID, runID stri
 	runtimeState, err := cloudAgentDecode(run)
 	if err != nil {
 		return fmt.Errorf("decode state: %w", err)
+	}
+	if runtimeState.OmniPaused {
+		return nil
 	}
 
 	if err := s.RequireSkillAccess(userID); err != nil {
@@ -399,7 +402,7 @@ func (s *Service) runCloudAgentPiSession(ctx context.Context, userID, runID stri
 		},
 		Tool: func(callCtx context.Context, payload map[string]json.RawMessage) (any, error) {
 			result, err := s.cloudAgentPiTool(callCtx, userID, runID, payload)
-			if paused, ok := result.(map[string]any); ok && paused["pause"] == true {
+			if paused, ok := result.(map[string]any); (ok && paused["pause"] == true) || (runtimeState.Request.PermissionMode == cloudAgentOmniMode && errors.Is(err, errCloudAgentAwaitingApproval)) {
 				pausedForApproval.Store(true)
 			}
 			return result, err
@@ -446,7 +449,8 @@ func (s *Service) cloudAgentRunPausedForInput(userID, runID string) bool {
 	if err != nil {
 		return false
 	}
-	return run.Status == "waiting_approval" || run.Status == "waiting_user"
+	state, decodeErr := cloudAgentDecode(run)
+	return (decodeErr == nil && state.OmniPaused) || run.Status == "waiting_approval" || run.Status == "waiting_user"
 }
 
 // cloudAgentPiTurnSettled 判断本轮是否已在会话里完整结束：本轮已有成功的助手回复，
@@ -511,7 +515,7 @@ func (s *Service) completeCloudAgentPiRun(userID, runID string) error {
 		}
 
 		// 检查是否有未完成的任务
-		if state.ActiveTaskID != "" || state.MediaTaskID != "" || state.Approval != nil || cloudAgentMediaBatchActive(&state) {
+		if state.OmniPaused || state.ActiveTaskID != "" || state.MediaTaskID != "" || state.Approval != nil || cloudAgentMediaBatchActive(&state) {
 			return nil
 		}
 

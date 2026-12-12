@@ -92,10 +92,21 @@ func registerWechatRoutes(r *gin.RouterGroup, svc *service.Service) {
 			c.Redirect(http.StatusFound, target)
 		}
 	}
-	r.GET("/auth/wechat/start", start("login"))
+	r.GET("/auth/wechat/start", func(c *gin.Context) {
+		if svc.WeChatAvailable() {
+			legacyWeChatStartHandler(svc)(c)
+			return
+		}
+		start("login")(c)
+	})
 	r.GET("/auth/profile/wechat/bind", start("bind"))
 	r.GET("/auth/profile/wechat/start", start("reauth"))
 	r.GET("/auth/wechat/callback", rejectedLoginAudit(svc, "wechat"), func(c *gin.Context) {
+		if browserToken, _ := c.Cookie("oac_wechat_browser"); browserToken != "" {
+			c.Set("login_audit_handled", true)
+			legacyWeChatCallbackHandler(svc)(c)
+			return
+		}
 		c.Header("Cache-Control", "no-store")
 		c.Header("Referrer-Policy", "no-referrer")
 		if !enforceRateLimit(c, "wechat-callback:"+c.ClientIP(), 30, 10*time.Minute) {

@@ -1,12 +1,18 @@
 package repository
 
 import (
+	"database/sql"
+	"errors"
 	"time"
 
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
+
+var ErrOAuthIdentityConflict = errors.New("third-party identity is already bound")
 
 func (r *Repository) UserIdentity(provider string, subject string) (*model.UserIdentity, error) {
 	var identity model.UserIdentity
@@ -60,6 +66,87 @@ func (r *Repository) ConsumeOAuthState(provider string, stateHash string) (*mode
 		return nil
 	})
 	return &state, err
+}
+
+// ConsumeBoundOAuthState atomically consumes a state only from the browser that
+// started the authorization. A copied callback URL alone cannot create a session.
+func (r *Repository) ConsumeBoundOAuthState(provider, stateHash, browserHash, codeHash string) (*model.OAuthState, error) {
+	var state model.OAuthState
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.First(&state, "provider = ? AND state_hash = ? AND browser_hash = ? AND used_at IS NULL AND expires_at > ?", provider, stateHash, browserHash, time.Now()).Error; err != nil {
+			return err
+		}
+		now := time.Now()
+		updated := tx.Model(&model.OAuthState{}).Where("id = ? AND used_at IS NULL", state.ID).
+			Updates(map[string]any{"used_at": now, "callback_code_hash": codeHash})
+		if updated.Error != nil {
+			return updated.Error
+		}
+		if updated.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		state.UsedAt = &now
+		state.CallbackCodeHash = codeHash
+		return nil
+	})
+	return &state, err
+}
+
+// A retry needs the original browser proof and authorization code. It is only
+// available briefly after the first callback, which may have lost its response.
+func (r *Repository) RetriableBoundOAuthState(provider, stateHash, browserHash, codeHash string) (*model.OAuthState, error) {
+	var state model.OAuthState
+	err := r.db.First(&state, "provider = ? AND state_hash = ? AND browser_hash = ? AND callback_code_hash = ? AND used_at > ? AND expires_at > ?",
+		provider, stateHash, browserHash, codeHash, time.Now().Add(-30*time.Second), time.Now()).Error
+	return &state, err
+}
+
+func (r *Repository) CompleteBoundOAuthState(id, codeHash, userID string, bound bool) error {
+	updated := r.db.Model(&model.OAuthState{}).
+		Where("id = ? AND callback_code_hash = ? AND callback_user_id = ''", id, codeHash).
+		Updates(map[string]any{"callback_user_id": userID, "callback_bound": bound})
+	if updated.Error != nil {
+		return updated.Error
+	}
+	if updated.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// BindWeChatIdentity links a scanned WeChat identity to a verified phone account.
+func (r *Repository) BindWeChatIdentity(userID, subject string) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var existing model.UserIdentity
+		identityQuery := tx
+		if tx.Dialector.Name() == "postgres" {
+			identityQuery = identityQuery.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		err := identityQuery.First(&existing, "provider = ? AND subject = ?", "wechat_website", subject).Error
+		if err == nil {
+			if existing.UserID == userID {
+				return ErrOAuthIdentityConflict
+			}
+			var targetIdentity model.UserIdentity
+			if targetErr := tx.First(&targetIdentity, "provider = ? AND user_id = ?", "wechat_website", userID).Error; targetErr == nil {
+				return ErrOAuthIdentityConflict
+			} else if !errors.Is(targetErr, gorm.ErrRecordNotFound) {
+				return targetErr
+			}
+			return mergeWeChatAccountIntoPhone(tx, existing, userID)
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		err = tx.First(&existing, "provider = ? AND user_id = ?", "wechat_website", userID).Error
+		if err == nil {
+			return ErrOAuthIdentityConflict
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		return tx.Create(&model.UserIdentity{ID: kernel.NewID(), UserID: userID, Provider: "wechat_website", Subject: subject}).Error
+	}, &sql.TxOptions{Isolation: sql.LevelSerializable})
 }
 
 func (r *Repository) CreateOAuthUser(user *model.User, identity *model.UserIdentity) error {

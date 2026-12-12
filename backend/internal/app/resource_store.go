@@ -6,6 +6,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -23,6 +24,7 @@ import (
 	"gorm.io/gorm"
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/storage"
 )
 
 func (s *Service) UploadResource(userID string, header *multipart.FileHeader, kind string, width int, height int, durationMs int64, uploadIdentity ...string) (*model.Resource, error) {
@@ -247,6 +249,25 @@ func (s *Service) OpenResource(userID string, id string) (*model.Resource, io.Re
 	return stream.Resource, stream.Body, nil
 }
 
+// openResourceContext is used by request-bound media analysis; legacy delivery
+// keeps its existing origin reader and authorization behavior.
+func (s *Service) openResourceContext(ctx context.Context, userID, id string) (*model.Resource, io.ReadCloser, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	resource, err := s.repo.ResourceForUser(userID, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	stream, err := s.openResourceRangeWithReader(userID, resource, "", func(setting ossSettingValue, key, byteRange string) (*ossObjectStream, error) {
+		return storage.GetOriginObjectRangeContext(ctx, setting, key, byteRange)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return stream.Resource, stream.Body, nil
+}
+
 func (s *Service) OpenResourceRange(userID string, id string, rangeHeader string) (*ResourceStream, error) {
 	resource, err := s.repo.ResourceForUser(userID, id)
 	if err != nil {
@@ -256,6 +277,10 @@ func (s *Service) OpenResourceRange(userID string, id string, rangeHeader string
 }
 
 func (s *Service) openResourceRange(userID string, resource *model.Resource, rangeHeader string) (*ResourceStream, error) {
+	return s.openResourceRangeWithReader(userID, resource, rangeHeader, getOriginOSSObjectRange)
+}
+
+func (s *Service) openResourceRangeWithReader(userID string, resource *model.Resource, rangeHeader string, readOrigin func(ossSettingValue, string, string) (*ossObjectStream, error)) (*ResourceStream, error) {
 	if resource.Status != model.ResourceStatusReady {
 		return nil, BadAuthRequest("资源尚未上传完成")
 	}
@@ -277,7 +302,7 @@ func (s *Service) openResourceRange(userID string, resource *model.Resource, ran
 	setting.Endpoint = firstNonEmpty(resource.Endpoint, setting.Endpoint)
 	setting.Bucket = firstNonEmpty(resource.Bucket, setting.Bucket)
 	setting = s.storageSettingWithRuntimePolicy(setting)
-	stream, err := getOriginOSSObjectRange(setting, resource.ObjectKey, normalizeSingleByteRange(rangeHeader))
+	stream, err := readOrigin(setting, resource.ObjectKey, normalizeSingleByteRange(rangeHeader))
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +378,9 @@ func (s *Service) storeResourceWithWriter(userID string, kind string, fileName s
 		return nil, false, err
 	}
 	var etag string
+	body, finishThumbnailStaging := s.beginThumbnailStaging(kind, mimeType, size, body)
 	etag, err = writeObject(&resource, fileName, body)
+	thumbnailSource := finishThumbnailStaging(err == nil)
 	resource.UpdatedAt = time.Now()
 	if err != nil {
 		err = &resourceObjectWriteError{provider: resource.Provider, err: err}
@@ -367,6 +394,7 @@ func (s *Service) storeResourceWithWriter(userID string, kind string, fileName s
 	resource.Status = model.ResourceStatusReady
 	resource.ETag = etag
 	if err := s.saveResourceWithinStorageLimit(&resource, reservationID); err != nil {
+		removeThumbnailStaging(thumbnailSource)
 		cleanupErr := s.deleteStoredResourceObject(userID, &resource)
 		if cleanupErr == nil {
 			if deleteErr := s.repo.DeleteResource(userID, resource.ID); deleteErr != nil {
@@ -385,6 +413,10 @@ func (s *Service) storeResourceWithWriter(userID string, kind string, fileName s
 	}
 	s.recordActivity(userID, "resource", 1)
 	s.maybeStartPlaybackTranscode(&resource)
+	// 有暂存副本或原件在本地时立即生成；否则等首次展示时再按需生成。
+	if thumbnailSource != "" || resource.Provider == "local" {
+		s.enqueueResourceThumbnail(&resource, thumbnailSource)
+	}
 	return &resource, true, nil
 }
 
@@ -490,7 +522,6 @@ func (s *Service) retryStoredResource(userID string, resource *model.Resource, k
 		return nil, fmt.Errorf("保存资源重试就绪状态失败：%w", err)
 	}
 	s.recordActivity(userID, "resource", 1)
-	s.maybeStartPlaybackTranscode(resource)
 	return resource, nil
 }
 

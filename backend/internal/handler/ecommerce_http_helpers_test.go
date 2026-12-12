@@ -32,7 +32,7 @@ func newGitHubSkillHTTPTest(t *testing.T) (*gin.Engine, *gorm.DB, string) {
 	if err := db.AutoMigrate(&model.User{}, &model.UserIdentity{}, &model.AuthSession{}, &model.Skill{}, &model.UserSkillState{}, &model.SkillVersion{}, &model.SkillFile{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.User{ID: "github-owner", Username: "github-owner", Role: model.UserRoleUser, Status: model.UserStatusActive}).Error; err != nil {
+	if err := db.Create(&model.User{ID: "github-owner", Username: "github-owner", Role: model.UserRoleAdmin, Status: model.UserStatusActive}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.AuthSession{ID: "github-session", UserID: "github-owner", TokenHash: auth.HashToken("github-test-token"), ExpiresAt: time.Now().Add(time.Hour)}).Error; err != nil {

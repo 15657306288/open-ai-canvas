@@ -171,7 +171,7 @@ func validateVideoCapabilityConfig(value *VideoCapabilityConfig) error {
 	if value.References.MinImages > value.References.MaxImages {
 		return BadAuthRequest("最少图片引用数不能超过最大图片引用数")
 	}
-	if value.References.MaxImageBytes < 0 || value.References.MaxVideoBytes < 0 || value.References.MaxAudioBytes < 0 {
+	if value.References.MaxImageBytes < 0 || value.References.MaxVideoBytes < 0 || value.References.MaxAudioBytes < 0 || value.References.MaxVideoDuration < 0 || value.References.MaxAudioDuration < 0 || value.References.MaxVideoOutputTotal < 0 {
 		return BadAuthRequest("引用素材限制不能小于 0")
 	}
 	if limit := value.References.MaxTotalVideoDuration; limit != nil && (*limit < 0 || int64(*limit) > math.MaxInt64/1000) {
@@ -402,6 +402,10 @@ func validateTextReferenceLimits(references TextReferenceConfig, input canvasGen
 	if len(input.ReferenceImages) > 0 && references.MaxImages <= 0 {
 		return newModelCapabilityArgumentError("referenceNodeIds", "unsupported_value", BadAuthRequest("当前文字模型不支持图片输入，请选择支持看图的文字模型"))
 	}
+	autoPackage, _ := input.Metadata["ecommerceAutoPackage"].(bool)
+	if (autoPackage || stringValue(input.Metadata["stage"]) == ecommercePackageRecognitionStage) && len(input.ReferenceImages) > references.MaxImages {
+		return newModelCapabilityArgumentError("referenceNodeIds", "item_count", BadAuthRequest(fmt.Sprintf("当前文字模型最多识别 %d 张参考图", references.MaxImages)))
+	}
 	if len(input.ReferenceVideos) == 0 {
 		return nil
 	}
@@ -433,8 +437,18 @@ func validateVideoTask(profile *VideoCapabilityConfig, input canvasGenerationInp
 	if profile == nil {
 		return BadAuthRequest("当前视频模型能力参数无效")
 	}
+	if draft, _ := input.Metadata["videoDraft"].(bool); draft || metadataString(input.Metadata, "videoDraftProviderTaskId") != "" {
+		return validateVideoDraftTask(profile, input, draft)
+	}
+	return validateRegularVideoTask(profile, input)
+}
+
+func validateRegularVideoTask(profile *VideoCapabilityConfig, input canvasGenerationInput) error {
 	if err := validateModelPromptLength("视频", input.Prompt, profile.References.PromptMaxChars); err != nil {
 		return err
+	}
+	if input.Config.InterfaceType == "nezhagate-seedance-25-30s" && len([]byte(input.Prompt)) > 5000 {
+		return newModelCapabilityArgumentError("prompt", "unsupported_value", BadAuthRequest("Seedance 2.5 30s 提示词不能超过 5000 UTF-8 字节"))
 	}
 	operation := input.videoOperation()
 	if operation == "" {
@@ -453,7 +467,28 @@ func validateVideoTask(profile *VideoCapabilityConfig, input canvasGenerationInp
 	if len(input.ReferenceAudios) > profile.References.MaxAudios {
 		return newModelCapabilityArgumentError("referenceNodeIds", "item_count", BadAuthRequest(fmt.Sprintf("参考音频最多支持 %d 段", profile.References.MaxAudios)))
 	}
-	if model.IsVolcengineArkVideoProtocol(model.ChannelInterfaceType(input.Config.InterfaceType)) && len(input.ReferenceAudios) > 0 && len(input.ReferenceImages) == 0 && len(input.ReferenceVideos) == 0 {
+	// This Lec route counts images, videos and voices together (including tail
+	// frames). Its observed limit is not a universal Seedance image limit.
+	if input.Config.InterfaceType == "lec-video" && input.Config.Model == "lec-jw-seedance-2-0-fast" && len(input.ReferenceImages)+len(input.ReferenceVideos)+len(input.ReferenceAudios) > 9 {
+		return newModelCapabilityArgumentError("referenceNodeIds", "item_count", BadAuthRequest("当前 Lec Seedance 2.0 Fast 线路的图片、视频和音频合计最多 9 个素材（含衔接尾帧），请减少参考素材或切换模型"))
+	}
+	if input.Config.InterfaceType == "nezhagate-seedance-25" {
+		if len(input.ReferenceAudios) > 0 && len(input.ReferenceImages) == 0 && len(input.ReferenceVideos) == 0 {
+			return newModelCapabilityArgumentError("referenceNodeIds", "invalid_combination", BadAuthRequest("NezhaGate Seedance 2.5 参考音频必须同时添加参考图片或参考视频"))
+		}
+		var totalVideoDurationMs, totalVideoBytes int64
+		for _, media := range input.ReferenceVideos {
+			totalVideoDurationMs += media.DurationMs
+			totalVideoBytes += media.Bytes
+		}
+		if totalVideoBytes > 100*1024*1024 {
+			return newModelCapabilityArgumentError("referenceNodeIds", "unsupported_value", BadAuthRequest("NezhaGate Seedance 2.5 参考视频总大小不能超过 100 MB"))
+		}
+		if totalVideoDurationMs > 30_000 {
+			return newModelCapabilityArgumentError("referenceNodeIds", "unsupported_value", BadAuthRequest("NezhaGate Seedance 2.5 参考视频总时长不能超过 30 秒"))
+		}
+	}
+	if iface := model.ChannelInterfaceType(input.Config.InterfaceType); model.IsVolcengineArkVideoProtocol(iface) && iface != model.ChannelInterfaceVolcengineArkSeedance25 && len(input.ReferenceAudios) > 0 && len(input.ReferenceImages) == 0 && len(input.ReferenceVideos) == 0 {
 		return newModelCapabilityArgumentError("referenceNodeIds", "invalid_combination", BadAuthRequest("火山方舟全模态参考不支持纯音频或文本+音频，请同时添加参考图片或参考视频"))
 	}
 	if len(input.ReferenceImages) < profile.References.MinImages {
@@ -469,6 +504,10 @@ func validateVideoTask(profile *VideoCapabilityConfig, input canvasGenerationInp
 		if profile.References.MaxVideoBytes > 0 && media.Bytes > profile.References.MaxVideoBytes {
 			return newModelCapabilityArgumentError("referenceNodeIds", "unsupported_value", BadAuthRequest("参考视频文件超过当前模型大小限制"))
 		}
+		// 生产保留单段时长上限（maxVideoDurationSeconds），与上游 v1.9.0 的总时长上限同时生效。
+		if profile.References.MaxVideoDuration > 0 && media.DurationMs > int64(profile.References.MaxVideoDuration)*1000 {
+			return newModelCapabilityArgumentError("referenceNodeIds", "unsupported_value", BadAuthRequest("参考视频时长超过当前模型限制"))
+		}
 		if !addReferenceDuration(&totalVideoMs, media.DurationMs, profile.References.MaxTotalVideoDuration) {
 			return newModelCapabilityArgumentError("referenceNodeIds", "unsupported_value", BadAuthRequest(fmt.Sprintf("参考视频总时长不能超过 %d 秒", *profile.References.MaxTotalVideoDuration)))
 		}
@@ -477,6 +516,9 @@ func validateVideoTask(profile *VideoCapabilityConfig, input canvasGenerationInp
 	for _, media := range input.ReferenceAudios {
 		if profile.References.MaxAudioBytes > 0 && media.Bytes > profile.References.MaxAudioBytes {
 			return newModelCapabilityArgumentError("referenceNodeIds", "unsupported_value", BadAuthRequest("参考音频文件超过当前模型大小限制"))
+		}
+		if profile.References.MaxAudioDuration > 0 && media.DurationMs > int64(profile.References.MaxAudioDuration)*1000 {
+			return newModelCapabilityArgumentError("referenceNodeIds", "unsupported_value", BadAuthRequest("参考音频时长超过当前模型限制"))
 		}
 		if !addReferenceDuration(&totalAudioMs, media.DurationMs, profile.References.MaxTotalAudioDuration) {
 			return newModelCapabilityArgumentError("referenceNodeIds", "unsupported_value", BadAuthRequest(fmt.Sprintf("参考音频总时长不能超过 %d 秒", *profile.References.MaxTotalAudioDuration)))

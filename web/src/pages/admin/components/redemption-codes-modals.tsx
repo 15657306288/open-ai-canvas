@@ -136,13 +136,13 @@ export function CreateRedeemBatchDrawer({
                         >
                             <Input type="datetime-local" aria-label="批次过期时间" />
                         </Form.Item>
-                        <Form.Item name="allowedCapability" label="可用能力范围" extra="可选。限制本次卡密积分仅能用于图片或视频（充值渠道通用积分无限制，Agent 对话也不受限制）。">
+                        <Form.Item name="allowedCapability" label="可用能力范围" extra="本站个人订单为下单直扣，暂不支持图片或视频专享积分，兑换码积分均为通用积分。">
                             <Segmented
                                 block
                                 options={[
                                     { label: "无限制", value: "" },
-                                    { label: "仅限图片", value: "image" },
-                                    { label: "仅限视频", value: "video" },
+                                    { label: "仅限图片", value: "image", disabled: true },
+                                    { label: "仅限视频", value: "video", disabled: true },
                                 ]}
                             />
                         </Form.Item>

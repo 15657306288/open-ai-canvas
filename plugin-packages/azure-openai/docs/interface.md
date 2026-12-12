@@ -92,7 +92,7 @@ POST /openai/deployments/{{model}}/chat/completions，model 是 deployment ID。
   "id": "azure-openai",
   "name": "Azure OpenAI",
   "version": "2.0.1",
-  "author": "Microsoft Azure / 影策",
+  "author": "Microsoft Azure / MeiyeAI",
   "description": "Azure OpenAI 独立请求协议插件。",
   "documentation": "<当前插件的完整 documentation，由 README.md 与 docs/interface.md 拼接而成；为避免 JSON 递归，此处不重复展开正文。>",
   "permissions": [

@@ -116,10 +116,13 @@ export const koKR: DeepStringRecord<typeof zhCN> = {
         manageLayers: "레이어 관리",
     },
     imagePreview: {
+        interactionHint: "휠로 확대/축소 · 확대 후 왼쪽 버튼으로 드래그 · 두 번 클릭하여 초기화",
         loadingLabel: "이미지 불러오는 중",
         loadingHd: "고화질 이미지 불러오는 중",
         unavailable: "지금은 이미지를 표시할 수 없습니다",
         retryHint: "미리보기를 닫고 다시 시도하세요",
+        previous: "이전 이미지",
+        next: "다음 이미지",
     },
     imageSettings: {
         count: "{{count}}장",

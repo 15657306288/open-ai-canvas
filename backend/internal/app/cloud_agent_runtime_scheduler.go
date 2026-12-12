@@ -74,6 +74,10 @@ func (s *Service) cloudAgentExecutionOutput(task *model.Task, initial cloudAgent
 	}
 	out.PendingPageObservation = cloudAgentPendingPageObservationView(&state)
 	out.Step = state.Step
+	out.OmniPaused = state.OmniPaused
+	if state.Request.PermissionMode == cloudAgentOmniMode {
+		out.BudgetMaxCredits = state.Request.Budget.MaxCredits
+	}
 	if state.SkillVersions != nil {
 		count := len(state.SkillVersions)
 		out.ReadableSkillCount = &count
@@ -106,6 +110,12 @@ func (s *Service) cloudAgentExecutionOutput(task *model.Task, initial cloudAgent
 		if order.Status == model.BillingStatusSettled {
 			out.SpentCredits += float64(order.ActualAmountMicrocredits) / float64(CreditScale)
 		}
+		if state.Request.PermissionMode == cloudAgentOmniMode {
+			out.BudgetRemainingCredits -= float64(omniCommittedBudget(order)) / float64(CreditScale)
+		}
+	}
+	if state.Request.PermissionMode == cloudAgentOmniMode {
+		out.BudgetRemainingCredits = max(0, out.BudgetRemainingCredits+state.Request.Budget.MaxCredits)
 	}
 	return out, nil
 }
@@ -225,6 +235,10 @@ func (s *Service) advanceCloudAgent(run *model.CloudAgentExecution) (err error) 
 			return s.terminateCloudAgent(run, appErr.Message)
 		}
 		return s.terminateCloudAgent(run, "Agent 运行状态损坏，本轮已停止")
+	}
+	// 单步边界每次推进都重新解析：管理员改配置后，正在跑的这一轮下一步就用新值。
+	if state.OmniPaused {
+		return nil
 	}
 	if err := s.RequireSkillAccess(run.UserID); err != nil {
 		var appErr *AppError

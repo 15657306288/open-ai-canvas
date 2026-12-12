@@ -11,6 +11,7 @@ import (
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 // A deleted canvas/project must not be resurrected by an old download worker.
@@ -19,8 +20,10 @@ func (s *Service) mediaTaskProject(task *model.Task) (string, error) {
 	if id == "" {
 		return "", nil
 	}
+	viaCanvas := false
 	canvas, err := s.repo.CanvasProjectForUser(task.UserID, id)
 	if err == nil {
+		viaCanvas = true
 		id = canvas.ProjectID
 		if id == "" {
 			return "", nil
@@ -30,11 +33,14 @@ func (s *Service) mediaTaskProject(task *model.Task) (string, error) {
 	}
 	project, err := s.repo.ProjectForUser(task.UserID, id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		// 电商任务的 projectId 是电商项目 ID：作品只进素材库，不挂业务项目素材库。
-		if _, ecommerceErr := s.repo.EcommerceProject(task.UserID, id); ecommerceErr == nil {
-			return "", nil
-		} else if !errors.Is(ecommerceErr, gorm.ErrRecordNotFound) {
-			return "", ecommerceErr
+		if !viaCanvas {
+			// 电商任务的 project_id 是电商项目 ID（建任务时已按归属校验）。项目还在就照常交付，
+			// 作品只进个人素材库，不挂到影视项目素材库；电商项目被删除时仍按项目不存在处理。
+			if _, ecommerceErr := s.repo.EcommerceProject(task.UserID, id); ecommerceErr == nil {
+				return "", nil
+			} else if !errors.Is(ecommerceErr, gorm.ErrRecordNotFound) {
+				return "", ecommerceErr
+			}
 		}
 		return "", NotFound("任务所属画布或项目已不存在")
 	}
@@ -54,6 +60,15 @@ func (s *Service) AudioOutputDurationMs(task model.Task) (int64, error) {
 	if capabilityFromTaskType(task.Type) != "audio" {
 		return 0, nil
 	}
+	// 生产：上游流式结果给出的计费时长优先（豆包等按上游计量结算）。
+	var result map[string]any
+	if json.Unmarshal([]byte(task.ResultJSON), &result) == nil {
+		if audio, ok := result["audio"].(map[string]any); ok {
+			if billed, ok := audio["billingDurationMs"].(float64); ok && billed > 0 && billed <= 120_000 {
+				return int64(billed + 0.5), nil
+			}
+		}
+	}
 	_, ms, err := s.measuredAudioOutput(task)
 	return ms, err
 }
@@ -61,6 +76,81 @@ func (s *Service) AudioOutputDurationMs(task model.Task) (int64, error) {
 func generationMediaAssetID(taskID string, index int) string {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("materialize:%s:%d", taskID, index)))
 	return "generation_" + hex.EncodeToString(sum[:])
+}
+
+func registerTaskMediaAsset(repo *repository.Repository, task model.Task, resource *model.Resource, index, count int, mode, projectID string, policy RuntimePolicySetting) (string, error) {
+	assetID := generationMediaAssetID(task.ID, index)
+	if existing, err := repo.AssetForUser(task.UserID, assetID); err == nil {
+		var payload struct {
+			Data struct {
+				StorageKey string `json:"storageKey"`
+			} `json:"data"`
+		}
+		if json.Unmarshal([]byte(existing.PayloadJSON), &payload) != nil || payload.Data.StorageKey != "resource:"+resource.ID {
+			return "", errors.New("生成素材与任务资源不匹配")
+		}
+		return assetID, nil
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", err
+	}
+	now := time.Now()
+	url := resourceFileURL(resource.ID)
+	data := map[string]any{"storageKey": "resource:" + resource.ID, "mimeType": resource.MimeType, "bytes": resource.Size, "width": resource.Width, "height": resource.Height, "durationMs": resource.DurationMs}
+	if mode == "image" {
+		data["dataUrl"] = url
+	} else {
+		data["url"] = url
+	}
+	title := generationMediaAssetTitle(task, mode, index, count)
+	if title == "" {
+		return "", errors.New("生成素材类型无效")
+	}
+	metadata := map[string]any{"source": "generation-task", "generationEffectKey": fmt.Sprintf("materialize:%s:%d", task.ID, index), "taskId": task.ID, "outputIndex": index}
+	if projectID != "" {
+		metadata["projectIds"] = []string{projectID}
+	}
+	payload, err := json.Marshal(map[string]any{"id": assetID, "kind": mode, "category": model.AssetCategoryMaterial, "status": model.AssetVersionStatusConfirmed, "source": "生成任务", "title": title, "coverUrl": url, "tags": []string{"生成"}, "createdAt": now.UTC().Format(time.RFC3339Nano), "updatedAt": now.UTC().Format(time.RFC3339Nano), "data": data, "metadata": metadata})
+	if err != nil {
+		return "", err
+	}
+	usage, err := repo.UserStorageUsage(task.UserID)
+	if err != nil {
+		return "", err
+	}
+	// The provider has already produced and the file is saved. Capacity for new
+	// media is checked before task admission; concurrent accepted tasks must not
+	// lose paid output merely because another task filled the final asset slot.
+	if err := validateStructuredStorageQuotaWithPolicy(usage, "asset", false, int64(len(payload)), policy.Resource); err != nil {
+		return "", err
+	}
+	asset := &model.Asset{ID: assetID, UserID: task.UserID, Kind: mode, Category: model.AssetCategoryMaterial, Status: model.AssetVersionStatusConfirmed, Title: title, PayloadJSON: string(payload), CreatedAt: now, UpdatedAt: now}
+	if err := repo.CreateAssetIfAbsent(asset); err != nil {
+		return "", err
+	}
+	// Another worker may have won the insert. Verify its resource identity
+	// instead of overwriting its metadata or assuming a duplicate is valid.
+	stored, err := repo.AssetForUser(task.UserID, assetID)
+	if err != nil {
+		return "", err
+	}
+	var storedPayload struct {
+		Data struct {
+			StorageKey string `json:"storageKey"`
+		} `json:"data"`
+	}
+	if json.Unmarshal([]byte(stored.PayloadJSON), &storedPayload) != nil || storedPayload.Data.StorageKey != "resource:"+resource.ID {
+		return "", errors.New("生成素材与任务资源不匹配")
+	}
+	if projectID != "" {
+		position, err := repo.NextProjectAssetPosition(projectID, "")
+		if err != nil {
+			return "", err
+		}
+		if _, err := repo.LinkProjectAsset(asset, nil, &model.ProjectAssetLink{ID: newID(), ProjectID: projectID, AssetID: assetID, Position: position, CreatedAt: now}); err != nil {
+			return "", err
+		}
+	}
+	return assetID, nil
 }
 
 func generationMediaAssetTitle(task model.Task, kind string, index, count int) string {
@@ -120,46 +210,8 @@ func (s *Service) registerRecoveredMediaAssets(task model.Task) error {
 		if resource.Status != model.ResourceStatusReady {
 			return errors.New("作品文件尚未保存完成")
 		}
-		effectKey := fmt.Sprintf("materialize:%s:%d", task.ID, index)
-		assetID := generationMediaAssetID(task.ID, index)
-		// Preserve existing user edits on replay; the deterministic key is unique.
-		if _, err := s.repo.AssetForUser(task.UserID, assetID); err == nil {
-			continue
-		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		if _, err := registerTaskMediaAsset(s.repo, task, resource, index, len(checkpoint.Items), checkpoint.Mode, projectID, policy); err != nil {
 			return err
-		}
-		now := time.Now()
-		url := resourceFileURL(resource.ID)
-		data := map[string]any{"storageKey": "resource:" + resource.ID, "mimeType": resource.MimeType, "bytes": resource.Size, "width": resource.Width, "height": resource.Height, "durationMs": resource.DurationMs}
-		if checkpoint.Mode == "image" {
-			data["dataUrl"] = url
-		} else {
-			data["url"] = url
-		}
-		title := generationMediaAssetTitle(task, checkpoint.Mode, index, len(checkpoint.Items))
-		metadata := map[string]any{"source": "generation-task", "generationEffectKey": effectKey, "taskId": task.ID, "outputIndex": index}
-		if projectID != "" {
-			metadata["projectIds"] = []string{projectID}
-		}
-		payload, err := json.Marshal(map[string]any{"id": assetID, "kind": checkpoint.Mode, "category": model.AssetCategoryMaterial, "status": model.AssetVersionStatusConfirmed, "source": "生成任务", "title": title, "coverUrl": url, "tags": []string{"生成"}, "createdAt": now.UTC().Format(time.RFC3339Nano), "updatedAt": now.UTC().Format(time.RFC3339Nano), "data": data, "metadata": metadata})
-		if err != nil {
-			return err
-		}
-		usage, err := s.repo.UserStorageUsage(task.UserID)
-		if err != nil {
-			return err
-		}
-		if err := validateStructuredStorageQuotaWithPolicy(usage, "asset", true, int64(len(payload)), policy.Resource); err != nil {
-			return err
-		}
-		asset := &model.Asset{ID: assetID, UserID: task.UserID, Kind: checkpoint.Mode, Category: model.AssetCategoryMaterial, Status: model.AssetVersionStatusConfirmed, Title: title, PayloadJSON: string(payload), CreatedAt: now, UpdatedAt: now}
-		if err := s.repo.UpsertAsset(asset); err != nil {
-			return err
-		}
-		if projectID != "" {
-			if err := s.linkAssetToProject(asset, projectID, now); err != nil {
-				return err
-			}
 		}
 	}
 	return nil

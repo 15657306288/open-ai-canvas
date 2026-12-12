@@ -130,6 +130,21 @@ func TestCanvasResourceIDRejectsInvalidValues(t *testing.T) {
 	}
 }
 
+func TestPublicCanvasFrameKeepsOnlySupportedImageAssembly(t *testing.T) {
+	resources := map[string]bool{}
+	options := PublicCanvasOptions{ResourceURL: func(resourceID string) string { return sharedCanvasResourceURL("share-token", resourceID) }}
+	frame := map[string]any{"id": "frame-1", "type": "frame", "metadata": map[string]any{"imageAssembly": "vertical"}}
+	public, ok := publicCanvasNode(frame, options, false, resources)
+	if !ok || public["metadata"].(map[string]any)["imageAssembly"] != "vertical" {
+		t.Fatalf("vertical assembly was lost: %#v", public)
+	}
+	frame["metadata"] = map[string]any{"imageAssembly": "unexpected"}
+	public, _ = publicCanvasNode(frame, options, false, resources)
+	if _, exists := public["metadata"].(map[string]any)["imageAssembly"]; exists {
+		t.Fatalf("unsupported assembly escaped: %#v", public)
+	}
+}
+
 func TestPublicCanvasProjectDropsUnmanagedMediaURL(t *testing.T) {
 	payload := `{"id":"p","nodes":[{"id":"n","type":"image","title":"image","position":{"x":0,"y":0},"width":10,"height":10,"metadata":{"content":"https://tracker.example/image.png","prompt":"public prompt"}}],"connections":[]}`
 	public, _, err := publicCanvasProject(&model.CanvasProject{ID: "p", PayloadJSON: payload}, "share-token")
@@ -139,5 +154,12 @@ func TestPublicCanvasProjectDropsUnmanagedMediaURL(t *testing.T) {
 	encoded, _ := json.Marshal(public)
 	if strings.Contains(string(encoded), "tracker.example") || !strings.Contains(string(encoded), "public prompt") {
 		t.Fatalf("unexpected public payload: %s", encoded)
+	}
+}
+
+func TestBuildDiscoverSnapshotRejectsPrevisScenesUntilTheyCanBeRemapped(t *testing.T) {
+	project := &model.CanvasProject{ID: "previs-project", PayloadJSON: `{"id":"previs-project","nodes":[],"connections":[],"previsScenes":[{"id":"scene-1"}]}`}
+	if _, _, _, err := BuildDiscoverSnapshot(project); err == nil || !strings.Contains(err.Error(), "预演场景") {
+		t.Fatalf("expected previs scene rejection, got %v", err)
 	}
 }

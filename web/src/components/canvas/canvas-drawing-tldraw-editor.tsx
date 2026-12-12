@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { forwardRef, useImperativeHandle, useMemo, useRef } from "react";
 import { Tldraw, createTLStore, getSnapshot, loadSnapshot } from "tldraw";
 import type { Editor } from "tldraw";
@@ -15,6 +16,7 @@ const DRAWING_RENDER_PADDING = 24;
 const TLDRAW_LOCALES: Record<AppLocale, string> = { "zh-CN": "zh-cn", "en-US": "en", "fr-FR": "fr", "de-DE": "de", "ja-JP": "ja", "ko-KR": "ko-kr" };
 
 export const CanvasDrawingTldrawEditor = forwardRef<CanvasDrawingEditorHandle, CanvasDrawingEditorProps>(function CanvasDrawingTldrawEditor({ snapshot, colorScheme, onReady }, ref) {
+    useTranslation();
     const tldrawLicenseKey = useUserStore((state) => state.drawingEngine.tldrawLicenseKey);
     const store = useMemo(() => {
         const next = createTLStore();

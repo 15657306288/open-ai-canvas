@@ -8,7 +8,7 @@ import { boolConfig, isSeedanceFastModel, isSeedanceVideoConfig, normalizeSeedan
 import { isVolcengineArkVideoProtocol } from "@/lib/model-protocols";
 import { type CanvasTheme } from "@/lib/canvas-theme";
 import { formatVideoResolutionLabel, isVideoResolutionMatch, normalizeVideoDuration, videoDimensionsForRatioAndResolution, videoResolutionComparisonKey, VIDEO_DURATION_MIN } from "@/lib/video-generation-options";
-import { modelCapabilityConfigFor, resolveVideoRatioValue, resolveVideoResolutionValue, videoDurationOptions, videoProfileForOperation, type VideoCapabilityConfig } from "@/lib/model-capabilities";
+import { modelCapabilityConfigFor, normalizeVideoValue, resolveVideoRatioValue, resolveVideoResolutionValue, videoDurationOptions, videoProfileForOperation, type VideoCapabilityConfig } from "@/lib/model-capabilities";
 import { modelOptionName, resolveModelChannel, resolveModelRequestConfig, type AiConfig } from "@/stores/use-config-store";
 
 const sizeOptions = [
@@ -39,19 +39,20 @@ export function VideoSettingsPanel(props: VideoSettingsPanelProps) {
 }
 
 function VideoSettingsControls({ config, operation, onConfigChange, theme, showTitle = true, className = "w-[292px] space-y-3" }: VideoSettingsPanelProps) {
+    const protocol = resolveModelRequestConfig(config, config.model).interfaceType;
     const modelProfile = modelCapabilityConfigFor(config, config.model).video!;
-    const profile = operation ? videoProfileForOperation(modelProfile, operation) : modelProfile;
+    const operationProfile = operation ? videoProfileForOperation(modelProfile, operation) : modelProfile;
+    const draft = config.videoDraftMode ? operationProfile.draft : undefined;
+    const profile = draft ? { ...operationProfile, resolutions: [draft.resolution], defaultResolution: draft.resolution } : operationProfile;
     const priceTiers = modelPriceTiers(config);
-    if (resolveModelRequestConfig(config, config.model).interfaceType === "volcengine-jimeng-video") {
+    if (protocol === "volcengine-jimeng-video") {
         return <JiMengVideoSettingsPanel config={config} profile={profile} priceTiers={priceTiers} onConfigChange={onConfigChange} theme={theme} showTitle={showTitle} className={className} />;
     }
     if (isSeedanceVideoConfig(config)) {
         return <SeedanceVideoSettingsPanel config={config} profile={profile} priceTiers={priceTiers} onConfigChange={onConfigChange} theme={theme} showTitle={showTitle} className={className} />;
     }
 
-    return (
-        <VideoProfileControls profile={profile} config={config} protocol={resolveModelRequestConfig(config, config.model).interfaceType} priceTiers={priceTiers} theme={theme} onConfigChange={onConfigChange} showTitle={showTitle} className={className} />
-    );
+    return <VideoProfileControls profile={profile} config={config} protocol={protocol} priceTiers={priceTiers} theme={theme} onConfigChange={onConfigChange} showTitle={showTitle} className={className} />;
 }
 
 export function VideoProfileControls({
@@ -69,7 +70,10 @@ export function VideoProfileControls({
     protocol?: string;
     priceTiers?: ReturnType<typeof modelPriceTiers>;
 }) {
-    const { seconds, resolution, ratio } = preserveVideoSettings(profile, { seconds: config.videoSeconds, resolution: config.vquality, ratio: config.size }, protocol);
+    const preserved = preserveVideoSettings(profile, { seconds: config.videoSeconds, resolution: config.vquality, ratio: config.size }, protocol);
+    // 哪吒网关 Seedance 2.5 只接受离散时长档位，按模型能力归一。
+    const seconds = protocol === "nezhagate-seedance-25" || protocol === "nezhagate-seedance-25-30s" ? normalizeVideoValue(profile, { seconds: config.videoSeconds }).seconds : preserved.seconds;
+    const { resolution, ratio } = preserved;
     const dimensions = resolution === "auto" ? undefined : videoDimensionsForRatioAndResolution(ratio, resolution);
     const sizeSupported = profile.ratios.length > 0;
     const configuredResolutions = profile.resolutions.map((value) => ({ value, label: formatVideoResolutionLabel(value) }));

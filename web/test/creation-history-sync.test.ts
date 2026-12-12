@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { CreationHistorySync, type HistorySyncStatus } from "@/services/creation-history-sync";
-import { historyMessagePayload } from "@/services/creation-history-payload";
-import type { CreationConversation, CreationMessage } from "@/pages/create/creation-types";
+import { HistoryMediaUnavailableError, historyMessagePayload } from "@/services/creation-history-payload";
+import type { CreationConversation, CreationMessage } from "@/components/creation-shared/creation-types";
 import type { HistoryDetail, HistoryMutation } from "@/services/api/creation-history";
 
 const copy = <T>(value: T): T => structuredClone(value);
@@ -9,7 +9,7 @@ const message = (id: string, content = id): CreationMessage => ({ id, content, r
 const conversation = (id: string, messages = [message("m1")]): CreationConversation => ({ id, title: id, updatedAt: "2026-10-24T01:00:00Z", messages });
 
 // Protocol fixture for client queue races. Actual HTTP/database behavior is tested in Go.
-function server() {
+function server(isUnavailable: (id: string) => boolean = () => false) {
     const rows = new Map<string, HistoryDetail>();
     let calls = 0;
     const api = {
@@ -20,6 +20,7 @@ function server() {
             const old = rows.get(id) || { id, title: "", updatedAt: "2026-10-24T02:00:00Z", revision: 0, metadataRevision: 0, deleted: false, messages: [], conflicts: [] };
             const row = copy(old);
             row.conflicts = [];
+            const deferredMessageIds: string[] = [];
             if (!row.deleted) {
                 if (req.delete) {
                     row.deleted = true;
@@ -36,6 +37,10 @@ function server() {
                         }
                     }
                     for (const item of req.messages || []) {
+                        if (req.allowPartial && !item.deleted && isUnavailable(item.id)) {
+                            deferredMessageIds.push(item.id);
+                            continue;
+                        }
                         const previous = row.messages.find((m) => m.id === item.id);
                         if (previous?.deleted) {
                             if (!item.deleted) row.conflicts.push(item.id);
@@ -61,7 +66,7 @@ function server() {
                 }
             }
             rows.set(id, row);
-            return copy(row);
+            return { ...copy(row), deferredMessageIds };
         },
     };
     return { rows, api, calls: () => calls };
@@ -132,6 +137,20 @@ function device(remote: ReturnType<typeof server>, legacy: CreationConversation[
 }
 
 describe("创作历史离线队列与修订合并", () => {
+    test("云端更新和确认保留本机置顶状态", async () => {
+        const remote = server();
+        const a = device(remote, [{ ...conversation("pinned"), pinned: true }]);
+        await a.load();
+        await a.sync.sync();
+        expect(a.value()[0].pinned).toBe(true);
+        const b = device(remote);
+        await b.load();
+        await b.sync.sync();
+        await b.save([{ ...b.value()[0], title: "云端新标题" }]);
+        await b.sync.sync();
+        await a.sync.sync();
+        expect(a.value()[0]).toMatchObject({ title: "云端新标题", pinned: true });
+    });
     async function conflictingDevices(options: Parameters<typeof device>[2] = {}) {
         const remote = server();
         const a = device(remote, [conversation("c")]);
@@ -548,6 +567,36 @@ describe("创作历史离线队列与修订合并", () => {
         await b.load();
         await b.sync.sync();
         expect(b.value()).toHaveLength(0);
+    });
+
+    test("素材不可用时保留原消息并同步同一对话的其他消息，重试后补齐", async () => {
+        let usable = false;
+        const remote = server((id) => !usable && id === "missing-cloud");
+        const original = [message("valid"), message("missing-cloud"), message("missing-local")];
+        const a = device(remote, [conversation("legacy", original)], {
+            prepare: async (item) => {
+                if (!usable && item.id === "missing-local") throw new HistoryMediaUnavailableError();
+                return historyMessagePayload(item);
+            },
+        });
+        await a.load();
+        await a.sync.sync();
+        expect(a.status()).toMatchObject({ phase: "partial", deferredCount: 2 });
+        expect(remote.rows.get("legacy")?.messages.map((item) => item.id)).toEqual(["valid"]);
+        expect(JSON.parse(a.disk()).conversations[0].messages.map((item: CreationMessage) => item.id)).toEqual(original.map((item) => item.id));
+        const calls = remote.calls();
+        await a.sync.sync();
+        expect(remote.calls()).toBe(calls);
+        const reloaded = device(remote, [], { initial: a.disk() });
+        await reloaded.load();
+        await reloaded.sync.sync();
+        expect(reloaded.status()).toMatchObject({ phase: "partial", deferredCount: 2 });
+        expect(remote.calls()).toBe(calls);
+        expect(reloaded.value()[0].messages.map((item) => item.id)).toEqual(original.map((item) => item.id));
+        usable = true;
+        await reloaded.sync.sync(true);
+        expect(reloaded.status().phase).toBe("synced");
+        expect(remote.rows.get("legacy")?.messages).toHaveLength(3);
     });
 
     test("云端 payload 不包含临时地址、嵌套配置或渠道密钥", () => {

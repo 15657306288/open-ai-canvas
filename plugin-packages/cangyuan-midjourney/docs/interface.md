@@ -2,8 +2,8 @@
 
 ## 来源与协议身份
 
-- V7：https://ai.cangyuansuanli.cn/docs/models/midjourney-v7
-- V8.2 / 1K / 2K：https://ai.cangyuansuanli.cn/docs/models/midjourney-1k
+- V7：https://ai.cangyuansuanli-cn.relay.example.invalid/docs/models/midjourney-v7
+- V8.2 / 1K / 2K：https://ai.cangyuansuanli-cn.relay.example.invalid/docs/models/midjourney-1k
 - 模型清单以渠道 `GET /v1/models` 为准：`midjourney-v7`、`midjourney-1k`、`midjourney-2k`。
 - 插件 ID `cangyuan-midjourney`；Provider ID `cangyuan-midjourney-v7`、`cangyuan-midjourney-v82`。
 - 配置 `apiKey`（secret、必填），由宿主渠道配置提供；鉴权 `Authorization: Bearer <TOKEN>`。
@@ -87,7 +87,7 @@ V7 不支持 --v、--niji、--fast、--hd，且不发送 speed、quality、resol
           "creation",
           "agent"
         ],
-        "baseUrl": "https://ai.cangyuansuanli.cn/v1",
+        "baseUrl": "https://ai.cangyuansuanli-cn.relay.example.invalid/v1",
         "requiresPublicMediaUrls": true,
         "auth": {
           "type": "bearer",
@@ -499,7 +499,7 @@ V7 不支持 --v、--niji、--fast、--hd，且不发送 speed、quality、resol
           "creation",
           "agent"
         ],
-        "baseUrl": "https://ai.cangyuansuanli.cn/v1",
+        "baseUrl": "https://ai.cangyuansuanli-cn.relay.example.invalid/v1",
         "requiresPublicMediaUrls": true,
         "auth": {
           "type": "bearer",

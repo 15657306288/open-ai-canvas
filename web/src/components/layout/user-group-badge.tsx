@@ -1,4 +1,4 @@
-import { Crown, Gem } from "lucide-react";
+import { Crown, Sparkles } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
@@ -19,7 +19,8 @@ export function UserGroupBadge({ group, compact = false, className }: { group?: 
     const style = visibleBadgeStyle(resolved);
     if (!style || !resolved) return null;
     const label = resolved.badgeLabel?.trim() || style.toUpperCase();
-    const Icon = style === "svip" ? Gem : Crown;
+    // 全站不再使用钻石图标：svip 改用星芒，与 vip 的皇冠区分。
+    const Icon = style === "svip" ? Sparkles : Crown;
     return (
         // 用 <b> 且文字为直接子节点：所在容器常有 `span` / `em` 后代样式，避免被继承改色。
         <b className={cn("user-group-badge", `is-${style}`, compact && "is-compact", className)} title={resolved.name || label} aria-label={compact ? label : undefined}>

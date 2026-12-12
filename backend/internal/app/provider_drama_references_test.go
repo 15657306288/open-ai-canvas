@@ -16,6 +16,7 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/production"
 	"yingce/backend/internal/protocol"
+	"yingce/backend/internal/repository"
 )
 
 func dramaReferenceProviderInput(interfaceType string, images []providerMedia, bindings ...dramaReferenceBinding) canvasGenerationInput {
@@ -62,7 +63,8 @@ func TestProviderDramaReferenceOfficialPayloads(t *testing.T) {
 		resolution string
 		seconds    string
 	}{
-		{protocol: "newapi-channel-2", first: true, shift: true},
+		{protocol: "newapi-channel-2", first: true, shift: true, prefix: "@图片"},
+		{protocol: "lec-video", model: "lec-mj-seedance-2-5-bd-720p", first: true, shift: true, prefix: "@图片"},
 		{protocol: "volcengine-ark-video", first: true},
 		{protocol: "volcengine-ark-agent-plan-video", first: true},
 		{protocol: "volcengine-ark-seedance-25", model: "doubao-seedance-2-5-260628"},
@@ -152,7 +154,7 @@ func TestProviderDramaReferenceActualOrderAndMultiDigitReplacement(t *testing.T)
 		t.Fatal(err)
 	}
 	body := spec.Body.(map[string]any)
-	if body["prompt"] != "参考图10牵着参考图1，背景是参考图2。" {
+	if body["prompt"] != "@图片10牵着@图片1，背景是@图片2。" {
 		t.Fatalf("must rewrite once from actual adapter order: %+v", body)
 	}
 	urls := body["image_urls"].([]any)
@@ -280,7 +282,7 @@ func TestProviderDramaReferenceDuplicateURLsRequireEveryBoundImage(t *testing.T)
 	if err := compileDramaReferenceRequest(input, request, &spec, input.Config.InterfaceType); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(spec.Body.(map[string]any)["prompt"].(string), "参考图1走入参考图2") {
+	if !strings.Contains(spec.Body.(map[string]any)["prompt"].(string), "@图片1走入@图片2") {
 		t.Fatalf("duplicate URLs collapsed asset identities: %+v", spec.Body)
 	}
 	spec = buildDramaReferenceSpec(t, input, request)
@@ -417,7 +419,7 @@ func TestProviderDramaReferenceHTTPPayloadUsesCompiledPrompt(t *testing.T) {
 	if _, err := runVideoTaskForTest(context.Background(), input); err != nil {
 		t.Fatal(err)
 	}
-	if captured["prompt"] != "参考图2：人物\n参考图3：场景\n\n参考图2走入参考图3。" {
+	if captured["prompt"] != "@图片2：人物\n@图片3：场景\n\n@图片2走入@图片3。" {
 		t.Fatalf("HTTP received wrong prompt: %+v", captured)
 	}
 	want := []any{"https://media.example/frame.png", "https://media.example/hero.png", "https://media.example/scene.png"}
@@ -510,13 +512,105 @@ func TestDramaReferencePreviewNamesUnsentImageAndKeepsLogicalLabels(t *testing.T
 		t.Fatal(err)
 	}
 	compiled := spec.Body.(map[string]any)["prompt"].(string)
-	if !strings.Contains(compiled, "参考图1：乙") || !strings.Contains(compiled, "参考图1起身") || strings.Contains(compiled, "参考图2") {
+	if !strings.Contains(compiled, "@图片1：乙") || !strings.Contains(compiled, "@图片1起身") || strings.Contains(compiled, "参考图2") {
 		t.Fatalf("missing image did not compact provider numbering: %q", compiled)
 	}
 	segment.VideoPromptOverride = "@参考图1和参考图2一起起身。"
 	preview, _, _, err = svc.prepareDramaSegment(settings, draft, segment, nil, casts)
 	if err == nil || !strings.Contains(err.Error(), "参考图1（甲）") || !strings.Contains(preview.Warning, "未附图") {
 		t.Fatalf("preview and submission must reject the named missing image: warning=%q err=%v", preview.Warning, err)
+	}
+}
+
+func TestDramaWriterSharesReferencePlanAcrossModelChanges(t *testing.T) {
+	svc, fake := newDramaTestService(t)
+	settings := DramaSettings{Models: fakeDramaModels, VideoContinuity: DramaContinuityTailFrame}
+	settings.AspectRatio = "9:16"
+	video := dramaVideoFixture()
+	video.References.MaxImages = 9
+	setDramaVideoCapability(t, svc, fake, video)
+	var draft dramaSegmentDraft
+	draft.view.DurationMs = 5000
+	draft.input.Shots = []production.SegmentShot{{Action: "一行人走向当铺", DurationMs: 5000}}
+	casts := make(map[string]model.DramaCast)
+	for i := 1; i <= 10; i++ {
+		id, label := fmt.Sprintf("cast-%d", i), fmt.Sprintf("参考图%d", i)
+		name := fmt.Sprintf("人物%d", i)
+		casts[id] = model.DramaCast{ID: id, Name: name, Kind: "character", Appearance: "穿着长外套", ImageStatus: model.DramaMediaReady, ImageResourceID: fake.resource("usr-drama", "image", "image/png")}
+		draft.view.Request.References = append(draft.view.Request.References, DramaSegmentReference{CastID: id, Label: label, Kind: "character", Name: name})
+		draft.input.References = append(draft.input.References, production.SegmentReference{Label: label, Kind: "character", Name: name, Detail: "穿着长外套"})
+	}
+	previous := &model.DramaSegment{VideoStatus: model.DramaMediaReady, TailFrameResourceID: fake.resource("usr-drama", "image", "image/png")}
+	segment := model.DramaSegment{SegmentIndex: 1, VideoPrompt: "参考图8先起身，随后参考图10跟上。"}
+	for _, example := range []struct {
+		model    string
+		limit    int
+		numbered bool
+	}{
+		{"lec-jw-seedance-2-0-fast", 9, true},
+		{"lec-mj-seedance-2-5-bd-720p", 30, true},
+		{"lec-other-multi-image", 9, false},
+	} {
+		t.Run(example.model, func(t *testing.T) {
+			video.References.MaxImages = example.limit
+			setDramaVideoCapability(t, svc, fake, video)
+			if err := fake.db.Model(&model.ChannelModel{}).Where("id = ?", "drama-video").Updates(map[string]any{
+				"protocol": "lec-video", "provider_model_key": example.model,
+			}).Error; err != nil {
+				t.Fatal(err)
+			}
+			preview, media, _, err := svc.prepareDramaSegment(settings, draft, segment, previous, casts)
+			wantCount := min(11, example.limit)
+			if err != nil || len(media) != wantCount || preview.FirstFrameResourceID == "" || preview.UnnumberedReferences == example.numbered {
+				t.Fatalf("invalid send plan: images=%d, preview=%+v, err=%v", len(media), preview, err)
+			}
+			if _, sent := preview.ReferenceText["参考图10"]; sent != (example.limit == 9) {
+				t.Fatalf("unexpected reference conversion: %v", preview.ReferenceText)
+			}
+			input := draft.input
+			input.References = append([]production.SegmentReference(nil), input.References...)
+			replacements := applyDramaWriterReferences(&input, preview)
+			writer := production.SegmentVideoPrompt(input)
+			if strings.Contains(writer, "参考图8") != example.numbered || strings.Contains(writer, "参考图10") != (example.limit == 30) || !strings.Contains(writer, "人物10") {
+				t.Fatalf("writer did not follow send plan: %q", writer)
+			}
+			if !reflect.DeepEqual(replacements, preview.ReferenceText) {
+				t.Fatalf("writer conversions %v differ from submit conversions %v", replacements, preview.ReferenceText)
+			}
+			metadata := map[string]any{}
+			preview.bindVideoReferences(metadata)
+			if _, binds := metadata[dramaReferenceBindingsKey]; binds != example.numbered {
+				t.Fatal("unnumbered adapter must receive the supported images without unresolved numbering")
+			}
+			manual := segment
+			manual.VideoPromptOverride = segment.VideoPrompt
+			manualPreview, _, _, err := svc.prepareDramaSegment(settings, draft, manual, previous, casts)
+			if example.limit == 9 && (err == nil || !reflect.DeepEqual(manualPreview.BlockedReferences, []string{"参考图10"})) {
+				t.Fatalf("manual reference conflict not reported: %v, %v", manualPreview.BlockedReferences, err)
+			}
+		})
+	}
+}
+
+func TestDramaModelEditPreservesOutputAndRefusesActiveVideo(t *testing.T) {
+	svc, db := newTimelineTaskTestService(t)
+	segment := model.DramaSegment{ID: "seg-model", ProjectID: "project-model", Revision: 4, VideoStatus: model.DramaMediaReady, VideoResourceID: "original-video", VideoError: "old model error", VideoPromptOverride: "原来的手写提示词"}
+	if err := db.Create(&segment).Error; err != nil {
+		t.Fatal(err)
+	}
+	selected := `{"channelId":"system","modelKey":"lec-mj-seedance-2-5-bd-720p"}`
+	if err := svc.repo.SaveDramaSegmentEdits(segment, map[string]any{"video_model_json": selected}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := svc.repo.DramaSegment(segment.ProjectID, segment.ID)
+	if err != nil || saved.VideoModelJSON != selected || saved.VideoStatus != model.DramaMediaReady || saved.VideoResourceID != segment.VideoResourceID || saved.VideoPromptOverride != segment.VideoPromptOverride || saved.VideoError != "" {
+		t.Fatalf("model selection changed existing video or prompt: saved=%+v err=%v", saved, err)
+	}
+	if err := db.Model(saved).Update("video_status", model.DramaMediaRunning).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.repo.SaveDramaSegmentEdits(*saved, map[string]any{"video_model_json": ""}); err != repository.ErrDramaSegmentEditConflict {
+		t.Fatalf("the worker's active model must stay bound, got %v", err)
 	}
 }
 
@@ -632,12 +726,11 @@ func TestDramaReferencePreviewUsesWorkflowAndOperationContract(t *testing.T) {
 		capacity                           int
 	}{
 		{"autodl-comfyui", "minimax_h3_zm_u30", "参考图7入画", "", nil, 9},
-		{"autodl-comfyui", "minimax_h3_z0902", "参考图7入画", "参考图7（asset-7）", nil, 6},
-		{"autodl-comfyui", "minimax_h3_lightx2v_no_pic", "参考图1入画", "minimax_h3_lightx2v_no_pic", nil, 0},
-		{"autodl-comfyui", "unknown-workflow", "参考图1入画", "unknown-workflow", nil, 0},
-		{"autodl-comfyui", "unknown-workflow", "人物入画", "unknown-workflow", nil, 0},
+		{"autodl-comfyui", "minimax_h3_z0902", "参考图7入画", "", nil, 6},
+		{"autodl-comfyui", "minimax_h3_lightx2v_no_pic", "参考图1入画", "", nil, 0},
+		{"autodl-comfyui", "unknown-workflow", "参考图1入画", "", nil, 0},
 		{"newapi", "video", "参考图7入画", "", nil, 9},
-		{"newapi", "video", "参考图1入画", "未附图", &model.DramaSegment{}, 0},
+		{"newapi", "video", "参考图1入画", "", &model.DramaSegment{}, 0},
 	} {
 		if err := fake.db.Model(&model.ChannelModel{}).Where("id = ?", "drama-video").Updates(map[string]any{"protocol": test.provider, "provider_model_key": test.modelName}).Error; err != nil {
 			t.Fatal(err)

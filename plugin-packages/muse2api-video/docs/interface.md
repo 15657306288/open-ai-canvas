@@ -5,7 +5,7 @@
 - 插件 ID：`muse2api-video`。
 - Provider ID：`muse2api-video`。
 - 能力：`video`。
-- 默认 Base URL：`http://156.225.18.215:18610`。
+- 默认 Base URL：`http://192.0.2.41:18610`。
 - 鉴权：`Authorization: Bearer <API Key>`。
 - 创建：`POST /v1/videos`，JSON。
 - 查询：`GET /v1/videos/{task_id}`，JSON。
@@ -89,7 +89,7 @@ curl "$MUSE2API_BASE_URL/v1/videos/task_xxx" \
           "creation",
           "agent"
         ],
-        "baseUrl": "http://156.225.18.215:18610",
+        "baseUrl": "http://192.0.2.41:18610",
         "auth": {
           "type": "bearer",
           "field": "apiKey"

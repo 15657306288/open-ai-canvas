@@ -1,9 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Button, Checkbox, Input, InputNumber, Select, Switch } from "antd";
-import { AlertCircle, BookCopy, Brush, Clapperboard, Film, FolderOpen, Gem, Inbox, Lock, MapPinned, Maximize2, RefreshCw, ScrollText, Upload, UserRound, UsersRound, Cpu, Play, Plus, Link2, Shirt, Trash2 } from "lucide-react";
+import { AlertCircle, BookCopy, Brush, Clapperboard, Film, FolderOpen, Inbox, Package, Lock, MapPinned, Maximize2, RefreshCw, ScrollText, Upload, UserRound, UsersRound, Cpu, Play, Plus, Link2, Shirt, Trash2 } from "lucide-react";
 
 import { CanvasImagePreview } from "@/components/canvas/canvas-image-preview";
+import { getActiveUserScope } from "@/lib/user-scope";
 import { dramaChoiceKey, dramaResolutionAfterModelChange, dramaVideoRatioIssue, dramaVideoResolutionIssue } from "@/lib/drama/model-choice";
 import { formatVideoResolutionLabel } from "@/lib/video-generation-options";
 import { dramaKeys } from "@/lib/drama/drama-query-keys";
@@ -54,7 +55,7 @@ import type { DramaSettingsSnapshot } from "@/services/api/drama-settings-preset
 
 // ===== 设定 =====
 
-const CAST_KIND_ICON: Record<DramaCastKind, ReactNode> = { character: <UserRound className="size-6 opacity-30" />, prop: <Gem className="size-6 opacity-30" />, scene: <MapPinned className="size-6 opacity-30" /> };
+const CAST_KIND_ICON: Record<DramaCastKind, ReactNode> = { character: <UserRound className="size-6 opacity-30" />, prop: <Package className="size-6 opacity-30" />, scene: <MapPinned className="size-6 opacity-30" /> };
 const CAST_KINDS: DramaCastKind[] = ["character", "prop", "scene"];
 const CAST_TABS = ["character", "look", "prop", "scene"] as const;
 type CastTab = (typeof CAST_TABS)[number];
@@ -358,6 +359,7 @@ function CastEditor({
 }) {
     const { message, modal } = App.useApp();
     const [previewing, setPreviewing] = useState(false);
+    const [loadedPreview, setLoadedPreview] = useState<{ resourceId: string; src: string; scope: string }>();
     const [name, setName] = useState(cast.lookName || cast.name);
     const [category, setCategory] = useState(cast.category || "");
     const [aliases, setAliases] = useState(parseList(cast.aliasesJson));
@@ -429,7 +431,15 @@ function CastEditor({
     return (
         <div className="drama-editor">
             <div className="drama-cast-hero" style={castRatio(cast.kind, ratios).style}>
-                {cast.imageResourceId ? <MediaThumb resourceId={cast.imageResourceId} alt={cast.name} loading={castImageLoading} failed={castImageFailed} /> : null}
+                {cast.imageResourceId ? (
+                    <MediaThumb
+                        resourceId={cast.imageResourceId}
+                        alt={cast.name}
+                        loading={castImageLoading}
+                        failed={castImageFailed}
+                        onLoad={(event) => setLoadedPreview({ resourceId: cast.imageResourceId!, src: event.currentTarget.currentSrc || event.currentTarget.src, scope: getActiveUserScope() })}
+                    />
+                ) : null}
                 {cast.imageResourceId ? (
                     <button type="button" className="drama-cast-hero-zoom" aria-label={`放大查看${cast.lookName || cast.name}的参考图`} title="点击放大查看" onClick={() => setPreviewing(true)}>
                         <span className="drama-cast-hero-zoom-hint" aria-hidden="true">
@@ -586,7 +596,14 @@ function CastEditor({
             </div>
             <p className="drama-editor-note">旧版本保留在版本记录中；锁定后参考图不会被重新生成。上传或从画布采用的形象图会自动锁定，生成剧情段视频时随请求发送，并要求外貌、发型与服装以它为准。</p>
             <DramaTakeList projectId={projectId} ownerId={cast.id} kind="cast" />
-            {previewing && cast.imageResourceId ? <CanvasImagePreview storageKey={`resource:${cast.imageResourceId}`} alt={`${cast.lookName || cast.name} · ${kindLabel}参考图`} onClose={() => setPreviewing(false)} /> : null}
+            {previewing && cast.imageResourceId ? (
+                <CanvasImagePreview
+                    storageKey={`resource:${cast.imageResourceId}`}
+                    previewSrc={loadedPreview?.resourceId === cast.imageResourceId && loadedPreview.scope === getActiveUserScope() ? loadedPreview.src : undefined}
+                    alt={`${cast.lookName || cast.name} · ${kindLabel}参考图`}
+                    onClose={() => setPreviewing(false)}
+                />
+            ) : null}
         </div>
     );
 }

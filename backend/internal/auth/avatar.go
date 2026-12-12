@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -79,8 +80,32 @@ func (s *Service) UpdateProfileAvatar(actor *model.User, header *multipart.FileH
 	if err != nil {
 		return nil, err
 	}
+	moderator := s.profileAvatarModerator
+	if moderator == nil {
+		moderator = ModerateProfileAvatar
+	}
+	decision, err := moderator(context.Background(), normalized)
+	if err != nil {
+		return nil, kernel.WrapAppError(503, "头像安全审核暂不可用，请稍后重试", err)
+	}
+	original := append([]byte(nil), normalized...)
+	if decision.Action != "pass" {
+		normalized, err = whiteProfileAvatarPNG()
+		if err != nil {
+			return nil, kernel.WrapAppError(500, "头像替换失败", err)
+		}
+	}
+	record := model.ProfileModerationRecord{
+		ID: kernel.NewID(), UserID: user.ID, Kind: "avatar", Status: decision.Action,
+		ResultValue: decision.Action, Reason: "本地色情内容分类器已判定", Model: decision.Model, Score: decision.Score,
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
+	if decision.Action != "pass" {
+		record.ImageData = original
+		record.ContentType = "image/png"
+	}
 	hash := sha256.Sum256(normalized)
-	return s.saveProfileAvatar(user, normalized, hex.EncodeToString(hash[:16]), "")
+	return s.saveProfileAvatar(user, normalized, hex.EncodeToString(hash[:16]), "", record)
 }
 
 func (s *Service) UseDefaultProfileAvatar(actor *model.User) (*AuthUser, error) {
@@ -100,14 +125,14 @@ func (s *Service) SelectDefaultProfileAvatar(actor *model.User, preset string) (
 	}
 }
 
-func (s *Service) saveProfileAvatar(user *model.User, data []byte, version string, preset string) (*AuthUser, error) {
+func (s *Service) saveProfileAvatar(user *model.User, data []byte, version string, preset string, moderation ...model.ProfileModerationRecord) (*AuthUser, error) {
 	// Read linked identity metadata before writing, so an identity query failure
 	// cannot report an unsuccessful write after the avatar already committed.
 	result, err := s.PublicAuthUser(user)
 	if err != nil {
 		return nil, err
 	}
-	updated, err := s.repo.UpdateUserAvatar(user.ID, data, version, preset, time.Now())
+	updated, err := s.repo.UpdateUserAvatar(user.ID, data, version, preset, time.Now(), moderation...)
 	if errors.Is(err, repository.ErrProfileAvatarUserUnavailable) {
 		return nil, kernel.Forbidden("该账号已被禁用或不存在")
 	}

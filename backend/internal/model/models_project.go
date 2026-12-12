@@ -51,7 +51,8 @@ type Resource struct {
 	PlaybackStatus    string `json:"playbackStatus" gorm:"index;size:24"`
 	PlaybackObjectKey string `json:"playbackObjectKey"`
 	PlaybackError     string `json:"playbackError" gorm:"type:text"`
-	// 单档画布展示缩略图；对象键固定由 ObjectKey 派生，不单独持久化。
+	// 单档展示缩略图，保存在服务器本地 thumbnails 目录（路径由资源 ID 与 ThumbnailMimeType 派生，不单独持久化）。
+	// 列表与画布优先读取它，查看大图时才从对象存储读取原件，减少对象存储流量。
 	ThumbnailStatus   string `json:"thumbnailStatus" gorm:"size:24"`
 	ThumbnailMimeType string `json:"thumbnailMimeType" gorm:"size:120"`
 	ThumbnailSize     int64  `json:"thumbnailSize"`
@@ -214,6 +215,7 @@ type Project struct {
 	Name              string        `json:"name" gorm:"size:240;uniqueIndex:idx_projects_user_name,priority:2"`
 	Type              string        `json:"type" gorm:"size:32;index"`
 	AspectRatio       string        `json:"aspectRatio" gorm:"size:16"`
+	VideoResolution   string        `json:"videoResolution" gorm:"size:16"`
 	SourceType        string        `json:"sourceType" gorm:"size:32"`
 	Description       string        `json:"description" gorm:"type:text"`
 	CoverResourceID   string        `json:"coverResourceId,omitempty" gorm:"index;size:36"`

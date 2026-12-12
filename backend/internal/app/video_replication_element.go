@@ -1,6 +1,8 @@
 package app
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -198,6 +200,11 @@ func (s *Service) prepareVideoReplicationElements(userID, projectID string, para
 		} else {
 			request.ChannelID = params.KeyframeChannelID
 		}
+		if !forced && analysis != nil {
+			raw, _ := json.Marshal(request)
+			sum := sha256.Sum256([]byte(projectID + "|" + analysis.AnalyzedAt.Format(time.RFC3339Nano) + "|" + element.ID + "|" + string(raw)))
+			request.ClientSubmissionID = "vr-image-" + hex.EncodeToString(sum[:16])
+		}
 		indexes = append(indexes, index)
 		requests = append(requests, request)
 	}
@@ -353,7 +360,7 @@ func videoReplicationShotSourceFrame(video VideoReplicationVideoAnalysis, shot V
 const videoReplicationImageConcurrency = 2
 
 // videoReplicationImageAttempts 是单张图遇到网络 / 上游临时错误时的最多尝试次数（含第一次）。
-const videoReplicationImageAttempts = 3
+const videoReplicationImageAttempts = 1
 
 // videoReplicationTransientImageError：连接被重置、提前关闭、超时、上游 5xx 等临时错误，重新提交通常就能成功；
 // 审核拒绝、积分不足、参数错误等重试也没用。
@@ -374,7 +381,7 @@ func videoReplicationImageFailureText(message string) string {
 	case message == "":
 		return "出图失败"
 	case videoReplicationTransientImageError(message):
-		return "图片渠道网络异常，已自动重试 " + fmt.Sprint(videoReplicationImageAttempts-1) + " 次仍失败"
+		return "图片渠道网络异常，请检查已提交的任务后重试"
 	default:
 		return clipText(message, 120)
 	}

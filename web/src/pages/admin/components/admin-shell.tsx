@@ -4,17 +4,19 @@ import {
     Activity,
     ArrowLeft,
     BarChart3,
+    ListChecks,
     BellRing,
     BookMarked,
     Bot,
+    Clapperboard,
     ChevronDown,
+    ClipboardCheck,
     CloudUpload,
     Coins,
     CreditCard,
     Crown,
     Database,
     FileClock,
-    Film,
     Gift,
     HardDrive,
     Home,
@@ -22,6 +24,7 @@ import {
     Infinity as InfinityIcon,
     KeyRound,
     Layers3,
+    LayoutGrid,
     LibraryBig,
     LogIn,
     MailSearch,
@@ -35,24 +38,24 @@ import {
     PanelLeftClose,
     PanelLeftOpen,
     PersonStanding,
+    Shirt,
     PlugZap,
     RadioTower,
-    Clapperboard,
-    ListChecks,
     RefreshCw,
     Rows3,
+    Route,
+    Sparkles,
     Settings2,
     Shapes,
     ShieldAlert,
     ShieldCheck,
-    Sparkles,
     Sun,
     TicketCheck,
     ToggleLeft,
     UsersRound,
     Wand2,
 } from "lucide-react";
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { createContext, memo, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 
 import { AppChangelogButton } from "@/components/layout/app-changelog-modal";
@@ -67,8 +70,9 @@ import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { getIsolatedAdminAntTheme } from "../theme/admin-ant-theme";
 import { AdminTooltip } from "../ui/controls";
 import { AdminGlobalSearch } from "./admin-global-search";
+import type { AdminSearchEntry } from "../lib/navigation-search";
 import { AdminDensityProvider, useAdminDensity } from "./admin-density";
-import { preloadAdminPages } from "../admin-page-loader";
+import { preloadAdminLink } from "../admin-page-loader";
 import "@/styles/admin-ui.css";
 import "../theme/admin-tokens.css";
 import "../theme/admin-chrome.css";
@@ -86,6 +90,8 @@ type AdminNavigationItem = {
 type AdminNavigationGroup = { key: string; label: string; items: AdminNavigationItem[] };
 
 // 一个页面一个入口，按管理员的工作对象分组：先看运行状况，再处理用户与钱，再管模型供给，最后是低频的平台配置。
+const AdminSearchEntriesContext = createContext<readonly AdminSearchEntry[]>([]);
+
 const adminNavigation: AdminNavigationGroup[] = [
     {
         key: "overview",
@@ -112,6 +118,8 @@ const adminNavigation: AdminNavigationGroup[] = [
             { path: "/admin/announcements", keywords: "公告 更新 弹窗", label: "系统公告", shortLabel: "公告", icon: <BellRing className="size-4" /> },
             { path: "/admin/banner-announcements", keywords: "通知 横幅", label: "常驻通知", shortLabel: "通知", icon: <Megaphone className="size-4" /> },
             { path: "/admin/feedbacks", keywords: "反馈 工单 建议 问题", label: "用户反馈", shortLabel: "反馈", icon: <Inbox className="size-4" /> },
+            { path: "/admin/template-reviews", label: "模版审核", shortLabel: "审核", icon: <ClipboardCheck className="size-4" /> },
+            { path: "/admin/profile-moderation", label: "头像昵称审核", shortLabel: "资料审核", icon: <ShieldAlert className="size-4" /> },
             { path: "/admin/agent-lessons", keywords: "Agent 记忆 经验", label: "Agent 记忆", shortLabel: "记忆", icon: <BookMarked className="size-4" /> },
         ],
     },
@@ -129,10 +137,9 @@ const adminNavigation: AdminNavigationGroup[] = [
         label: "创作与扩展",
         items: [
             { path: "/admin/workbench-tools", keywords: "工作台 工具 首页", label: "工作台工具", shortLabel: "工具", icon: <Shapes className="size-4" /> },
-            { path: "/admin/home-works", keywords: "首页 精选 TV Show 画布 作品 home works", label: "首页精选作品", shortLabel: "精选", icon: <Sparkles className="size-4" /> },
-            { path: "/admin/ai-video-templates", keywords: "AI 视频 模板 同款 template", label: "AI 视频模板", shortLabel: "视模", icon: <Film className="size-4" /> },
             { path: "/admin/prompt-templates", keywords: "提示词 模板 分镜 prompt", label: "提示词模板", shortLabel: "模板", icon: <MessageSquareText className="size-4" /> },
             { path: "/admin/pose-library", keywords: "姿势 动作 pose", label: "姿势库", shortLabel: "姿势", icon: <PersonStanding className="size-4" /> },
+            { path: "/admin/garment-library", label: "服装库", shortLabel: "服装", icon: <Shirt className="size-4" /> },
             { path: "/admin/settings/drawing-engine", keywords: "绘图 画板 引擎", label: "绘图工具", shortLabel: "绘图", icon: <Paintbrush className="size-4" /> },
             { path: "/admin/plugins", keywords: "插件 扩展 协议 plugin", label: "插件管理", shortLabel: "插件", icon: <PlugZap className="size-4" /> },
             { path: "/admin/mcp", keywords: "MCP 工具 连接 市场 Agent", label: "MCP 管理", shortLabel: "MCP", icon: <PlugZap className="size-4" /> },
@@ -140,6 +147,7 @@ const adminNavigation: AdminNavigationGroup[] = [
             { path: "/admin/skill-curation", keywords: "技能 分类 推荐", label: "技能分类", shortLabel: "分类", icon: <Sparkles className="size-4" /> },
             { path: "/admin/resources", keywords: "资源 文件 素材 存储 清理", label: "存储资源", shortLabel: "资源", icon: <Database className="size-4" /> },
             { path: "/admin/official-assets", keywords: "官方 素材 角色卡 预设 公共资产", label: "官方素材库", shortLabel: "素材", icon: <LibraryBig className="size-4" /> },
+            { path: "/admin/discover-canvases", keywords: "发现 广场 画布 模板 复刻 一键同款", label: "发现画布管理", shortLabel: "发现", icon: <LayoutGrid className="size-4" /> },
             { path: "/admin/official-asset-recommendations", keywords: "素材 推荐 审核 角色卡 退回 发布", label: "素材推荐审核", shortLabel: "审核", icon: <Inbox className="size-4" /> },
         ],
     },
@@ -147,7 +155,9 @@ const adminNavigation: AdminNavigationGroup[] = [
         key: "ecommerce-agent",
         label: "电商 Agent",
         items: [
+            { path: "/admin/ecommerce/workflows", keywords: "画布 工作流 模板 投稿 审核", label: "电商工作流", shortLabel: "流程", icon: <ListChecks className="size-4" /> },
             { path: "/admin/ecommerce/agent", keywords: "电商 Agent 模型 配置", label: "电商 Agent 配置", shortLabel: "配置", icon: <Bot className="size-4" /> },
+            { path: "/admin/ecommerce/features", label: "功能开放", shortLabel: "功能", icon: <ToggleLeft className="size-4" /> },
             { path: "/admin/ecommerce/library", keywords: "电商 知识 技能 品类", label: "知识与技能", shortLabel: "知识", icon: <Database className="size-4" /> },
         ],
     },
@@ -167,11 +177,13 @@ const adminNavigation: AdminNavigationGroup[] = [
         key: "settings",
         label: "系统设置",
         items: [
+            { path: "/admin/settings/yoru", label: "AI 虚拟助手", shortLabel: "小夜", icon: <Sparkles className="size-4" /> },
             { path: "/admin/settings/appearance", keywords: "站点 外观 品牌 主题 Logo 皮肤", label: "站点及外观", shortLabel: "外观", icon: <Palette className="size-4" /> },
             { path: "/admin/settings/features", keywords: "功能 开关 开放", label: "功能开放", shortLabel: "功能", icon: <ToggleLeft className="size-4" /> },
             { path: "/admin/settings/access", keywords: "登录 注册 验证码 认证", label: "登录与注册", shortLabel: "注册", icon: <ShieldCheck className="size-4" /> },
             { path: "/admin/settings/email", keywords: "邮件 SMTP 发信 邮箱", label: "邮件服务", shortLabel: "邮件", icon: <Mail className="size-4" /> },
             { path: "/admin/settings/storage", keywords: "存储 OSS S3 对象存储 上传", label: "存储服务", shortLabel: "存储", icon: <HardDrive className="size-4" /> },
+            { path: "/admin/settings/storage-quota", label: "存储容量", shortLabel: "容量", icon: <HardDrive className="size-4" /> },
             { path: "/admin/settings/runtime-policy", keywords: "资源 策略 并发 限流 配额 worker", label: "资源与策略", shortLabel: "策略", icon: <Settings2 className="size-4" /> },
             { path: "/admin/settings/ark-private-assets", keywords: "方舟 素材库 火山", label: "方舟素材库", shortLabel: "方舟", icon: <CloudUpload className="size-4" /> },
             { path: "/admin/settings/third-party", keywords: "第三方 参数 配置 密钥 LibTV", label: "第三方参数配置", shortLabel: "三方", icon: <KeyRound className="size-4" /> },
@@ -230,15 +242,11 @@ export function AdminShell() {
 function AdminShellLayout() {
     const { density } = useAdminDensity();
     const features = useUserStore((state) => state.features);
-    const searchEntries = visibleNavigationGroups(features).flatMap((group) => group.items.map((item) => ({ path: item.path, label: item.label, group: group.label, keywords: item.keywords })));
+    const searchEntries = useMemo(() => visibleNavigationGroups(features).flatMap((group) => group.items.map((item) => ({ path: item.path, label: item.label, group: group.label, keywords: item.keywords }))), [features]);
     const appearance = useAppearanceStore((state) => state.appearance);
     const [collapsed, setCollapsed] = useState(readWorkspaceSidebarCollapsed);
     const dark = useThemeStore((state) => state.theme === "dark");
-
-    // 进入后台后空闲预取其他页面代码，切换菜单时不再出现加载白屏。
-    useEffect(() => {
-        preloadAdminPages();
-    }, []);
+    const antTheme = useMemo(() => getIsolatedAdminAntTheme(dark, appearance.activeSkin), [dark, appearance.activeSkin]);
 
     useEffect(() => {
         document.body.classList.add("admin-overlays");
@@ -256,9 +264,16 @@ function AdminShellLayout() {
     };
 
     return (
-        <ConfigProvider theme={getIsolatedAdminAntTheme(dark, appearance.activeSkin)} getPopupContainer={(node) => adminPopupContainer(node)}>
+        <ConfigProvider theme={antTheme} getPopupContainer={adminPopupContainer}>
             <AppFeedbackProvider>
-                <main id="admin-root" data-admin-root data-admin-density={density} className="admin-shell flex h-full min-h-0 overflow-hidden">
+                <main
+                    id="admin-root"
+                    data-admin-root
+                    data-admin-density={density}
+                    className="admin-shell flex h-full min-h-0 overflow-hidden"
+                    onPointerOver={(event) => preloadAdminLink(event.target)}
+                    onFocusCapture={(event) => preloadAdminLink(event.target)}
+                >
                     <aside className={cn("admin-sidebar hidden shrink-0 flex-col overflow-hidden lg:flex", collapsed && "is-collapsed")}>
                         <div className="admin-sidebar-identity shrink-0">
                             <AdminTooltip title={collapsed ? (appearance.updates?.enabled ? "查看更新公告" : "查看更新日志") : undefined} placement="right">
@@ -295,20 +310,19 @@ function AdminShellLayout() {
                             ) : null}
                         </div>
                     </aside>
-                    <section className="flex min-w-0 flex-1 flex-col overflow-hidden">
+                    <section className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
                         <MobileAdminNavigation />
-                        <div className="admin-global-search-bar">
-                            <AdminGlobalSearch entries={searchEntries} />
-                        </div>
-                        <Suspense
-                            fallback={
-                                <div className="p-8 text-sm" role="status">
-                                    正在加载管理页面…
-                                </div>
-                            }
-                        >
-                            <Outlet />
-                        </Suspense>
+                        <AdminSearchEntriesContext.Provider value={searchEntries}>
+                            <Suspense
+                                fallback={
+                                    <div className="p-8 text-sm" role="status">
+                                        正在加载管理页面…
+                                    </div>
+                                }
+                            >
+                                <Outlet />
+                            </Suspense>
+                        </AdminSearchEntriesContext.Provider>
                     </section>
                 </main>
             </AppFeedbackProvider>
@@ -335,11 +349,12 @@ export function AdminPageFrame({
 }) {
     const location = useLocation();
     const current = findAdminNavigation(location.pathname);
+    const searchEntries = useContext(AdminSearchEntriesContext);
 
     return (
         <div className={cn("admin-page-root", scroll && "admin-page-root-scrollable", className)}>
             <div className={cn("admin-page-frame", scroll && "admin-page-frame-scrollable")}>
-                <header className="admin-page-header flex shrink-0 flex-col sm:flex-row sm:items-center sm:justify-between">
+                <header className="admin-page-header flex shrink-0 flex-col lg:flex-row lg:items-center lg:justify-between">
                     <div className="flex min-w-0 items-center gap-2">
                         {back ? (
                             <AdminTooltip title={back.label}>
@@ -373,6 +388,7 @@ export function AdminPageFrame({
                         {actions}
                         <AdminDensityButton />
                         <AdminThemeButton />
+                        {searchEntries.length ? <AdminGlobalSearch entries={searchEntries} /> : null}
                     </div>
                 </header>
                 {children}
@@ -459,7 +475,7 @@ function MobileAdminNavigation() {
 function AdminNavigation({ collapsed }: { collapsed: boolean }) {
     const features = useUserStore((state) => state.features);
     const location = useLocation();
-    const groups = visibleNavigationGroups(features);
+    const groups = useMemo(() => visibleNavigationGroups(features), [features]);
     const currentGroupKey = findAdminNavigation(location.pathname)?.group.key;
     const [expandedGroups, setExpandedGroups] = useState(() => readExpandedGroups(currentGroupKey));
 
@@ -481,18 +497,6 @@ function AdminNavigation({ collapsed }: { collapsed: boolean }) {
             return next;
         });
 
-    const renderItem = (item: AdminNavigationItem) => {
-        const active = isAdminNavigationPath(location.pathname, item.path);
-        return (
-            <AdminTooltip key={item.path} delay={100} title={collapsed ? item.label : undefined} placement="right">
-                <NavLink to={item.path} end={item.path === "/admin"} aria-label={collapsed ? item.label : undefined} aria-current={active ? "page" : undefined} className={cn("admin-nav-link", collapsed && "is-collapsed", active && "is-active")}>
-                    {item.icon}
-                    {collapsed ? <span className="admin-nav-short-label">{item.shortLabel}</span> : <span className="truncate">{item.label}</span>}
-                </NavLink>
-            </AdminTooltip>
-        );
-    };
-
     return (
         <nav className={cn("admin-sidebar-nav thin-scrollbar flex-1 overflow-y-auto", !collapsed && "is-tree")} aria-label="管理后台菜单">
             {groups.map((group) => {
@@ -500,7 +504,9 @@ function AdminNavigation({ collapsed }: { collapsed: boolean }) {
                     return (
                         <div key={group.key} className="admin-nav-group">
                             <div className="admin-nav-collapsed-separator" />
-                            <div className="admin-nav-group-items is-collapsed">{group.items.map(renderItem)}</div>
+                            <div className="admin-nav-group-items is-collapsed">
+                                <AdminNavigationItems items={group.items} collapsed={collapsed} pathname={location.pathname} />
+                            </div>
                         </div>
                     );
                 }
@@ -514,7 +520,7 @@ function AdminNavigation({ collapsed }: { collapsed: boolean }) {
                         </button>
                         {expanded ? (
                             <div id={panelId} className="admin-nav-group-items">
-                                {group.items.map(renderItem)}
+                                <AdminNavigationItems items={group.items} collapsed={collapsed} pathname={location.pathname} />
                             </div>
                         ) : null}
                     </div>
@@ -523,3 +529,18 @@ function AdminNavigation({ collapsed }: { collapsed: boolean }) {
         </nav>
     );
 }
+
+// 展开一个分组时，其他分组的链接和浮层无需重新渲染。
+const AdminNavigationItems = memo(function AdminNavigationItems({ items, collapsed, pathname }: { items: AdminNavigationItem[]; collapsed: boolean; pathname: string }) {
+    return items.map((item) => {
+        const active = isAdminNavigationPath(pathname, item.path);
+        return (
+            <AdminTooltip key={item.path} delay={100} title={collapsed ? item.label : undefined} placement="right">
+                <NavLink to={item.path} end={item.path === "/admin"} aria-label={collapsed ? item.label : undefined} aria-current={active ? "page" : undefined} className={cn("admin-nav-link", collapsed && "is-collapsed", active && "is-active")}>
+                    {item.icon}
+                    {collapsed ? <span className="admin-nav-short-label">{item.shortLabel}</span> : <span className="truncate">{item.label}</span>}
+                </NavLink>
+            </AdminTooltip>
+        );
+    });
+});

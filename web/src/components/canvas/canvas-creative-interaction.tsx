@@ -199,7 +199,7 @@ function CreativeAgentMedia({ storageKey, video, alt, actions }: { storageKey: s
         let cancelled = false;
         setUrl("");
         setFailed(false);
-        void resolveMediaUrl(storageKey)
+        void resolveMediaUrl(storageKey, "", video ? "playback" : "thumbnail")
             .then((resolved) => {
                 if (!cancelled) setUrl(resolved);
             })

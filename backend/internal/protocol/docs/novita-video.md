@@ -51,7 +51,7 @@ curl "{channel_base_url}/v3/async/task-result?task_id=task_xxx" \
 
 ## 官方资料
 
-- [Novita Unified Video Generation](https://novita.ai/docs/api-reference/reference-unified-video-generation)
-- [Novita Task Result Query](https://novita.ai/docs/api-reference/model-apis-task-result)
+- [Novita Unified Video Generation](https://novita-ai.relay.example.invalid/docs/api-reference/reference-unified-video-generation)
+- [Novita Task Result Query](https://novita-ai.relay.example.invalid/docs/api-reference/model-apis-task-result)
 
 {{CONTRACT}}

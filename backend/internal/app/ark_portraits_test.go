@@ -190,7 +190,7 @@ func TestArkRealGroupChargesOnVerificationReviewsUploadsAndCertifiesLibrary(t *t
 	if session.Status != arkPortraitSessionPending || session.ReservedMicrocredits != 5*CreditScale || link.Query().Get("lng") != "en" || link.Query().Get("pl") != "abc" {
 		t.Fatalf("session = %#v", session)
 	}
-	if account := arkTestBalance(t, db, "user"); account.AvailableMicrocredits != 3*CreditScale || account.ReservedMicrocredits != 5*CreditScale {
+	if account := arkTestBalance(t, db, "user"); account.AvailableMicrocredits != 3*CreditScale || account.ReservedMicrocredits != 0 { // 本站直扣：下单即从可用余额扣除，不冻结
 		t.Fatalf("reserved account = %#v", account)
 	}
 	if _, err := s.CreateArkPortraitSession(ctx, user, "演员乙", "zh"); err == nil || !strings.Contains(err.Error(), "积分不足") {

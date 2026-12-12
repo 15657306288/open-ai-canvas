@@ -19,6 +19,27 @@ func (s *Service) processTask(ctx context.Context, task model.Task) (map[string]
 	if err != nil {
 		return nil, nil, err
 	}
+	var input map[string]any
+	if err := json.Unmarshal([]byte(decryptedInput), &input); err != nil {
+		return nil, nil, err
+	}
+	if err := requireBriaManagedCanvasTask(input, task.Type); err != nil {
+		return nil, nil, err
+	}
+	if metadata, ok := input["metadata"].(map[string]any); ok {
+		if id := strings.TrimSpace(stringValue(metadata["canvasNodeId"])); id != "" {
+			if err := s.RequireCanvasNode(id); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	if config, ok := input["config"].(map[string]any); ok {
+		if id := managedCanvasNodeForProtocol(strings.TrimSpace(stringValue(config["interfaceType"]))); id != "" {
+			if err := s.RequireCanvasNode(id); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
 	task.InputJSON = decryptedInput
 	ctx = withTaskExecutionID(ctx, task.ID)
 	ctx = withProviderAnalytics(ctx, s, task)

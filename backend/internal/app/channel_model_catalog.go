@@ -13,11 +13,11 @@ import (
 )
 
 type ChannelModelsRequest struct {
-	ProxyURL  string           `json:"-"`
 	BaseURL   string           `json:"baseUrl"`
 	APIKey    string           `json:"apiKey"`
 	APIFormat string           `json:"apiFormat"`
 	Headers   []OutboundHeader `json:"headers"`
+	ProxyURL  string           `json:"-"`
 }
 
 type channelModelsPayload struct {
@@ -113,6 +113,10 @@ type ChannelModelCatalogOption struct {
 }
 
 func (s *Service) FetchChannelModelCatalog(ctx context.Context, actor *model.User, input ChannelModelsRequest) ([]ChannelModelCatalogItem, error) {
+	return s.fetchChannelModelCatalog(ctx, actor, input, true)
+}
+
+func (s *Service) fetchChannelModelCatalog(ctx context.Context, actor *model.User, input ChannelModelsRequest, includePluginModels bool) ([]ChannelModelCatalogItem, error) {
 	if actor == nil || strings.TrimSpace(actor.ID) == "" {
 		return nil, Unauthorized("请先登录")
 	}
@@ -128,11 +132,34 @@ func (s *Service) FetchChannelModelCatalog(ctx context.Context, actor *model.Use
 	if apiFormat == "" {
 		apiFormat = "openai"
 	}
+	if apiFormat == "bria" {
+		if !validateBriaBaseURL(baseURL) {
+			return nil, BadAuthRequest("Bria 渠道 Base URL 必须为 https://engine.prod.bria-api.com")
+		}
+		if _, err := NormalizeOutboundHeaders(input.Headers); err != nil {
+			return nil, err
+		}
+		if _, err := ValidateProxyURL(input.ProxyURL); err != nil {
+			return nil, err
+		}
+		operations, err := briaAPICatalog()
+		if err != nil {
+			return nil, NewAppError(http.StatusInternalServerError, "Bria API 目录不可用")
+		}
+		catalog := make([]ChannelModelCatalogItem, 0, len(operations))
+		for _, operation := range operations {
+			catalog = append(catalog, ChannelModelCatalogItem{ID: operation.ID, DisplayName: operation.Name, ModelType: operation.Capability})
+		}
+		return catalog, nil
+	}
 	if apiFormat != "openai" && apiFormat != "gemini" {
 		return nil, BadAuthRequest("接口协议不支持拉取模型")
 	}
 	headers, err := NormalizeOutboundHeaders(input.Headers)
 	if err != nil {
+		return nil, err
+	}
+	if _, err := ValidateProxyURL(input.ProxyURL); err != nil {
 		return nil, err
 	}
 
@@ -252,7 +279,7 @@ func (s *Service) FetchChannelModelCatalog(ctx context.Context, actor *model.Use
 	sort.Slice(catalog, func(left int, right int) bool {
 		return catalog[left].ID < catalog[right].ID
 	})
-	if s.isPluginEnabled() {
+	if includePluginModels && s.isPluginEnabled() {
 		catalog = extendChannelModelCatalog(baseURL, apiFormat, headers, catalog)
 	}
 	return catalog, nil

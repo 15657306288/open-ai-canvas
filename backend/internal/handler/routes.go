@@ -88,9 +88,12 @@ func registerTaskReadRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		tasks, err := svc.TasksWithOptions(ownerKey, service.TaskListOptions{
-			Limit:      pageSize,
-			ProjectID:  c.Query("projectId"),
-			ActiveOnly: c.Query("activeOnly") == "true",
+			Limit:          pageSize,
+			ProjectID:      c.Query("projectId"),
+			ActiveOnly:     c.Query("activeOnly") == "true",
+			Cursor:         c.Query("cursor"),
+			ConversationID: c.Query("conversationId"),
+			MessageID:      c.Query("messageId"),
 		})
 		if err != nil {
 			failService(c, err)
@@ -110,6 +113,25 @@ func registerTaskReadRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		ok(c, task)
+	})
+	r.GET("/tasks/:id/image-preview", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		if !enforceRateLimit(c, "task-image-preview:"+user.ID, 600, time.Minute) {
+			return
+		}
+		stream, err := svc.OpenTaskImagePreview(c.Request.Context(), user.ID, c.Param("id"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		defer stream.Body.Close()
+		c.Header("Cache-Control", "private, no-store")
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.DataFromReader(stream.StatusCode, stream.ContentLength, stream.Resource.MimeType, stream.Body, nil)
 	})
 }
 
@@ -177,19 +199,6 @@ func registerTaskTextReadRoutes(r *gin.RouterGroup, svc *service.Service) {
 }
 
 func registerPersonalTaskLifecycleRoutes(r *gin.RouterGroup, svc *service.Service) {
-	r.GET("/tasks/:id/retry-quote", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		amount, err := svc.QuoteTaskRetry(user.ID, c.Param("id"))
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"amountMicrocredits": amount})
-	})
 	r.POST("/tasks/:id/retry", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {

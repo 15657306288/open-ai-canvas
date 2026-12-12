@@ -1,6 +1,8 @@
 package app
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,11 +11,13 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/ecommercecatalog"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/workbench"
 )
 
 type acceptanceProduct struct {
@@ -310,13 +314,29 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": string(encoded)}}}})
 	}))
 	defer textUpstream.Close()
+	const imageFixture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/N3sAAAAASUVORK5CYII="
 	var imageRequest map[string]any
+	var imageCalls atomic.Int32
 	imageUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Errorf("image edit form: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		defer r.MultipartForm.RemoveAll()
+		if r.URL.Path != "/v1/images/edits" || len(r.MultipartForm.File["image"]) != 1 {
+			t.Errorf("image edit lost the product reference")
+		}
 		mu.Lock()
-		_ = json.NewDecoder(r.Body).Decode(&imageRequest)
+		imageRequest = map[string]any{"prompt": r.FormValue("prompt"), "model": r.FormValue("model"), "size": r.FormValue("size")}
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"data":[{"b64_json":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/N3sAAAAASUVORK5CYII="}]}`))
+		if imageCalls.Add(1) == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"code":"upstream_text_reply","message":"目前无法在此对话中直接生成图片。"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"b64_json":"` + imageFixture + `"}]}`))
 	}))
 	defer imageUpstream.Close()
 	if err := db.Model(&model.ModelChannel{}).Where("id = ?", "channel").Updates(map[string]any{"base_url": textUpstream.URL + "/v1", "api_key": "fixture-key", "api_format": "openai"}).Error; err != nil {
@@ -450,7 +470,19 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 	if !strings.Contains(plan.Images[0].Prompt, "本轮已选Skills图片执行约束") {
 		t.Fatal("managed skill execution rules did not reach image prompt")
 	}
-	imageTask, err := svc.CreateWorkbenchTask("user", WorkbenchTaskInput{Kind: WorkbenchKindImage, Prompt: plan.Images[0].Prompt, Model: "gpt-image-2", ChannelID: "image-channel", Parameters: map[string]any{"size": "1024x1024", "count": 1}}, "", "")
+	imageBytes, err := base64.StdEncoding.DecodeString(imageFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reference, err := svc.UploadResourceFile("user", "product.png", int64(len(imageBytes)), "image", 1, 1, 0, bytes.NewReader(imageBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	imageTask, err := svc.CreateWorkbenchTask("user", WorkbenchTaskInput{
+		EcommerceProjectID: project.ID, Kind: WorkbenchKindImage, Prompt: plan.Images[0].Prompt, Model: "gpt-image-2", ChannelID: "image-channel",
+		Parameters: map[string]any{"size": "1024x1024", "count": 1},
+		References: []workbench.TaskReference{{ResourceID: reference.ID, Kind: "image", Role: "reference"}},
+	}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -467,11 +499,11 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 	var consume []model.CreditLedgerEntry
 	db.Where("billing_order_id = ? AND type = ?", storedImage.BillingOrderID, model.CreditLedgerConsume).Find(&consume)
 	db.First(&account, "user_id = ?", "user")
-	if storedImage.Status != model.TaskStatusSucceeded || len(consume) != 1 || account.AvailableMicrocredits >= creditsBefore {
-		t.Fatalf("image task status=%s consume=%d credits %d -> %d", storedImage.Status, len(consume), creditsBefore, account.AvailableMicrocredits)
+	if storedImage.Status != model.TaskStatusSucceeded || imageCalls.Load() != 2 || len(consume) != 1 || account.AvailableMicrocredits >= creditsBefore {
+		t.Fatalf("image task status=%s calls=%d consume=%d credits %d -> %d", storedImage.Status, imageCalls.Load(), len(consume), creditsBefore, account.AvailableMicrocredits)
 	}
 	providerPrompt := stringValue(imageRequest["prompt"])
-	if !strings.Contains(providerPrompt, locks[chosen.ID]) {
+	if !strings.HasPrefix(providerPrompt, ecommerceImageOutputInstruction) || !strings.Contains(providerPrompt, locks[chosen.ID]) {
 		t.Fatalf("provider prompt lost the selected direction: %s", providerPrompt)
 	}
 	writeAcceptanceReport(t, "selected-direction-chain.json", map[string]any{

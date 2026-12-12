@@ -3,12 +3,15 @@ package app
 import (
 	"errors"
 	"net/url"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/storage"
 )
 
 type ResourceAccessOptions = assets.AccessOptions
@@ -140,15 +143,31 @@ func (s *Service) resolveResourceAccessWithStorage(resource *model.Resource, opt
 		if err != nil {
 			return nil, err
 		}
+		// 运行时策略已在 resourceAccessStorageSetting 中注入（上游 v1.9.0）；这里只做生产的 CDN 灰度。
+		setting = applyCDNCanary(setting, resource.UserID)
 	} else {
 		// 本地资源无需存储配置，只注入运行时策略，让平台签名地址同样遵循后台配置的有效期。
 		setting.Runtime = s.storageSettingWithRuntimePolicy(ossSettingValue{}).Runtime
 	}
+	if (options.Variant == assets.VariantThumbnail || options.Variant == assets.VariantThumbnailSmall) && thumbnailPending(resource) {
+		// 让首次展示等待服务器本地副本就绪，避免浏览器先从 OSS/CDN 拉取原图。
+		s.ensureResourceThumbnail(resource)
+	}
 	access, err := assets.ResolveAccess(resource, setting, options, time.Now().UTC(), func(variant assets.ResourceVariant, expires time.Time) (string, error) {
-		if options.Purpose == assets.PurposeEcommerceExport {
+		if options.Purpose == assets.PurposePSDLayer || options.Purpose == assets.PurposeEcommerceExport {
 			u := &url.URL{Path: "/api/resources/" + url.PathEscape(resource.ID) + "/file"}
 			q := u.Query()
 			q.Set("purpose", string(options.Purpose))
+			u.RawQuery = q.Encode()
+			return u.String(), nil
+		}
+		if setting.Provider == aliyunOSSProvider && setting.Delivery.PrivateMediaProxy && options.Purpose != assets.PurposeProvider {
+			u := &url.URL{Path: "/api/resources/" + url.PathEscape(resource.ID) + "/file"}
+			q := u.Query()
+			q.Set("variant", string(variant))
+			if options.Purpose == assets.PurposeDownload {
+				q.Set("purpose", string(assets.PurposeDownload))
+			}
 			u.RawQuery = q.Encode()
 			return u.String(), nil
 		}
@@ -158,6 +177,25 @@ func (s *Service) resolveResourceAccessWithStorage(resource *model.Resource, opt
 		s.describePendingResourceThumbnail(resource, access)
 	}
 	return access, err
+}
+
+// applyCDNCanary limits a single CDN domain to selected resource owners during
+// rollout. Other owners keep their existing signed OSS origin delivery. The
+// scope is explicit so personal CDN settings on other domains are unaffected.
+func applyCDNCanary(setting ossSettingValue, ownerID string) ossSettingValue {
+	canaryBase := strings.TrimRight(strings.TrimSpace(os.Getenv("CANVAS_CDN_CANARY_BASE_URL")), "/")
+	if canaryBase == "" || setting.CDNBaseURL != canaryBase || !storage.SignedCDNMode(setting) {
+		return setting
+	}
+	for _, allowed := range strings.Split(os.Getenv("CANVAS_CDN_CANARY_USER_IDS"), ",") {
+		if ownerID != "" && strings.TrimSpace(allowed) == ownerID {
+			return setting
+		}
+	}
+	setting.CDNBaseURL = ""
+	setting.Delivery.CDNAuthMode = ""
+	setting.Delivery.RequireCDN = false
+	return setting
 }
 
 func (s *Service) PrepareResourceDelivery(userID, id string, options ResourceAccessOptions, rangeHeader string) (*ResourceDelivery, error) {
@@ -196,12 +234,9 @@ func (s *Service) prepareResourceDelivery(userID string, resource *model.Resourc
 	switch access.ActualVariant {
 	case assets.VariantPlayback:
 		delivery.Stream, err = s.OpenResourcePlaybackRange(userID, resource.ID)
-	case assets.VariantThumbnail:
-		thumbnail := *resource
-		thumbnail.ObjectKey = assets.ThumbnailObjectKey(resource.ObjectKey)
-		thumbnail.MimeType, thumbnail.Size = resource.ThumbnailMimeType, resource.ThumbnailSize
-		thumbnail.Width, thumbnail.Height = resource.ThumbnailWidth, resource.ThumbnailHeight
-		delivery.Stream, err = s.openResourceRange(resource.UserID, &thumbnail, rangeHeader)
+	case assets.VariantThumbnail, assets.VariantThumbnailSmall:
+		// 生产缩略图保存在服务器本地（dataDir/thumbnails），不读取对象存储中的上游缩略图对象。
+		delivery.Stream, err = s.openResourceThumbnail(resource, access.ActualVariant == assets.VariantThumbnailSmall)
 	default:
 		delivery.Stream, err = s.openResourceRange(userID, resource, rangeHeader)
 	}
@@ -259,6 +294,9 @@ func (s *Service) signedResourceAccessURL(resource *model.Resource, variant asse
 	q.Set("expires", expiry)
 	q.Set("signature", signature)
 	q.Set("variant", string(variant))
+	if variant == assets.VariantThumbnailSmall {
+		q.Set("v", smallThumbnailVersion)
+	}
 	u.RawQuery = q.Encode()
 	if !public {
 		return u.String(), nil

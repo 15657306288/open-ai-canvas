@@ -23,10 +23,16 @@ func TestImageOnlyDetailPlanningUsesObservedCategoryAndPreservesNinePages(t *tes
 			}
 			draft := EcommerceDraft{ImageType: "detail", Count: 9, Platform: "taobao", Language: "zh-CN", ImageModel: "selected", Ratio: "3:4", Resolution: "2k", References: []EcommerceReference{{ResourceID: "product", Role: "primary"}}}
 			p := ecommerceWorkbenchPlatform(draft)
-			brief := ecommerceagent.Brief{Category: tc.category}
+			brief := ecommerceagent.Brief{Category: tc.category, ProductIdentity: &ecommerceagent.ProductIdentity{BrandZh: "示例品牌", BrandEn: "Example", LogoStyle: "蓝色无衬线字标", ProductName: "示例商品", PrintedSpecs: []string{"500 mL"}}}
 			directions, err := svc.storeEcommerceWorkbenchDirections("owner", project.ID, draft, ecommerceagent.Analysis{Brief: brief, Recommendations: ecommerceagent.MockStyleRecommendations(brief, p, "detail", 9, "3:4")})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if len(directions.Directions) != 4 || len(directions.StyleLibrary) != 20 {
+				t.Fatalf("%s returned %d recommendations and %d library styles", tc.category, len(directions.Directions), len(directions.StyleLibrary))
+			}
+			if want := ecommerceagent.ProductStyleLibrary(tc.category)[0].Label; directions.StyleLibrary[0].Name != want {
+				t.Fatalf("%s received a mismatched style library: %s", tc.category, directions.StyleLibrary[0].Name)
 			}
 			selected, err := svc.SelectEcommerceCreativeDirection("owner", directions.RecommendationID, directions.Directions[1].ID)
 			if err != nil {
@@ -37,6 +43,11 @@ func TestImageOnlyDetailPlanningUsesObservedCategoryAndPreservesNinePages(t *tes
 			if err := db.Model(project).Update("draft_json", string(raw)).Error; err != nil {
 				t.Fatal(err)
 			}
+			directionInput := map[string]any{"mode": "text", "metadata": map[string]any{"source": "ecommerce-agent", "stage": "creative-directions", "ecommerceProjectId": project.ID}}
+			directionPrompt, err := svc.prepareEcommerceWorkbenchTask("owner", directionInput, "分析商品")
+			if err != nil || !strings.HasPrefix(directionPrompt, "【第一步 · 产品信息智能提取】") || !strings.Contains(directionPrompt, "brief.productIdentity") {
+				t.Fatalf("directions did not request photo-led extraction: %v", err)
+			}
 			input := map[string]any{"mode": "text", "metadata": map[string]any{"source": "ecommerce-agent", "stage": "planning", "ecommerceProjectId": project.ID}}
 			prompt, err := svc.prepareEcommerceWorkbenchTask("owner", input, "输出工作台 JSON")
 			if err != nil {
@@ -44,6 +55,9 @@ func TestImageOnlyDetailPlanningUsesObservedCategoryAndPreservesNinePages(t *tes
 			}
 			if !strings.Contains(prompt, "品类营销方法"+map[bool]string{true: "索引", false: "：" + tc.profile}[tc.profile == "索引"]) || !strings.Contains(prompt, ecommerceagent.WorkbenchDetailPlanningMethod) {
 				t.Fatalf("observed category or image-only method missing: %s", prompt)
+			}
+			if !strings.HasPrefix(prompt, "【第一步 · 产品信息智能提取】") || !strings.Contains(prompt, "蓝色无衬线字标") || !strings.Contains(prompt, "500 mL") {
+				t.Fatalf("planning did not receive the photo evidence from directions: %s", prompt)
 			}
 			plan := model.EcommercePlan{ProductSummary: tc.category + "可见轮廓", VisualStrategy: "暖色柔光，统一字体", ConfirmedFacts: []string{}, UncertainFacts: []string{}, QualityChecks: []string{}}
 			for i := 1; i <= 9; i++ {

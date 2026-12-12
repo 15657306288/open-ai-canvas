@@ -1,6 +1,6 @@
 import { App, Button, Input } from "antd";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
-import { Check, ImageOff, Maximize2, PersonStanding, Search, X } from "lucide-react";
+import { Check, ImageOff, Maximize2, PersonStanding, Search, Shirt, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { type InsertAssetPayload } from "@/components/canvas/asset-picker-modal";
@@ -8,7 +8,7 @@ import { WorkspaceErrorState, WorkspaceNoResultsState, WorkspaceState } from "@/
 import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { copyPoseLibraryItems, listPoseLibrary, poseLibraryFileUrl, POSE_LIBRARY_MAX_USE, type PoseLibraryFacet, type PoseLibraryItem, type PoseLibraryPose } from "@/services/api/pose-library";
+import { copyPoseLibraryItems, listPoseLibrary, poseLibraryFileUrl, POSE_LIBRARY_LABELS, POSE_LIBRARY_MAX_USE, type PoseLibraryFacet, type PoseLibraryItem, type PoseLibraryKind, type PoseLibraryPose } from "@/services/api/pose-library";
 import { resourceFileUrl, resourceStorageKey } from "@/services/api/resources";
 import { useUserStore } from "@/stores/use-user-store";
 
@@ -21,11 +21,19 @@ const SKELETON_CARDS = 12;
 type Picked = { item: PoseLibraryItem; pose: PoseLibraryPose };
 
 /**
- * 姿势库：浏览站点导入的姿势参考图，多选后复制成当前用户的资源并插入画布。
- * 图片来自本站数据目录，弹窗不访问任何第三方站点，也不展示素材来源。
+ * 姿势库 / 服装库：浏览站点导入的参考图，多选后复制成当前用户的资源并插入画布。
+ * 图片来自本站数据目录，弹窗不访问任何第三方站点，也不展示素材来源；后台关闭的条目不会出现。
  */
-export function CanvasPoseLibraryModal({ open, onClose, onInsert }: { open: boolean; onClose: () => void; onInsert: (payloads: InsertAssetPayload[]) => Promise<unknown> }) {
+const LIBRARY_COPY: Record<PoseLibraryKind, { subtitle: string; insertPrefix: string }> = {
+    pose: { subtitle: "挑选动作参考图插入画布，连到生图节点后人物会照着这个姿势生成", insertPrefix: "姿势参考" },
+    garment: { subtitle: "挑选服装参考图插入画布，连到生图节点后人物会换上这套服装", insertPrefix: "服装参考" },
+};
+
+export function CanvasPoseLibraryModal({ library = "pose", open, onClose, onInsert }: { library?: PoseLibraryKind; open: boolean; onClose: () => void; onInsert: (payloads: InsertAssetPayload[]) => Promise<unknown> }) {
     const { message } = App.useApp();
+    const labels = POSE_LIBRARY_LABELS[library];
+    const copy = LIBRARY_COPY[library];
+    const HeaderIcon = library === "garment" ? Shirt : PersonStanding;
     const isAdmin = useUserStore((state) => state.user?.role === "admin");
     const userId = useUserStore((state) => state.user?.id);
     const [keyword, setKeyword] = useState("");
@@ -46,10 +54,20 @@ export function CanvasPoseLibraryModal({ open, onClose, onInsert }: { open: bool
         setPreview(null);
     }, [open]);
 
+    // 姿势库与服装库共用弹窗：切换库时清空筛选和已选，避免把另一个库的条件带过来。
+    useEffect(() => {
+        setKeyword("");
+        setSystem(ALL);
+        setCategory(ALL);
+        setAngle(ALL);
+        setPicked(new Map());
+        setShownAngles({});
+    }, [library]);
+
     const query = useInfiniteQuery({
-        queryKey: ["pose-library", userId, debouncedKeyword, system, category, angle],
+        queryKey: ["pose-library", library, userId, debouncedKeyword, system, category, angle],
         initialPageParam: 1,
-        queryFn: ({ pageParam, signal }) => listPoseLibrary({ keyword: debouncedKeyword || undefined, system: system || undefined, category: category || undefined, angle: angle || undefined, page: pageParam, pageSize: PAGE_SIZE }, signal),
+        queryFn: ({ pageParam, signal }) => listPoseLibrary({ library, keyword: debouncedKeyword || undefined, system: system || undefined, category: category || undefined, angle: angle || undefined, page: pageParam, pageSize: PAGE_SIZE }, signal),
         getNextPageParam: (last) => (last.page * last.pageSize < last.total ? last.page + 1 : undefined),
         // 切换筛选时保留上一屏内容与侧栏计数，避免整块闪成空白。
         placeholderData: keepPreviousData,
@@ -98,7 +116,7 @@ export function CanvasPoseLibraryModal({ open, onClose, onInsert }: { open: bool
             const next = new Map(current);
             if (next.has(item.id)) next.delete(item.id);
             else if (next.size >= POSE_LIBRARY_MAX_USE) {
-                message.warning(`一次最多选择 ${POSE_LIBRARY_MAX_USE} 张姿势图`);
+                message.warning(`一次最多选择 ${POSE_LIBRARY_MAX_USE} 张${labels.noun}图`);
                 return current;
             } else next.set(item.id, { item, pose });
             return next;
@@ -113,18 +131,18 @@ export function CanvasPoseLibraryModal({ open, onClose, onInsert }: { open: bool
         try {
             // 先由后端把原图复制成当前用户的资源，画布节点和生成任务只引用自己的资源。
             const copies = await copyPoseLibraryItems(selection.map(({ item }) => item.id));
-            payloads = copies.map((copy) => ({
+            payloads = copies.map((item) => ({
                 kind: "image",
-                dataUrl: resourceFileUrl(copy.resource.id),
-                storageKey: resourceStorageKey(copy.resource.id),
-                width: copy.resource.width,
-                height: copy.resource.height,
-                bytes: copy.resource.size,
-                mimeType: copy.resource.mimeType,
-                title: `姿势参考·${copy.name}·${copy.angle}`,
+                dataUrl: resourceFileUrl(item.resource.id),
+                storageKey: resourceStorageKey(item.resource.id),
+                width: item.resource.width,
+                height: item.resource.height,
+                bytes: item.resource.size,
+                mimeType: item.resource.mimeType,
+                title: library === "garment" ? `${LIBRARY_COPY.garment.insertPrefix}·${item.name}` : `${LIBRARY_COPY.pose.insertPrefix}·${item.name}·${item.angle}`,
             }));
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "姿势图复制失败");
+            message.error(error instanceof Error ? error.message : `${labels.noun}图复制失败`);
             setInserting(false);
             return;
         }
@@ -140,15 +158,15 @@ export function CanvasPoseLibraryModal({ open, onClose, onInsert }: { open: bool
     };
 
     const angleOptions = [{ value: ALL, label: "全部视角" }, ...(facets?.angles || []).map((item) => ({ value: item.name, label: item.name }))];
-    const scopeLabel = [system || "全部姿势", category].filter(Boolean).join(" · ");
+    const scopeLabel = [system || `全部${labels.noun}`, category].filter(Boolean).join(" · ");
     const selection = Array.from(picked.values());
 
     let content;
     if (query.isError && !poses.length) {
-        content = <WorkspaceErrorState compact title="姿势库读取失败" description={query.error instanceof Error ? query.error.message : undefined} onRetry={() => void query.refetch()} />;
+        content = <WorkspaceErrorState compact title={`${labels.name}读取失败`} description={query.error instanceof Error ? query.error.message : undefined} onRetry={() => void query.refetch()} />;
     } else if (query.isPending) {
         content = (
-            <div className="pose-grid" aria-busy="true" aria-label="正在读取姿势库">
+            <div className="pose-grid" aria-busy="true" aria-label={`正在读取${labels.name}`}>
                 {Array.from({ length: SKELETON_CARDS }, (_, index) => (
                     <PoseCardSkeleton key={index} />
                 ))}
@@ -158,11 +176,11 @@ export function CanvasPoseLibraryModal({ open, onClose, onInsert }: { open: bool
         content = (
             <WorkspaceState
                 compact
-                title="姿势库还没有内容"
-                description={isAdmin ? "在后台「姿势库」导入姿势数据并同步图片后，就能在这里选用。" : "站点管理员添加姿势后即可在这里选用。"}
+                title={`${labels.name}还没有内容`}
+                description={isAdmin ? `在后台「${labels.name}」导入${labels.noun}数据并同步图片后，就能在这里选用。` : `站点管理员添加${labels.noun}后即可在这里选用。`}
                 action={
                     isAdmin ? (
-                        <Button type="primary" href="/admin/pose-library" target="_blank" rel="noopener">
+                        <Button type="primary" href={labels.adminPath} target="_blank" rel="noopener">
                             前往后台管理
                         </Button>
                     ) : undefined
@@ -182,7 +200,7 @@ export function CanvasPoseLibraryModal({ open, onClose, onInsert }: { open: bool
                     {query.isFetchingNextPage ? Array.from({ length: 6 }, (_, index) => <PoseCardSkeleton key={`more-${index}`} />) : null}
                 </div>
                 <div ref={sentinelRef} className="pose-grid-end">
-                    {!query.hasNextPage && poses.length > PAGE_SIZE ? `已显示全部 ${firstPage?.total || 0} 个姿势` : null}
+                    {!query.hasNextPage && poses.length > PAGE_SIZE ? `已显示全部 ${firstPage?.total || 0} 个${labels.noun}` : null}
                 </div>
             </>
         );
@@ -194,11 +212,11 @@ export function CanvasPoseLibraryModal({ open, onClose, onInsert }: { open: bool
                 <div className="pose-library" data-canvas-no-zoom>
                     <header className="pose-header">
                         <span className="pose-header-icon" aria-hidden>
-                            <PersonStanding className="size-[18px]" />
+                            <HeaderIcon className="size-[18px]" />
                         </span>
                         <div className="min-w-0">
-                            <h2 className="pose-header-title">姿势库</h2>
-                            <p className="pose-header-subtitle">挑选动作参考图插入画布，连到生图节点后人物会照着这个姿势生成</p>
+                            <h2 className="pose-header-title">{labels.name}</h2>
+                            <p className="pose-header-subtitle">{copy.subtitle}</p>
                         </div>
                         {libraryEmpty ? null : (
                             <Input
@@ -206,8 +224,8 @@ export function CanvasPoseLibraryModal({ open, onClose, onInsert }: { open: bool
                                 className="pose-header-search"
                                 prefix={<Search className="size-4 text-[var(--text-tertiary)]" />}
                                 value={keyword}
-                                placeholder="搜索姿势名称、分类或编号"
-                                aria-label="搜索姿势"
+                                placeholder={`搜索${labels.noun}名称、分类或编号`}
+                                aria-label={`搜索${labels.noun}`}
                                 onChange={(event) => setKeyword(event.target.value)}
                             />
                         )}
@@ -215,10 +233,10 @@ export function CanvasPoseLibraryModal({ open, onClose, onInsert }: { open: bool
 
                     <div className="pose-layout" data-empty={libraryEmpty || undefined}>
                         {libraryEmpty ? null : (
-                            <nav className="pose-side" aria-label="姿势筛选">
+                            <nav className="pose-side" aria-label={`${labels.noun}筛选`}>
                                 <PoseSideGroup
-                                    label="体系"
-                                    allLabel="全部姿势"
+                                    label={library === "garment" ? "系列" : "体系"}
+                                    allLabel={`全部${labels.noun}`}
                                     allCount={systemTotal}
                                     facets={facets?.systems}
                                     value={system}
@@ -236,7 +254,11 @@ export function CanvasPoseLibraryModal({ open, onClose, onInsert }: { open: bool
                                 <div className="pose-toolbar">
                                     <div className="pose-toolbar-scope">
                                         <span className="truncate">{scopeLabel}</span>
-                                        {firstPage ? <span className="pose-toolbar-count">{firstPage.total} 个姿势</span> : null}
+                                        {firstPage ? (
+                                            <span className="pose-toolbar-count">
+                                                {firstPage.total} 个{labels.noun}
+                                            </span>
+                                        ) : null}
                                         {filtered ? (
                                             <button type="button" className="pose-toolbar-reset" onClick={resetFilters}>
                                                 清除筛选
@@ -253,7 +275,7 @@ export function CanvasPoseLibraryModal({ open, onClose, onInsert }: { open: bool
                     </div>
 
                     <footer className="pose-dock">
-                        <div className="pose-dock-tray" aria-label="已选姿势">
+                        <div className="pose-dock-tray" aria-label={`已选${labels.noun}`}>
                             {selection.length ? (
                                 selection.map(({ item, pose }) => (
                                     <button key={item.id} type="button" className="pose-dock-item" title={`移除 ${pose.name}（${item.angle}）`} aria-label={`移除 ${pose.name} ${item.angle}`} onClick={() => toggle(pose, item)}>
@@ -264,7 +286,7 @@ export function CanvasPoseLibraryModal({ open, onClose, onInsert }: { open: bool
                                     </button>
                                 ))
                             ) : (
-                                <span className="pose-dock-hint">点击卡片选择姿势，可以切换视角多选，一次最多 {POSE_LIBRARY_MAX_USE} 张</span>
+                                <span className="pose-dock-hint">{library === "garment" ? `点击卡片选择服装，一次最多 ${POSE_LIBRARY_MAX_USE} 张` : `点击卡片选择姿势，可以切换视角多选，一次最多 ${POSE_LIBRARY_MAX_USE} 张`}</span>
                             )}
                         </div>
                         <span className="pose-dock-count">

@@ -26,14 +26,16 @@ type CreationHistoryMetadata struct {
 	CanvasID string `json:"canvasId,omitempty"`
 }
 type CreationHistoryMutation struct {
-	Metadata *CreationHistoryMetadata `json:"metadata,omitempty"`
-	Messages []CreationHistoryMessage `json:"messages,omitempty"`
-	Delete   bool                     `json:"delete,omitempty"`
+	Metadata     *CreationHistoryMetadata `json:"metadata,omitempty"`
+	Messages     []CreationHistoryMessage `json:"messages,omitempty"`
+	Delete       bool                     `json:"delete,omitempty"`
+	AllowPartial bool                     `json:"allowPartial,omitempty"`
 }
 type CreationHistoryDetail struct {
 	model.CreationConversation
-	Messages  []CreationHistoryMessage `json:"messages"`
-	Conflicts []string                 `json:"conflicts"`
+	Messages           []CreationHistoryMessage `json:"messages"`
+	Conflicts          []string                 `json:"conflicts"`
+	DeferredMessageIDs []string                 `json:"deferredMessageIds,omitempty"`
 }
 
 var historyID = regexp.MustCompile(`^[a-zA-Z0-9_:\-]{1,160}$`)
@@ -217,6 +219,7 @@ func (s *Service) SyncCreationHistory(userID, id string, req CreationHistoryMuta
 		return nil, BadAuthRequest("删除不能混合其他修改")
 	}
 	conflicts := []string{}
+	deferred := []string{}
 	var result *CreationHistoryDetail
 	err := s.repo.MutateCreationConversation(userID, id, func(row *model.CreationConversation, repo *repository.Repository) error {
 		if row.Deleted {
@@ -267,6 +270,7 @@ func (s *Service) SyncCreationHistory(userID, id string, req CreationHistoryMuta
 			}
 		}
 		seen := map[string]bool{}
+	messageLoop:
 		for _, item := range req.Messages {
 			if !historyID.MatchString(item.ID) || item.Revision < 0 || seen[item.ID] {
 				return BadAuthRequest("无效或重复的消息 ID")
@@ -328,17 +332,32 @@ func (s *Service) SyncCreationHistory(userID, id string, req CreationHistoryMuta
 				return err
 			}
 			if len(owned) != len(resources) {
+				if req.AllowPartial {
+					deferred = append(deferred, item.ID)
+					continue
+				}
 				return BadAuthRequest("消息引用的资源不存在或无权访问")
 			}
 			for _, resource := range owned {
 				if resource.Status != model.ResourceStatusReady {
+					if req.AllowPartial {
+						deferred = append(deferred, item.ID)
+						continue messageLoop
+					}
 					return BadAuthRequest("消息引用的资源尚不可用")
 				}
 			}
 			if tasks, ok := item.Data["taskIds"].([]any); ok {
 				for _, taskID := range tasks {
 					task, err := repo.Task(historyString(taskID))
-					if err != nil || task.UserID != userID {
+					if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+						return err
+					}
+					if errors.Is(err, gorm.ErrRecordNotFound) || task.UserID != userID {
+						if req.AllowPartial {
+							deferred = append(deferred, item.ID)
+							continue messageLoop
+						}
 						return BadAuthRequest("关联任务不存在或无权访问")
 					}
 				}
@@ -372,6 +391,7 @@ func (s *Service) SyncCreationHistory(userID, id string, req CreationHistoryMuta
 		}
 		result.CreationConversation = *row
 		result.Conflicts = conflicts
+		result.DeferredMessageIDs = deferred
 		return nil
 	})
 	return result, err

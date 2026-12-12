@@ -31,6 +31,8 @@ export type RuntimeLimits = {
     recycleBinRetentionDays?: number;
 };
 
+export type HomeHallMode = "inspirations" | "discover" | "both";
+
 export type FeatureAvailability = {
     welcomeEnabled: boolean;
     shortDramaEnabled: boolean;
@@ -44,8 +46,13 @@ export type FeatureAvailability = {
     inspirationSourcesVisible: boolean;
     imageWorkbenchEnabled: boolean;
     videoWorkbenchEnabled: boolean;
+    canvasNodesEnabled: Record<string, boolean>;
     ecommerceEnabled: boolean;
     ecommerceVideoEnabled: boolean;
+    /** 批量换装各功能开放状态（outfit、pose…）；未登记视为开放，关闭后只有管理员可见。 */
+    ecommerceTryOnFunctions: Record<string, boolean>;
+    siteAssistantEnabled: boolean;
+    homeHallMode: HomeHallMode;
     configured?: boolean;
     updatedBy?: string;
     updatedAt?: string;
@@ -64,8 +71,12 @@ export const defaultFeatureAvailability: FeatureAvailability = {
     inspirationSourcesVisible: true,
     imageWorkbenchEnabled: false,
     videoWorkbenchEnabled: false,
+    canvasNodesEnabled: {},
     ecommerceEnabled: false,
     ecommerceVideoEnabled: false,
+    ecommerceTryOnFunctions: {},
+    siteAssistantEnabled: false,
+    homeHallMode: "inspirations",
 };
 
 type UserStore = {

@@ -16,7 +16,8 @@ func TestSplitOfficialMigrationLedger(t *testing.T) {
 				t.Fatal(err)
 			}
 			var custom []yingceSchemaMigration
-			if err = db.Where("version <= ?", 4).Order("version").Find(&custom).Error; err != nil {
+			// 旧的官方素材分支只有四条迁移，后续独立模块从未占用主线编号。
+			if err = db.Where("version <= 4").Order("version").Find(&custom).Error; err != nil {
 				t.Fatal(err)
 			}
 			if err = db.Exec("DELETE FROM schema_migrations WHERE version >= 78").Error; err != nil {
@@ -50,18 +51,18 @@ func TestSplitOfficialMigrationLedger(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			expectedYingce := int64(len(yingceSchemaMigrations))
 			status, err := ReadSchemaStatus(db)
-			if err != nil || !status.Ready || status.Current != CurrentSchemaVersion || status.YingceCurrent != expectedYingce || status.YingceExpected != expectedYingce {
+			expected := int64(len(yingceSchemaMigrations))
+			if err != nil || !status.Ready || status.Current != CurrentSchemaVersion || status.YingceCurrent != expected || status.YingceExpected != expected {
 				t.Fatalf("bad status: %#v %v", status, err)
 			}
 			var row schemaMigration
-			if err = db.First(&row, "version = ?", 78).Error; err != nil || row.Name != "drama_cast_voice_looks" {
+			if err = db.First(&row, "version = ?", 78).Error; err != nil || row.Name != "agent_memory_document_columns" {
 				t.Fatalf("upstream migration missing: %#v %v", row, err)
 			}
 			var count int64
 			db.Model(&yingceSchemaMigration{}).Count(&count)
-			if count != expectedYingce {
+			if count != expected {
 				t.Fatalf("custom records: %d", count)
 			}
 			if err = MigrateSchema(db); err != nil {

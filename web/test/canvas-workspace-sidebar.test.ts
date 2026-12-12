@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { canvasDockStyle } from "../src/lib/canvas/canvas-aceternity-style";
 import { canvasThemes } from "../src/lib/canvas-theme";
 
-const component = (name: string) => readFileSync(new URL(`../src/components/canvas/${name}`, import.meta.url), "utf8");
+const component = (name: string) => readFileSync(new URL(`../src/components/canvas/${name}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 test("canvas removes the standalone asset tray while retaining sidebar assets and zoom controls", () => {
     const page = readFileSync(new URL("../src/pages/canvas/project.tsx", import.meta.url), "utf8");
@@ -22,7 +22,7 @@ test("workspace keeps a permanent rail and independent task/history entries", ()
     expect(source).not.toContain('id: "tools"');
     expect(source).not.toContain("CanvasWorkspaceToolPanel");
     expect(source).not.toContain("onInsertTool");
-    expect(source).toContain('aria-label="画布左侧菜单"');
+    expect(source).toContain('aria-label="画布工作区菜单"');
     expect(source).toContain("aria-pressed={open && tab === id}");
     expect(source).toContain("<CanvasWorkspaceHistoryPanel");
     expect(source).toContain("<CanvasWorkspaceAssetPanel");

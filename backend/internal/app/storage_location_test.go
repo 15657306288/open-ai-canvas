@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"errors"
 	"hash/crc64"
 	"io"
@@ -14,6 +15,7 @@ import (
 func TestTencentCOSConnectionTestUsesStorageEndpointInsteadOfCDN(t *testing.T) {
 	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
 	var storageMethods []string
+	var uploaded []byte
 	storageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		storageMethods = append(storageMethods, r.Method)
 		if !strings.HasPrefix(r.URL.Path, "/open-ai-canvas/.yingce-tests/platform/") {
@@ -28,19 +30,24 @@ func TestTencentCOSConnectionTestUsesStorageEndpointInsteadOfCDN(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			}
-			if string(payload) != "yingce-storage-test" {
-				t.Errorf("payload = %q", payload)
+			if len(payload) < 4 || !bytes.HasPrefix(payload, []byte("\x89PNG\r\n\x1a\n")) {
+				t.Errorf("expected a PNG connection probe, got %d bytes", len(payload))
 			}
+			uploaded = payload
 			w.Header().Set("ETag", `"cos-test-etag"`)
 			w.Header().Set("x-cos-hash-crc64ecma", strconv.FormatUint(crc64.Checksum(payload, crc64.MakeTable(crc64.ECMA)), 10))
 		case http.MethodGet:
-			if r.Header.Get("Range") != "bytes=0-3" {
+			w.Header().Set("Accept-Ranges", "bytes")
+			switch r.Header.Get("Range") {
+			case "bytes=0-3":
+				w.Header().Set("Content-Range", "bytes 0-3/"+strconv.Itoa(len(uploaded)))
+				w.WriteHeader(http.StatusPartialContent)
+				if len(uploaded) >= 4 { _, _ = w.Write(uploaded[:4]) }
+			case "":
+				_, _ = w.Write(uploaded)
+			default:
 				t.Errorf("Range = %q", r.Header.Get("Range"))
 			}
-			w.Header().Set("Accept-Ranges", "bytes")
-			w.Header().Set("Content-Range", "bytes 0-3/19")
-			w.WriteHeader(http.StatusPartialContent)
-			_, _ = io.WriteString(w, "ying")
 		case http.MethodDelete:
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -69,7 +76,7 @@ func TestTencentCOSConnectionTestUsesStorageEndpointInsteadOfCDN(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(storageMethods, ",") != "PUT,GET,DELETE" {
+	if strings.Join(storageMethods, ",") != "PUT,GET,GET,DELETE" {
 		t.Fatalf("storage methods = %v", storageMethods)
 	}
 	if cdnRequests != 0 {

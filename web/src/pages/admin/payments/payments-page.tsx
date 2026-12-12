@@ -1,4 +1,5 @@
 import { PaymentBrandIcon } from "@/components/payment-brand-icons";
+import { AdminCopyableUsername } from "../components/admin-copyable-username";
 import { Callout } from "@/pages/admin/ui/controls";
 import { App, Button, DatePicker, Form, Input, InputNumber, Tabs, Typography } from "antd";
 import { AdminDrawer } from "@/pages/admin/ui/overlays";
@@ -19,6 +20,7 @@ import {
     exportAdminPaymentReconciliations,
     exportAdminPaymentReconciliationItems,
     createAdminTopupProduct,
+    diagnoseAdminWeChatPaymentProvider,
     formatPaymentAmount,
     getAdminPaymentSettings,
     updateAdminPaymentSettings,
@@ -35,6 +37,7 @@ import {
     type AdminPaymentProvider,
     type AdminPaymentOrder,
     type PaymentOrder,
+    type PaymentProviderDiagnostic,
     type PaymentOrderFilters,
     type PaymentReconciliationFilters,
     type PaymentReconciliationItem,
@@ -45,7 +48,9 @@ import {
 import { AdminPageFrame } from "../components/admin-shell";
 import { AdminDataTable, AdminExportButton, AdminRowActions, AdminStatusBadge, AdminTableEmpty, configuredSecretText } from "../components/admin-ui";
 import { AdminUserDetailDrawer } from "../components/admin-user-detail-drawer";
+import { UserAvatar } from "@/components/layout/user-avatar";
 import "./payments-page.css";
+import { MembershipCardsPanel } from "./membership-cards-panel";
 import { Select } from "@/components/ui/base/select";
 
 type ProviderFormValues = {
@@ -120,6 +125,8 @@ export default function AdminPaymentsPage() {
 
     const [providerDrawer, setProviderDrawer] = useState<AdminPaymentProvider>();
     const [providerSaving, setProviderSaving] = useState(false);
+    const [providerDiagnosing, setProviderDiagnosing] = useState(false);
+    const [providerDiagnostic, setProviderDiagnostic] = useState<PaymentProviderDiagnostic>();
     const [providerForm] = Form.useForm<ProviderFormValues>();
 
     const [productDrawer, setProductDrawer] = useState<TopupProduct | null | undefined>();
@@ -265,6 +272,7 @@ export default function AdminPaymentsPage() {
     };
 
     const openProvider = (provider: AdminPaymentProvider) => {
+        setProviderDiagnostic(undefined);
         providerForm.resetFields();
         const configValues = { ...(provider.values || {}) };
         for (const field of provider.configFields) {
@@ -272,6 +280,19 @@ export default function AdminPaymentsPage() {
         }
         providerForm.setFieldsValue({ enabled: provider.configEnabled, closeAfterMinutes: provider.closeAfterMinutes || 30, values: configValues });
         setProviderDrawer(provider);
+    };
+
+    const diagnoseProvider = async () => {
+        if (providerDrawer?.id !== "wechat-native") return;
+        setProviderDiagnosing(true);
+        try {
+            const result = await diagnoseAdminWeChatPaymentProvider();
+            setProviderDiagnostic(result.diagnostic);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "读取微信支付诊断失败");
+        } finally {
+            setProviderDiagnosing(false);
+        }
     };
 
     const saveProvider = async () => {
@@ -589,17 +610,20 @@ export default function AdminPaymentsPage() {
         {
             title: "用户",
             key: "user",
-            width: 205,
+            width: 240,
             render: (_, { user, userId }) =>
                 user ? (
-                    <AdminRecordCell
-                        primary={
-                            <button type="button" className="admin-table-primary-link" title={user.displayName || user.username} onClick={() => setSelectedUserId(user.id)}>
-                                {user.displayName || user.username}
-                            </button>
-                        }
-                        secondary={`@${user.username} · ${user.email || "未填写邮箱"}`}
-                    />
+                    <div className="flex min-w-0 items-center gap-2.5">
+                        <UserAvatar user={user} className="size-8 shrink-0 rounded-full" />
+                        <AdminRecordCell
+                            primary={
+                                <button type="button" className="admin-table-primary-link" title={user.displayName || user.username} onClick={() => setSelectedUserId(user.id)}>
+                                    {user.displayName || user.username}
+                                </button>
+                            }
+                            secondary={<AdminCopyableUsername username={user.username} />}
+                        />
+                    </div>
                 ) : (
                     <AdminRecordCell primary="用户不存在" secondary={userId && <Typography.Text className="text-xs" title={userId} copyable={{ text: userId }}>{`${userId.slice(0, 8)}…${userId.slice(-6)}`}</Typography.Text>} />
                 ),
@@ -783,10 +807,15 @@ export default function AdminPaymentsPage() {
                                         新增商品
                                     </Button>
                                 }
-                                table={{ rowKey: "id", loading, columns: productColumns, dataSource: products, pagination: false, scroll: { x: 820 } }}
+                                table={{ rowKey: "id", loading, columns: productColumns, dataSource: products.filter((p) => p.kind !== "membership"), pagination: false, scroll: { x: 820 } }}
                                 empty={<AdminTableEmpty title="还没有充值商品" />}
                             />
                         ),
+                    },
+                    {
+                        key: "membership",
+                        label: "会员卡",
+                        children: <MembershipCardsPanel products={products} loading={loading} defaultCurrency={defaultCurrency} reload={loadBase} />,
                     },
                     {
                         key: "orders",
@@ -799,8 +828,8 @@ export default function AdminPaymentsPage() {
                                         allowClear
                                         prefix={<Search className="size-4 text-foreground/40" />}
                                         value={orderKeyword}
-                                        placeholder="搜索名称、用户名、邮箱、订单号"
-                                        title="支持名称、用户名、邮箱、订单号、渠道交易号和完整用户 ID"
+                                        placeholder="搜索名称、@用户名、邮箱、订单号"
+                                        title="支持名称、用户名（可带 @ 直接粘贴）、邮箱、订单号、渠道交易号和完整用户 ID"
                                         onChange={(event) => setOrderKeyword(event.target.value)}
                                         onPressEnter={() => void loadOrders(1, orderPageSize, orderFilters)}
                                     />
@@ -939,6 +968,9 @@ export default function AdminPaymentsPage() {
                                 ["状态", <AdminStatusBadge {...(paymentOrderStatus[selectedOrder.status] || { label: selectedOrder.status, tone: "neutral" })} />],
                                 ["订单金额", formatPaymentAmount(selectedOrder.amountFen, selectedOrder.currency)],
                                 ["到账权益", paymentOrderGrantLabel(selectedOrder)],
+                                ...(selectedOrder.membershipStartsAt && selectedOrder.membershipEndsAt
+                                    ? [["会员权益时段", `${formatDateTime(selectedOrder.membershipStartsAt)} – ${formatDateTime(selectedOrder.membershipEndsAt)}`] as [string, string]]
+                                    : []),
                                 [
                                     "用户",
                                     selectedOrder.user ? (
@@ -995,9 +1027,16 @@ export default function AdminPaymentsPage() {
                 destroyOnHidden
                 onClose={() => setProviderDrawer(undefined)}
                 extra={
-                    <Button type="primary" loading={providerSaving} onClick={() => void saveProvider()}>
-                        保存新版本
-                    </Button>
+                    <div className="flex items-center gap-2">
+                        {providerDrawer?.id === "wechat-native" && (
+                            <Button loading={providerDiagnosing} onClick={() => void diagnoseProvider()}>
+                                诊断已保存配置
+                            </Button>
+                        )}
+                        <Button type="primary" loading={providerSaving} onClick={() => void saveProvider()}>
+                            保存新版本
+                        </Button>
+                    </div>
                 }
             >
                 {providerDrawer ? (
@@ -1007,6 +1046,13 @@ export default function AdminPaymentsPage() {
                             tone={providerDrawer.pluginEnabled ? "info" : "warning"}
                             title={providerDrawer.pluginEnabled ? "密钥会加密保存，历史订单固定使用创建时的配置版本。" : "该宿主插件当前已在插件管理中停用；保存配置后仍需开放插件才能接受新订单。"}
                         />
+                        {providerDiagnostic && (
+                            <Callout
+                                className="mb-4"
+                                tone={providerDiagnostic.upstreamStatus === "authenticated" ? "success" : "warning"}
+                                title={`配置 v${providerDiagnostic.configVersion} · ${providerDiagnostic.message}${providerDiagnostic.certificateChecked ? " · 证书已校验" : " · 未提供公开证书"}`}
+                            />
+                        )}
                         <Form.Item name="enabled" label="渠道配置启用" valuePropName="checked">
                             <Switch />
                         </Form.Item>

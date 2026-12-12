@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -13,6 +15,52 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestCanvasNodeSwitchRejectsNewAndQueuedTasksForEveryRole(t *testing.T) {
+	svc, _ := newFeatureAvailabilityTestService(t)
+	actor := &model.User{ID: "admin-canvas-node", Role: model.UserRoleAdmin}
+	features := platform.DefaultFeatureAvailability()
+	features.CanvasNodesEnabled["image-upscale"] = false
+	if _, err := svc.UpdateFeatureAvailability(actor, features); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RequireCanvasNode("image-upscale"); err == nil {
+		t.Fatal("disabled node remained available to the administrator")
+	}
+	if err := svc.RequireCanvasNode("future-node"); err != nil {
+		t.Fatalf("new node must default to enabled: %v", err)
+	}
+	input := map[string]any{"mode": "image", "metadata": map[string]any{"canvasNodeId": "image-upscale"}}
+	for _, userID := range []string{"admin-canvas-node", "ordinary-user"} {
+		if _, err := svc.CreateTask(userID, CreateTaskRequest{Type: "canvas_image", Operation: "image", Prompt: "upscale", Input: input}); err == nil {
+			t.Fatalf("disabled node accepted a task for %s", userID)
+		}
+	}
+	queued := map[string]any{"mode": "image", "config": map[string]any{"interfaceType": "bria-v2-image-edit-increase-resolution"}}
+	encoded, err := json.Marshal(queued)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.processTask(context.Background(), model.Task{ID: "queued-disabled-node", UserID: "ordinary-user", Type: "canvas_image", InputJSON: string(encoded)}); err == nil {
+		t.Fatal("queued task executed after the node was disabled")
+	}
+}
+
+func TestManagedCanvasNodeKeepsBriaRequestBodyOptions(t *testing.T) {
+	protocolID := "bria-v2-image-edit-increase-resolution"
+	request := protocolRequestFromInput(canvasGenerationInput{
+		Mode:   "image",
+		Config: providerConfig{InterfaceType: protocolID, ImageParameters: map[string]any{"size": "1:1"}},
+		Metadata: map[string]any{
+			"canvasNodeId":    "image-upscale",
+			"providerOptions": map[string]any{protocolID: map[string]any{"body": map[string]any{"desired_increase": 4}}},
+		},
+	})
+	body, ok := request.ProviderOptions[protocolID]["body"].(map[string]any)
+	if !ok || body["desired_increase"] != 4 {
+		t.Fatalf("Bria body options were dropped: %#v", request.ProviderOptions)
+	}
+}
+
 func TestFeatureAvailabilityDefaultsToDisableFrontendModels(t *testing.T) {
 	svc, _ := newFeatureAvailabilityTestService(t)
 
@@ -20,8 +68,8 @@ func TestFeatureAvailabilityDefaultsToDisableFrontendModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if setting.TeamsEnabled || setting.EcommerceEnabled || setting.EcommerceVideoEnabled {
-		t.Fatalf("new features must default to disabled: %#v", setting)
+	if setting.TeamsEnabled || setting.EcommerceEnabled || setting.EcommerceVideoEnabled || setting.SiteAssistantEnabled {
+		t.Fatalf("new features must default to disabled without a saved setting: %#v", setting)
 	}
 	if !setting.WelcomeEnabled {
 		t.Fatal("welcome should be enabled by default")
@@ -45,11 +93,18 @@ func TestFeatureAvailabilityLegacySettingKeepsCustomChannelsEnabled(t *testing.T
 	if setting.ShortDramaEnabled || !setting.CustomChannelsEnabled || setting.FrontendModelsEnabled || !setting.PluginCenterEnabled || !setting.SystemPluginsVisibleToUsers {
 		t.Fatalf("FeatureAvailability() = %#v", setting)
 	}
-	if setting.TeamsEnabled || setting.EcommerceEnabled || setting.EcommerceVideoEnabled {
-		t.Fatalf("new features must default to disabled: %#v", setting)
+	// 魅夜：电商 Agent、商品视频和小夜在加入开关前已对外开放，已保存但缺少这些键的配置按开启处理。
+	if !setting.EcommerceEnabled || !setting.EcommerceVideoEnabled || !setting.SiteAssistantEnabled {
+		t.Fatalf("features live before their switches must stay enabled for legacy settings: %#v", setting)
+	}
+	if setting.TeamsEnabled {
+		t.Fatal("teams must default to disabled for legacy settings")
 	}
 	if !setting.WelcomeEnabled {
 		t.Fatal("existing settings without welcomeEnabled should keep welcome enabled")
+	}
+	if !setting.CanvasNodesEnabled["image-upscale"] {
+		t.Fatal("legacy settings must leave newly registered canvas nodes enabled")
 	}
 }
 

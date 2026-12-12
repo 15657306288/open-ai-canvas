@@ -5,7 +5,7 @@
 - 插件 ID：`cheaperinference-chat`。
 - Provider ID：`cheaperinference-chat`。
 - 能力：`text`。
-- 默认 Base URL：`https://api.cheaperinference.com`。
+- 默认 Base URL：`https://api.cheaperinference-com.relay.example.invalid`。
 - 鉴权驱动：`bearer`。
 - 创建：`POST /v1/chat/completions`。
 - Agent：`POST /v1/chat/completions`。
@@ -143,7 +143,7 @@
           "creation",
           "agent"
         ],
-        "baseUrl": "https://api.cheaperinference.com",
+        "baseUrl": "https://api.cheaperinference-com.relay.example.invalid",
         "requiresPublicMediaUrls": false,
         "auth": {
           "type": "bearer",

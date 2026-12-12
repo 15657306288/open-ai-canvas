@@ -86,7 +86,7 @@ describe("模式接线", () => {
     });
 
     test("动画模式把 Transform 轨迹接入视口，隐藏演员和零长度轨迹不显示", () => {
-        expect(workbench).toContain("showMotionPaths\n");
+        expect(workbench).toMatch(/\bshowMotionPaths\s+trajectoryDrawing=/);
         // 只有关键帧的演员画关键帧轨迹；有路径（motionPath）的对象改画可编辑途经点（含高度）。
         expect(viewport).toContain('object.visible && !object.motionPath && (object.kind === "actor" || object.primitive === "character")');
         expect(viewport).toContain("previsTransformPathLength(object.keyframes) > 0.001");

@@ -15,6 +15,7 @@ func RegisterCanvasAPI(api *gin.RouterGroup, svc *service.Service) {
 	RegisterOpenAPIRoutes(api)
 	RegisterAuthRoutes(api, svc)
 	RegisterAppearanceRoutes(api, svc)
+	RegisterYoruAssistantRoutes(api, svc)
 	RegisterFeatureAvailabilityRoutes(api, svc)
 	RegisterAgentRoutes(api, svc)
 	RegisterAgentMemoryRoutes(api, svc)
@@ -45,8 +46,6 @@ func RegisterCanvasAPI(api *gin.RouterGroup, svc *service.Service) {
 	RegisterCustomRelayRoutes(api, svc)
 	RegisterTaskRoutes(api, svc)
 	RegisterWorkbenchRoutes(api, svc)
-	RegisterAIVideoTemplateRoutes(api, svc)
-	RegisterHomeWorkRoutes(api, svc)
 	RegisterVideoReplicationRoutes(api, svc)
 	RegisterVideoReplicationAdminRoutes(api, svc)
 	RegisterEcommerceRoutes(api, svc)
@@ -57,6 +56,7 @@ func RegisterCanvasAPI(api *gin.RouterGroup, svc *service.Service) {
 	RegisterToolRoutes(api, svc)
 	RegisterPoseLibraryRoutes(api, svc)
 	RegisterInspirationFeedRoutes(api, svc)
+	RegisterDiscoverCanvasRoutes(api, svc)
 	RegisterUserDataRoutes(api, svc)
 	RegisterCanvasRealtimeRoutes(api, svc)
 	RegisterChunkedUploadRoutes(api, svc)
@@ -64,6 +64,7 @@ func RegisterCanvasAPI(api *gin.RouterGroup, svc *service.Service) {
 	RegisterPluginRoutes(api, svc)
 	RegisterLibraryRoutes(api, svc)
 	RegisterFeedbackRoutes(api, svc)
+	RegisterShopWorkflowRoutes(api, svc)
 	RegisterFeishuFeedbackRoutes(api, svc)
 	RegisterStorageGrantRoutes(api, svc)
 	RegisterArkPortraitRoutes(api, svc)
@@ -71,6 +72,7 @@ func RegisterCanvasAPI(api *gin.RouterGroup, svc *service.Service) {
 	projectAPI.Use(RequireFeature(svc, service.FeatureShortDrama))
 	RegisterProjectRoutes(projectAPI, svc)
 	RegisterCanvasShareRoutes(api, svc)
+	RegisterCanvasTemplateRoutes(api, svc)
 }
 
 func RegisterOpenAPIRoutes(api *gin.RouterGroup) {

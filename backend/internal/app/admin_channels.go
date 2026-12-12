@@ -19,8 +19,15 @@ func (s *Service) PublicSystemChannels() ([]PublicModelChannel, error) {
 	if err != nil {
 		return nil, err
 	}
+	testChannels, err := s.smartRouterTestChannels()
+	if err != nil {
+		return nil, err
+	}
 	result := make([]PublicModelChannel, 0, len(channels))
 	for _, channel := range channels {
+		if testChannels[channel.ID] {
+			continue
+		}
 		items, itemErr := s.repo.ChannelModels(channel.ID, false)
 		if itemErr != nil {
 			return nil, itemErr

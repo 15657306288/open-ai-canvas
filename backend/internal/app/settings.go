@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -32,8 +33,9 @@ const (
 	aliyunOSSProvider     = "aliyun"
 	tencentCOSProvider    = "tencent"
 	qiniuKodoProvider     = "qiniu"
-	volcengineTOSProvider = "volcengine"
 	s3Provider            = "s3"
+	volcengineProvider    = "volcengine"
+	volcengineTOSProvider = volcengineProvider
 )
 
 const unsupportedOSSProviderMessage = "仅支持阿里云 OSS、腾讯云 COS、七牛云 Kodo、火山引擎 TOS 和通用 S3"
@@ -58,8 +60,14 @@ type OSSSettingRequest struct {
 	SessionToken      string `json:"sessionToken"`
 	AllowUserS3       bool   `json:"allowUserS3"`
 	CDNAuthMode       string `json:"cdnAuthMode"`
+	CDNPrimaryKey     string `json:"cdnPrimaryKey"`
+	CDNBackupKey      string `json:"cdnBackupKey"`
+	CDNURLTTLSeconds  int    `json:"cdnUrlTtlSeconds"`
+	CDNSignParam      string `json:"cdnSignParam"`
+	CDNAuthAlgorithm  string `json:"cdnAuthAlgorithm"`
 	RequireCDN        bool   `json:"requireCDN"`
 	AllowPrivateProxy bool   `json:"allowPrivateProxy"`
+	PrivateMediaProxy bool   `json:"privateMediaProxy"`
 }
 
 type PublicOSSSetting struct {
@@ -83,8 +91,14 @@ type PublicOSSSetting struct {
 	ReferencedResourceCount int64      `json:"referencedResourceCount"`
 	AllowUserS3             bool       `json:"allowUserS3"`
 	CDNAuthMode             string     `json:"cdnAuthMode"`
+	HasCDNPrimaryKey        bool       `json:"hasCdnPrimaryKey"`
+	HasCDNBackupKey         bool       `json:"hasCdnBackupKey"`
+	CDNURLTTLSeconds        int        `json:"cdnUrlTtlSeconds"`
+	CDNSignParam            string     `json:"cdnSignParam,omitempty"`
+	CDNAuthAlgorithm        string     `json:"cdnAuthAlgorithm,omitempty"`
 	RequireCDN              bool       `json:"requireCDN"`
 	AllowPrivateProxy       bool       `json:"allowPrivateProxy"`
+	PrivateMediaProxy       bool       `json:"privateMediaProxy"`
 	UpdatedBy               string     `json:"updatedBy"`
 	CreatedAt               time.Time  `json:"createdAt"`
 	UpdatedAt               time.Time  `json:"updatedAt"`
@@ -126,13 +140,16 @@ func (s *Service) UpdateOSSSetting(actor *model.User, req OSSSettingRequest) (*P
 		}
 	}
 	next = archiveOSSProviderCredentials(next, currentValue)
-	if next.Provider == s3Provider && next.Enabled {
+	// 火山引擎 CDN A 类型同样要求先通过连接测试：测试会真实请求 CDN，确认签名可读、
+	// 未签名/过期/改路径均被拒绝，避免控制台未开启鉴权时把私有对象交给公开 CDN。
+	volcengineSignedCDN := next.Provider == volcengineProvider && next.Delivery.CDNAuthMode == storage.CDNAuthVolcengineA
+	if (next.Provider == s3Provider || (next.Provider == aliyunOSSProvider && (next.Delivery.PrivateMediaProxy || next.Delivery.CDNAuthMode == "aliyun_a")) || volcengineSignedCDN) && next.Enabled {
 		location, err := s.requireTestedS3Location("platform", "", next)
 		if err != nil {
 			return nil, err
 		}
 		next.StorageLocationID = location.ID
-	} else if next.Provider == s3Provider && storageLocationDigest(next) == storageLocationDigest(currentValue) {
+	} else if (next.Provider == s3Provider || next.Provider == aliyunOSSProvider) && storageLocationDigest(next) == storageLocationDigest(currentValue) {
 		next.StorageLocationID = currentValue.StorageLocationID
 	}
 	stored, err := s.encryptOSSSettingSecrets(next)
@@ -154,11 +171,11 @@ func (s *Service) UpdateOSSSetting(actor *model.User, req OSSSettingRequest) (*P
 	if err := s.repo.SaveSystemSetting(&setting); err != nil {
 		return nil, err
 	}
-	if next.Provider == s3Provider && next.StorageLocationID != "" {
+	if (next.Provider == s3Provider || next.Provider == aliyunOSSProvider || volcengineSignedCDN) && next.StorageLocationID != "" {
 		if err := s.repo.ActivateStorageLocation("platform", "", next.StorageLocationID, next.Enabled); err != nil {
 			return nil, err
 		}
-	} else if currentValue.Provider == s3Provider && currentValue.StorageLocationID != "" {
+	} else if (currentValue.Provider == s3Provider || currentValue.Provider == aliyunOSSProvider || currentValue.Provider == volcengineProvider) && currentValue.StorageLocationID != "" {
 		if err := s.repo.ActivateStorageLocation("platform", "", "", false); err != nil {
 			return nil, err
 		}
@@ -205,8 +222,8 @@ func (s *Service) UpdateUserOSSSetting(actor *model.User, req OSSSettingRequest)
 	if err != nil {
 		return nil, err
 	}
-	if next.Enabled && next.Provider == s3Provider && !platform.AllowUserS3 {
-		return nil, Forbidden("平台管理员尚未允许个人 S3 兼容存储")
+	if next.Enabled && !platform.AllowUserS3 {
+		return nil, Forbidden("平台管理员尚未允许个人对象存储")
 	}
 	if next.Provider == s3Provider && next.Enabled {
 		location, err := s.requireTestedS3Location("user", actor.ID, next)
@@ -318,6 +335,14 @@ func (s *Service) userOSSSettingValue(setting *model.UserOSSSetting) (ossSetting
 
 func (s *Service) encryptOSSSettingSecrets(value ossSettingValue) (ossSettingValue, error) {
 	var err error
+	value.Delivery.CDNPrimaryKey, err = s.encryptSettingSecret(value.Delivery.CDNPrimaryKey)
+	if err != nil {
+		return ossSettingValue{}, err
+	}
+	value.Delivery.CDNBackupKey, err = s.encryptSettingSecret(value.Delivery.CDNBackupKey)
+	if err != nil {
+		return ossSettingValue{}, err
+	}
 	value.AccessKeySecret, err = s.encryptSettingSecret(value.AccessKeySecret)
 	if err != nil {
 		return ossSettingValue{}, err
@@ -339,6 +364,21 @@ func (s *Service) encryptOSSSettingSecrets(value ossSettingValue) (ossSettingVal
 
 func (s *Service) decryptOSSSettingSecrets(value *ossSettingValue) (bool, error) {
 	needsMigration := value.AccessKeySecret != "" && !strings.HasPrefix(value.AccessKeySecret, encryptedSettingPrefix)
+	if value.Delivery.CDNPrimaryKey != "" && !strings.HasPrefix(value.Delivery.CDNPrimaryKey, encryptedSettingPrefix) {
+		needsMigration = true
+	}
+	if value.Delivery.CDNBackupKey != "" && !strings.HasPrefix(value.Delivery.CDNBackupKey, encryptedSettingPrefix) {
+		needsMigration = true
+	}
+	var err error
+	value.Delivery.CDNPrimaryKey, err = s.decryptSettingSecret(value.Delivery.CDNPrimaryKey)
+	if err != nil {
+		return false, err
+	}
+	value.Delivery.CDNBackupKey, err = s.decryptSettingSecret(value.Delivery.CDNBackupKey)
+	if err != nil {
+		return false, err
+	}
 	secret, err := s.decryptSettingSecret(value.AccessKeySecret)
 	if err != nil {
 		return false, err
@@ -500,7 +540,16 @@ func publishSettingsKey(path string, key []byte, link func(string, string) error
 		return err
 	}
 	defer dir.Close()
-	return dir.Sync()
+	if err := dir.Sync(); err != nil {
+		// Windows does not permit flushing this directory handle. The key file
+		// itself has already been synced and published exclusively above. Keep
+		// Linux directory durability failures fatal; Windows cannot provide the
+		// same directory fsync guarantee through os.File.Sync.
+		if runtime.GOOS != "windows" || !errors.Is(err, os.ErrPermission) {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) protectTaskSecrets(value interface{}) error {
@@ -601,13 +650,51 @@ func ossSettingFromRequest(req OSSSettingRequest, current ossSettingValue) (ossS
 		PathStyle:       req.PathStyle,
 		SessionToken:    strings.TrimSpace(req.SessionToken),
 		AllowUserS3:     req.AllowUserS3,
-		Delivery:        storage.DeliverySettings{CDNAuthMode: strings.ToLower(strings.TrimSpace(req.CDNAuthMode)), RequireCDN: req.RequireCDN, AllowPrivateProxy: req.AllowPrivateProxy},
+		Delivery:        storage.DeliverySettings{CDNAuthMode: strings.ToLower(strings.TrimSpace(req.CDNAuthMode)), CDNPrimaryKey: strings.TrimSpace(req.CDNPrimaryKey), CDNBackupKey: strings.TrimSpace(req.CDNBackupKey), CDNURLTTLSeconds: req.CDNURLTTLSeconds, CDNSignParam: strings.TrimSpace(req.CDNSignParam), CDNAuthAlgorithm: strings.ToLower(strings.TrimSpace(req.CDNAuthAlgorithm)), RequireCDN: req.RequireCDN, AllowPrivateProxy: req.AllowPrivateProxy, PrivateMediaProxy: req.PrivateMediaProxy},
 	})
-	if next.Delivery.CDNAuthMode != "" && next.Delivery.CDNAuthMode != "public" && next.Delivery.CDNAuthMode != "qiniu" {
-		return next, BadAuthRequest("CDN 鉴权方式无效，仅支持 public 或 qiniu")
+	if !next.Enabled {
+		next.Delivery.PrivateMediaProxy = false
 	}
-	if !supportedOSSProvider(next.Provider) {
-		return next, BadAuthRequest(unsupportedOSSProviderMessage)
+	if next.Delivery.PrivateMediaProxy && (next.Provider != aliyunOSSProvider || next.CDNBaseURL != "" || next.Delivery.CDNAuthMode != "" || next.Delivery.RequireCDN) {
+		return next, BadAuthRequest("私有媒体后端代理仅支持未配置 CDN 的阿里云 OSS")
+	}
+	if next.Delivery.PrivateMediaProxy && !strings.HasPrefix(next.Endpoint, "https://") {
+		return next, BadAuthRequest("私有媒体后端代理必须使用 HTTPS OSS Endpoint")
+	}
+	if next.Delivery.CDNAuthMode != "" && next.Delivery.CDNAuthMode != "public" && next.Delivery.CDNAuthMode != "qiniu" && next.Delivery.CDNAuthMode != "aliyun_a" && next.Delivery.CDNAuthMode != storage.CDNAuthVolcengineA {
+		return next, BadAuthRequest("CDN 鉴权方式无效")
+	}
+	if next.Delivery.CDNAuthMode == "aliyun_a" && next.Provider != aliyunOSSProvider {
+		return next, BadAuthRequest("阿里云 CDN A 方式仅支持阿里云 OSS")
+	}
+	if next.Delivery.CDNAuthMode == storage.CDNAuthVolcengineA && next.Provider != volcengineProvider {
+		return next, BadAuthRequest("火山引擎 CDN A 类型鉴权仅支持火山引擎 TOS")
+	}
+	if next.Delivery.CDNAuthMode == storage.CDNAuthVolcengineA {
+		if next.Delivery.CDNSignParam == "" {
+			next.Delivery.CDNSignParam = storage.VolcengineCDNSignParam(storage.Settings{})
+		}
+		if !storage.ValidVolcengineCDNSignParam(next.Delivery.CDNSignParam) {
+			return next, BadAuthRequest("签名参数名须为 1–100 位字母、数字或 _ - . , !，且不能与图片处理、下载参数同名")
+		}
+		if next.Delivery.CDNAuthAlgorithm == "" {
+			next.Delivery.CDNAuthAlgorithm = storage.VolcengineCDNAlgorithmSHA256
+		}
+		if next.Delivery.CDNAuthAlgorithm != storage.VolcengineCDNAlgorithmMD5 && next.Delivery.CDNAuthAlgorithm != storage.VolcengineCDNAlgorithmSHA256 {
+			return next, BadAuthRequest("火山引擎 CDN 鉴权算法须为 MD5 或 SHA256")
+		}
+	} else {
+		next.Delivery.CDNSignParam = ""
+		next.Delivery.CDNAuthAlgorithm = ""
+	}
+	if next.Delivery.CDNURLTTLSeconds == 0 {
+		next.Delivery.CDNURLTTLSeconds = 300
+	}
+	if next.Delivery.CDNURLTTLSeconds < 1 || next.Delivery.CDNURLTTLSeconds > 3600 {
+		return next, BadAuthRequest("CDN 签名有效期须为 1–3600 秒")
+	}
+	if next.Provider != aliyunOSSProvider && next.Provider != tencentCOSProvider && next.Provider != qiniuKodoProvider && next.Provider != s3Provider && next.Provider != volcengineProvider {
+		return next, BadAuthRequest("仅支持阿里云 OSS、腾讯云 COS、七牛云 Kodo、火山引擎 TOS 和通用 S3")
 	}
 	if next.Provider == s3Provider {
 		switch next.S3Preset {
@@ -617,6 +704,24 @@ func ossSettingFromRequest(req OSSSettingRequest, current ossSettingValue) (ossS
 		}
 	}
 	current = normalizeOSSSetting(current)
+	if next.Provider == current.Provider && next.Delivery.CDNPrimaryKey == "" {
+		next.Delivery.CDNPrimaryKey = current.Delivery.CDNPrimaryKey
+	}
+	if next.Provider == current.Provider && next.Delivery.CDNBackupKey == "" {
+		next.Delivery.CDNBackupKey = current.Delivery.CDNBackupKey
+	}
+	if next.Delivery.CDNAuthMode == "aliyun_a" && (next.CDNBaseURL == "" || next.Delivery.CDNPrimaryKey == "") {
+		return next, BadAuthRequest("阿里云 CDN A 方式需要加速域名和主 KEY")
+	}
+	if next.Delivery.CDNAuthMode == "aliyun_a" && (!validAliyunCDNKey(next.Delivery.CDNPrimaryKey) || (next.Delivery.CDNBackupKey != "" && !validAliyunCDNKey(next.Delivery.CDNBackupKey))) {
+		return next, BadAuthRequest("阿里云 CDN KEY 须为 6–128 位英文字母或数字")
+	}
+	if next.Delivery.CDNAuthMode == storage.CDNAuthVolcengineA && (next.CDNBaseURL == "" || next.Delivery.CDNPrimaryKey == "") {
+		return next, BadAuthRequest("火山引擎 CDN A 类型鉴权需要加速域名和主 KEY")
+	}
+	if next.Delivery.CDNAuthMode == storage.CDNAuthVolcengineA && (!storage.ValidVolcengineCDNKey(next.Delivery.CDNPrimaryKey) || (next.Delivery.CDNBackupKey != "" && !storage.ValidVolcengineCDNKey(next.Delivery.CDNBackupKey))) {
+		return next, BadAuthRequest("火山引擎 CDN KEY 须为 6–120 位可见 ASCII 字符（不含空格）")
+	}
 	// 同一云厂商修改存储位置时，留空仍表示保留现有密钥；切换厂商时不能复用。
 	if next.AccessKeySecret == "" && next.Provider == current.Provider {
 		next.AccessKeySecret = current.AccessKeySecret
@@ -657,7 +762,7 @@ func ossSettingFromRequest(req OSSSettingRequest, current ossSettingValue) (ossS
 			}
 		}
 		var endpointErr error
-		if next.Provider == s3Provider || next.Provider == volcengineTOSProvider {
+		if next.Provider == s3Provider || next.Provider == volcengineProvider {
 			_, endpointErr = validateStorageEndpoint(next.Endpoint)
 		} else {
 			_, endpointErr = ValidateOutboundURL(next.Endpoint)
@@ -681,6 +786,22 @@ func ossSettingFromRequest(req OSSSettingRequest, current ossSettingValue) (ossS
 		}
 	}
 	return next, nil
+}
+
+func validAliyunCDNKey(value string) bool {
+	if len(value) < 6 || len(value) > 128 {
+		return false
+	}
+	for _, c := range value {
+		if c < '0' || c > '9' {
+			if c < 'A' || c > 'Z' {
+				if c < 'a' || c > 'z' {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 func archiveOSSProviderCredentials(next ossSettingValue, current ossSettingValue) ossSettingValue {
@@ -717,8 +838,14 @@ func (s *Service) publicOSSSetting(setting *model.SystemSetting, value ossSettin
 		StorageLocationID:  value.StorageLocationID,
 		AllowUserS3:        value.AllowUserS3,
 		CDNAuthMode:        value.Delivery.CDNAuthMode,
+		HasCDNPrimaryKey:   value.Delivery.CDNPrimaryKey != "",
+		HasCDNBackupKey:    value.Delivery.CDNBackupKey != "",
+		CDNURLTTLSeconds:   value.Delivery.CDNURLTTLSeconds,
+		CDNSignParam:       value.Delivery.CDNSignParam,
+		CDNAuthAlgorithm:   value.Delivery.CDNAuthAlgorithm,
 		RequireCDN:         value.Delivery.RequireCDN,
 		AllowPrivateProxy:  value.Delivery.AllowPrivateProxy,
+		PrivateMediaProxy:  value.Delivery.PrivateMediaProxy,
 	}
 	if setting != nil {
 		result.UpdatedBy = setting.UpdatedBy
@@ -731,7 +858,7 @@ func (s *Service) publicOSSSetting(setting *model.SystemSetting, value ossSettin
 	return result, nil
 }
 
-func (s *Service) publicUserOSSSetting(setting *model.UserOSSSetting, value ossSettingValue, ownerID string, allowUserS3 bool) (PublicOSSSetting, error) {
+func (s *Service) publicUserOSSSetting(setting *model.UserOSSSetting, value ossSettingValue, ownerID string, allowUserOSS bool) (PublicOSSSetting, error) {
 	result := PublicOSSSetting{
 		Enabled:            value.Enabled,
 		Provider:           value.Provider,
@@ -747,12 +874,18 @@ func (s *Service) publicUserOSSSetting(setting *model.UserOSSSetting, value ossS
 		PathStyle:          value.PathStyle,
 		HasSessionToken:    value.SessionToken != "",
 		StorageLocationID:  value.StorageLocationID,
-		AllowUserS3:        allowUserS3,
+		AllowUserS3:        allowUserOSS,
 		CDNAuthMode:        value.Delivery.CDNAuthMode,
+		HasCDNPrimaryKey:   value.Delivery.CDNPrimaryKey != "",
+		HasCDNBackupKey:    value.Delivery.CDNBackupKey != "",
+		CDNURLTTLSeconds:   value.Delivery.CDNURLTTLSeconds,
+		CDNSignParam:       value.Delivery.CDNSignParam,
+		CDNAuthAlgorithm:   value.Delivery.CDNAuthAlgorithm,
 		RequireCDN:         value.Delivery.RequireCDN,
 		AllowPrivateProxy:  value.Delivery.AllowPrivateProxy,
+		PrivateMediaProxy:  value.Delivery.PrivateMediaProxy,
 	}
-	if value.Provider == s3Provider && !allowUserS3 {
+	if !allowUserOSS {
 		result.Enabled = false
 	}
 	if setting != nil {
@@ -774,7 +907,12 @@ func storageLocationDigest(value ossSettingValue) string {
 }
 
 func storageTestDigest(value ossSettingValue) string {
-	payload := strings.Join([]string{storageLocationDigest(value), value.AccessKeyID, value.AccessKeySecret, value.SessionToken}, "\x00")
+	fields := []string{storageLocationDigest(value), value.AccessKeyID, value.AccessKeySecret, value.SessionToken, value.CDNBaseURL, value.Delivery.CDNAuthMode, value.Delivery.CDNPrimaryKey, strconv.Itoa(value.Delivery.CDNURLTTLSeconds)}
+	if value.Delivery.CDNAuthMode == storage.CDNAuthVolcengineA {
+		// 仅火山引擎 A 类型追加字段，已有阿里云/其他配置的测试摘要保持不变。
+		fields = append(fields, value.Delivery.CDNSignParam, value.Delivery.CDNAuthAlgorithm, value.Delivery.CDNBackupKey)
+	}
+	payload := strings.Join(fields, "\x00")
 	sum := sha256.Sum256([]byte(payload))
 	return hex.EncodeToString(sum[:])
 }

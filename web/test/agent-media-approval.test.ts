@@ -1,17 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import {
-    AGENT_APPROVAL_SUPERSEDED_BY_NODE,
-    agentApprovalMatchesSettings,
-    agentApprovalModel,
-    agentApprovalModelSelection,
-    agentApprovalTargetGenerating,
-    agentImageApproval,
-    agentMediaApprovalTargetNodeId,
-    agentMediaSettings,
-    agentVideoApproval,
-} from "../src/lib/canvas/agent-media-approval";
+import { AGENT_APPROVAL_SUPERSEDED_BY_NODE, agentApprovalMatchesSettings, agentApprovalModel, agentApprovalModelSelection, agentApprovalTargetGenerating, agentImageApproval, agentImageApprovalExtraParameters, agentImageApprovalRequirements, agentImageApprovalSizeSelection, agentMediaApprovalTargetNodeId, agentMediaSettings, agentVideoApproval } from "../src/lib/canvas/agent-media-approval";
+import { agentEditableMediaSettings } from "../src/lib/canvas/agent-media-settings";
+import { requestCreditCost } from "../src/lib/model-pricing";
+import { defaultModelCapabilityConfig } from "../src/lib/model-capabilities";
 import type { CanvasNodeData } from "../src/types/canvas";
-import { createModelChannel, defaultConfig, encodeChannelModel } from "../src/stores/use-config-store";
+import { createModelChannel, defaultConfig, encodeChannelModel, normalizeConfigSnapshot } from "../src/stores/use-config-store";
 
 describe("image generation approval settings", () => {
     const args = { mode: "image", prompt: "保持参考图产品外观", size: "1024x1024", quality: "high", channelId: "platform", channelModelKey: "gpt-image-2", referenceNodeIds: ["product"] };
@@ -30,7 +23,47 @@ describe("image generation approval settings", () => {
     it("does not treat another tab's different approval settings as a successful retry", () => {
         expect(agentApprovalMatchesSettings(args, args)).toBe(true);
         expect(agentApprovalMatchesSettings(args, { ...args, quality: "low" })).toBe(false);
+        expect(agentApprovalMatchesSettings({ ...args, imageResolution: "2k" }, { ...args, imageResolution: "4k" })).toBe(false);
         expect(agentApprovalMatchesSettings(args, { logicalModelId: "other", size: args.size, quality: args.quality })).toBe(false);
+    });
+    it("updates pixel size and resolution together and prices the selected tier", () => {
+        const cost = {
+            model: "gpt-image-2", capability: "image" as const, pricePolicy: "channel" as const, billingMode: "fixed_request" as const,
+            unitPriceMicrocredits: 80_000, priceConfigured: true,
+            capabilityConfig: { ...defaultModelCapabilityConfig(), image: {
+                ...defaultModelCapabilityConfig().image!,
+                parameters: [{ name: "imageResolution", label: "分辨率", type: "string", values: ["1k", "2k", "4k"], default: "1k", pricing: true }],
+            } },
+            logicalPriceTiers: [["1k", 80_000], ["2k", 160_000], ["4k", 300_000]].map(([resolution, microcredits]) => ({
+                selector: { imageResolution: String(resolution) }, resolution: "*", videoSeconds: 0, billingMode: "fixed_request" as const,
+                unitPriceMicrocredits: Number(microcredits), inputTokenPriceMicrocredits: 0, outputTokenPriceMicrocredits: 0, cachedTokenPriceMicrocredits: 0,
+            })),
+        };
+        const model = "platform::gpt-image-2";
+        const config = normalizeConfigSnapshot({ config: { ...defaultConfig, imageModel: model, channels: [createModelChannel({ id: "platform", scope: "system", models: [cost.model], modelCosts: [cost] })] } }).config;
+        const initial = { channelId: "platform", channelModelKey: cost.model, size: "1824x1024", imageResolution: "1k", quality: "" };
+        for (const [resolution, size, price] of [["1k", "1824x1024", 0.08], ["2k", "2752x1536", 0.16], ["4k", "3840x2160", 0.3]] as const) {
+            const selected = agentImageApprovalSizeSelection(initial, size, undefined, resolution);
+            expect(selected).toMatchObject({ size, imageResolution: resolution });
+            const requirements = agentImageApprovalRequirements(selected, 0);
+            expect(requirements.options).toMatchObject({ size, imageResolution: resolution });
+            expect(requestCreditCost({ channelMode: "remote", modelCosts: config.channels[0].modelCosts, model: cost.model, modelValue: model, capability: "image", config, requirements, count: 1 })).toBe(price);
+        }
+    });
+    it("removes stale host controls from nested image parameters before approval", () => {
+        const previous = { size: "1824x1024", imageResolution: "1k", quality: "", imageParameters: '{"size":"1024x1024","imageResolution":"1k","count":1,"outputFormat":"png"}' };
+        const next = agentImageApprovalSizeSelection(previous, "2752x1536", undefined, "2k");
+        expect(next).toMatchObject({ size: "2752x1536", imageResolution: "2k" });
+        expect(JSON.parse(next.imageParameters!)).toEqual({ outputFormat: "png" });
+        expect(agentImageApprovalExtraParameters('{"size":"1024x1024","imageResolution":"1k","count":1}')).toBeUndefined();
+    });
+    it("does not send prompt or canvas references when image resolution changes", () => {
+        const initial = agentImageApproval({ toolName: "generate_media", arguments: { ...args, imageResolution: "1k" } })!;
+        const selected = agentImageApprovalSizeSelection(initial, "2752x1536", undefined, "2k");
+        expect(selected).toMatchObject({ size: "2752x1536", imageResolution: "2k" });
+        expect(JSON.stringify(selected)).not.toContain('"prompt"');
+        expect(JSON.stringify(selected)).not.toContain('"referenceNodeIds"');
+        expect(JSON.stringify(agentEditableMediaSettings(initial))).not.toContain('"prompt"');
     });
     it("switches between logical and channel models without retaining the previous selector", () => {
         const cost = { model: "gpt-image-2", capability: "image" as const, billingMode: "fixed_request" as const, unitPriceMicrocredits: 1, priceConfigured: true };
@@ -62,6 +95,13 @@ describe("video generation approval settings", () => {
         expect(approval?.durationSeconds).toBe(8);
         expect(approval?.videoGenerateAudio).toBe(true);
         expect(approval?.referenceNodeIds).toEqual(["image"]);
+    });
+    it("keeps video options but excludes prompt and references from approval settings", () => {
+        const initial = agentVideoApproval({ toolName: "generate_media", arguments: { mode: "video", prompt: "镜头运动", size: "9:16", quality: "720p", durationSeconds: 8, videoGenerateAudio: true, channelId: "platform", channelModelKey: "seedance-test", referenceNodeIds: ["image"] } })!;
+        const selected = agentEditableMediaSettings(initial);
+        expect(selected).toMatchObject({ size: "9:16", durationSeconds: 8, videoGenerateAudio: true });
+        expect(JSON.stringify(selected)).not.toContain('"prompt"');
+        expect(JSON.stringify(selected)).not.toContain('"referenceNodeIds"');
     });
 });
 

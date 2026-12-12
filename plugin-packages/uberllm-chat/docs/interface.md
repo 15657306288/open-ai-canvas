@@ -5,7 +5,7 @@
 - 插件 ID：`uberllm-chat`。
 - Provider ID：`uberllm-chat`。
 - 能力：`text`。
-- 默认 Base URL：`https://api.uberllm.dev`。
+- 默认 Base URL：`https://api.uberllm-dev.relay.example.invalid`。
 - 鉴权驱动：`bearer`。
 - 创建：`POST /v1/chat/completions`。
 - Agent：`POST /v1/chat/completions`。
@@ -143,7 +143,7 @@
           "creation",
           "agent"
         ],
-        "baseUrl": "https://api.uberllm.dev",
+        "baseUrl": "https://api.uberllm-dev.relay.example.invalid",
         "requiresPublicMediaUrls": false,
         "auth": {
           "type": "bearer",

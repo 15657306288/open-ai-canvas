@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
-import { BookOpenCheck, FileText, Image as ImageIcon, Music2, Pencil, Video } from "lucide-react";
+import { useContext, useEffect, useMemo, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { BookOpenCheck, CopyCheck, FileText, Image as ImageIcon, Music2, Pencil, ShoppingBag, Video } from "lucide-react";
 
 import type { CanvasNodeRenderLOD } from "@/lib/canvas/canvas-node-lod";
 import { CachedResourceImage } from "@/components/cached-resource-image";
@@ -27,6 +27,7 @@ import { ArtCritiqueNodeContent } from "./nodes/ai-art-critique-node";
 import { MediaConversionNodeContent } from "./nodes/media-conversion-node";
 import { MEDIA_CONVERSION_NODE_TYPE } from "@/lib/media-conversion/contracts";
 import { AudioNodeContent, EmptyImageContent, ImageNodeContent, VideoNodeContent } from "./canvas-node-media-content";
+import { CanvasCommerceContext } from "./canvas-commerce-context";
 import { ErrorContent, LoadingContent, UnknownNodeContent } from "./canvas-node-status-content";
 
 export type CanvasNodeContentProps = {
@@ -85,15 +86,29 @@ export function canvasNodeRendersStatusContent(node: CanvasNodeData, options: { 
 }
 
 export function CanvasNodeContent(props: CanvasNodeContentProps) {
+    const commerceKind = props.node.metadata?.pluginData?.kind;
+    if (commerceKind === "ecommerce-agent" || commerceKind === "ecommerce-clone") return <CommerceNodeContent node={props.node} theme={props.theme} />;
     if (props.node.metadata?.fileUpload) return <CanvasFileUploadContent node={props.node} theme={props.theme} reduceMotion={props.disableMediaEffects} />;
     // Preserve the decoded image across LOD changes; only its surrounding
     // controls and batch previews become lighter in overview mode.
     if (props.node.type === CanvasNodeType.Image && props.renderLOD !== "full" && (props.node.metadata?.content || props.node.metadata?.storageKey)) {
         return <ImageNodeContent {...props} />;
     }
+    if (props.node.type === CanvasNodeType.Video && (props.node.metadata?.content || props.node.metadata?.storageKey)) {
+        return <VideoNodeContent {...props} mediaActive={props.renderLOD === "full" && props.mediaActive} />;
+    }
     if (props.renderLOD === "shell") return <CanvasNodeShellContent node={props.node} theme={props.theme} />;
     if (props.renderLOD === "preview") return <CanvasNodePreviewContent node={props.node} theme={props.theme} />;
-    const hasCustomContent = canvasNodeUsesCustomContent(props.node, props.isEditingContent);
+    const hasCustomContent =
+        props.node.type === CanvasNodeType.Config ||
+        props.node.type === CanvasNodeType.Script ||
+        props.node.type === CanvasNodeType.BatchTable ||
+        props.node.type === CanvasNodeType.ProductDetail ||
+        props.node.type === CanvasNodeType.ProductReplica ||
+        Boolean(props.node.metadata?.previsSceneId) ||
+        (props.node.metadata?.workflowKind === "character" && Boolean(props.node.metadata.characterAssetId)) ||
+        (props.node.metadata?.workflowKind === "story_input" && !props.isEditingContent) ||
+        (props.node.metadata?.workflowKind === "styleboard" && !props.node.metadata.content);
     if (hasCustomContent && props.renderNodeContent) return props.renderNodeContent(props.node);
     if (props.node.type === ART_CRITIQUE_NODE_TYPE) return <ArtCritiqueNodeContent node={props.node} />;
     if (props.node.type === MEDIA_CONVERSION_NODE_TYPE) return <MediaConversionNodeContent node={props.node} theme={props.theme} />;
@@ -105,6 +120,19 @@ export function CanvasNodeContent(props: CanvasNodeContentProps) {
     if (pluginDefinition) return <PluginCanvasNodeContent {...props} renderer={pluginDefinition.renderer} schema={pluginDefinition.schema} />;
     const Renderer = nodeContentRenderers[props.node.type];
     return Renderer ? <Renderer {...props} /> : <UnknownNodeContent theme={props.theme} />;
+}
+
+function CommerceNodeContent({ node, theme }: { node: CanvasNodeData; theme: CanvasTheme }) {
+    const commerce = useContext(CanvasCommerceContext);
+    if (commerce?.activeNodeId === node.id) return commerce.renderExpanded(node);
+    const clone = node.metadata?.pluginData?.kind === "ecommerce-clone";
+    const draft = node.metadata?.pluginData?.draft as { productName?: string; count?: number; imageType?: string } | undefined;
+    const Icon = clone ? CopyCheck : ShoppingBag;
+    return <div className="flex size-full flex-col justify-between gap-3 px-5 pb-5 pt-10" style={{ color: theme.node.text }}>
+        <div className="flex items-center gap-3"><span className="grid size-10 shrink-0 place-items-center rounded-xl border" style={{ borderColor: theme.node.stroke, background: theme.node.panel }}><Icon className="size-5" /></span><div className="min-w-0"><strong className="block truncate text-sm">{clone ? "一键复刻" : "电商 Agent"}</strong><span className="text-xs opacity-60">连接商品图后打开节点配置</span></div></div>
+        <p className="m-0 line-clamp-2 text-xs leading-5 opacity-75">{draft?.productName ? `${draft.productName} · ${clone ? "版式逐张复刻" : "AI 商品策划与批量生图"}` : clone ? "商品图与版式模板共同输入，每张模板对应一张结果。" : "按平台、图片类型和真实商品资料策划可编辑的视觉方案。"}</p>
+        <div className="flex items-center justify-between border-t pt-3 text-[11px] opacity-65" style={{ borderColor: theme.node.stroke }}><span>{draft?.count ? `${draft.count} 张计划` : "待配置"}</span><span>点击配置 · 拖动移动</span></div>
+    </div>;
 }
 
 function CanvasNodeShellContent({ node, theme }: { node: CanvasNodeData; theme: CanvasTheme }) {
@@ -289,13 +317,13 @@ function TextContent({ node, theme, isEditingContent, contentReadOnly, textareaR
                 <MarkdownTextPreview node={node} theme={theme} />
             ) : richTextHTML ? (
                 <div
-                    className="thin-scrollbar block h-full w-full select-text overflow-y-auto break-words bg-transparent px-4 pb-4 font-mono [&_a]:underline [&_blockquote]:my-2 [&_blockquote]:rounded-md [&_blockquote]:bg-foreground/5 [&_blockquote]:px-3 [&_blockquote]:py-2 [&_blockquote]:opacity-70 [&_code]:rounded [&_code]:bg-black/6 [&_code]:px-1 dark:[&_code]:bg-white/8 [&_h1]:my-2 [&_h1]:text-[1.55em] [&_h1]:font-semibold [&_h2]:my-2 [&_h2]:text-[1.3em] [&_h2]:font-semibold [&_h3]:my-2 [&_h3]:text-[1.12em] [&_h3]:font-semibold [&_hr]:my-3 [&_li]:my-0.5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1 [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-black/90 [&_pre]:p-2 [&_pre]:text-white [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5"
+                    className="thin-scrollbar block h-full w-full touch-none select-text overflow-y-auto break-words bg-transparent px-4 pb-4 font-mono [&_a]:underline [&_blockquote]:my-2 [&_blockquote]:rounded-md [&_blockquote]:bg-foreground/5 [&_blockquote]:px-3 [&_blockquote]:py-2 [&_blockquote]:opacity-70 [&_code]:rounded [&_code]:bg-black/6 [&_code]:px-1 dark:[&_code]:bg-white/8 [&_h1]:my-2 [&_h1]:text-[1.55em] [&_h1]:font-semibold [&_h2]:my-2 [&_h2]:text-[1.3em] [&_h2]:font-semibold [&_h3]:my-2 [&_h3]:text-[1.12em] [&_h3]:font-semibold [&_hr]:my-3 [&_li]:my-0.5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1 [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-black/90 [&_pre]:p-2 [&_pre]:text-white [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5"
                     style={textStyle}
                     onWheel={(event) => event.stopPropagation()}
                     dangerouslySetInnerHTML={{ __html: richTextHTML }}
                 />
             ) : (
-                <div className="thin-scrollbar block h-full w-full select-text overflow-y-auto whitespace-pre-wrap break-words bg-transparent px-4 pb-4 pt-0 font-mono" style={textStyle} onWheel={(event) => event.stopPropagation()}>
+                <div className="thin-scrollbar block h-full w-full touch-none select-text overflow-y-auto whitespace-pre-wrap break-words bg-transparent px-4 pb-4 pt-0 font-mono" style={textStyle} onWheel={(event) => event.stopPropagation()}>
                     {textContent || <span style={{ color: theme.node.placeholder }}>双击编辑文字</span>}
                 </div>
             )}

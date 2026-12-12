@@ -189,7 +189,10 @@ type Skill struct {
 	IsPrivate         bool       `json:"isPrivate" gorm:"index"`
 	MarkdownURL       string     `json:"markdownUrl" gorm:"size:500"`
 	ShowcaseMediaJSON string     `json:"-" gorm:"type:text"`
-	ExtraInfo         string     `json:"extraInfo" gorm:"type:text"`
+	DisplayCoverURL    string    `json:"displayCoverUrl" gorm:"size:2000"`
+	DisplayTagline     string    `json:"displayTagline" gorm:"size:100"`
+	DisplayCoverSource string    `json:"displayCoverSource" gorm:"size:300"`
+	ExtraInfo        string     `json:"extraInfo" gorm:"type:text"`
 	InitialLikeCount  int64      `json:"initialLikeCount"`
 	InitialAddedCount int64      `json:"initialAddedCount"`
 	// AdminInfoEditedAt / AdminContentEditedAt 记录管理员最近一次修改基本信息 / 文件内容的时间（Schema 83）。

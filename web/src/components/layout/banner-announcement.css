@@ -1,0 +1,288 @@
+.banner-announcement {
+    --banner-signal: var(--palette-banner-notice-signal);
+    --banner-action-space: 40px;
+    container-type: inline-size;
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+    color: white;
+    background-image:
+        linear-gradient(106deg, color-mix(in srgb, black 26%, transparent), color-mix(in srgb, black 13%, transparent) 50%, color-mix(in srgb, black 17%, transparent)),
+        linear-gradient(107deg, transparent 56%, color-mix(in srgb, var(--banner-signal) 8%, transparent));
+    box-shadow: inset 0 -1px color-mix(in srgb, white 15%, transparent);
+}
+
+.banner-announcement[data-banner-rotation] {
+    --banner-action-space: 120px;
+}
+
+.banner-announcement[data-banner-type="activity"] {
+    --banner-signal: var(--palette-banner-activity-signal);
+}
+.banner-announcement[data-banner-type="update"] {
+    --banner-signal: var(--palette-banner-update-signal);
+}
+.banner-announcement[data-banner-type="warning"] {
+    --banner-signal: var(--palette-banner-warning-signal);
+}
+
+.banner-announcement-inner {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(var(--banner-action-space), 1fr) minmax(0, max-content) minmax(var(--banner-action-space), 1fr);
+    align-items: center;
+    gap: 8px;
+    min-height: 56px;
+    padding: 4px 12px;
+}
+
+.banner-announcement-main {
+    grid-column: 2;
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    color: inherit;
+    text-decoration: none;
+    border-radius: 6px;
+}
+
+.banner-announcement-actions {
+    grid-column: 3;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+}
+
+.banner-announcement-content {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+    align-items: center;
+    gap: 14px;
+}
+
+.banner-announcement-category {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    gap: 9px;
+    padding-inline-end: 14px;
+    border-inline-end: 1px solid color-mix(in srgb, white 24%, transparent);
+    font-size: var(--fs-label);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.banner-announcement-icon {
+    display: grid;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    place-items: center;
+    overflow: hidden;
+    border: 1px solid color-mix(in srgb, var(--banner-signal) 28%, transparent);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--banner-signal) 12%, transparent);
+    color: var(--banner-signal);
+}
+
+.banner-announcement-icon svg {
+    width: 17px;
+    height: 17px;
+}
+
+.banner-announcement-title {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.banner-announcement-details,
+.banner-announcement-control {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 32px;
+    padding-inline: 8px;
+    border-radius: 6px;
+    color: inherit;
+    font-size: var(--fs-label);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.banner-announcement-details {
+    min-height: 26px;
+    background: color-mix(in srgb, white 13%, transparent);
+}
+
+.banner-announcement-control {
+    min-width: 36px;
+    min-height: 36px;
+    font-variant-numeric: tabular-nums;
+}
+
+.banner-announcement-control svg,
+.banner-announcement-details svg {
+    width: 14px;
+    height: 14px;
+}
+
+a.banner-announcement-main:hover .banner-announcement-details,
+button.banner-announcement-control:hover {
+    background: color-mix(in srgb, white 23%, transparent);
+}
+
+.banner-announcement :is(a, button):focus-visible {
+    outline: 2px solid var(--banner-signal);
+    outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .banner-announcement-content {
+        animation: banner-notice-enter 550ms cubic-bezier(0.2, 0.7, 0.25, 1) both;
+    }
+    .banner-announcement-icon svg {
+        animation: banner-notice-signal 640ms cubic-bezier(0.2, 0.7, 0.25, 1) both;
+    }
+    [data-banner-type="activity"] .banner-announcement-icon svg {
+        animation-name: banner-activity-signal;
+    }
+    [data-banner-type="update"] .banner-announcement-icon svg {
+        animation-name: banner-update-signal;
+    }
+    [data-banner-type="warning"] .banner-announcement-icon svg {
+        animation-name: banner-warning-signal;
+    }
+}
+
+@keyframes banner-notice-enter {
+    from {
+        opacity: 0.62;
+        transform: translateY(7px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes banner-notice-signal {
+    from {
+        transform: rotate(-18deg) scale(0.86);
+    }
+    55% {
+        transform: rotate(6deg) scale(1.12);
+    }
+    to {
+        transform: rotate(0) scale(1);
+    }
+}
+
+@keyframes banner-activity-signal {
+    from {
+        transform: scale(0.65);
+    }
+    58% {
+        transform: scale(1.24);
+    }
+    to {
+        transform: scale(1);
+    }
+}
+
+@keyframes banner-update-signal {
+    from {
+        opacity: 0;
+        transform: translate(-6px, 6px);
+    }
+    63% {
+        opacity: 1;
+        transform: translate(2px, -2px);
+    }
+    to {
+        transform: translate(0);
+    }
+}
+
+@keyframes banner-warning-signal {
+    from {
+        transform: scale(0.86);
+    }
+    48% {
+        transform: scale(1.17);
+    }
+    to {
+        transform: scale(1);
+    }
+}
+
+@container (max-width: 900px) {
+    .banner-announcement-title {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+}
+
+@container (max-width: 560px) {
+    .banner-announcement-inner {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 3px;
+        min-height: 54px;
+        padding-inline: 6px;
+    }
+    .banner-announcement-main {
+        grid-column: 1;
+    }
+    .banner-announcement-actions {
+        grid-column: 2;
+        gap: 0;
+    }
+    .banner-announcement-content {
+        gap: 6px;
+    }
+    .banner-announcement-category {
+        flex-direction: column;
+        gap: 1px;
+        padding-inline: 3px 6px;
+        font-size: var(--fs-micro);
+    }
+    .banner-announcement-icon {
+        width: 21px;
+        height: 21px;
+        border-radius: 5px;
+    }
+    .banner-announcement-icon svg {
+        width: 12px;
+        height: 12px;
+    }
+    .banner-announcement-title {
+        font-size: 15px;
+    }
+    .banner-announcement[data-banner-rotation] .banner-announcement-title {
+        font-size: 14px;
+    }
+    .banner-announcement-control {
+        min-width: 32px;
+        min-height: 40px;
+        padding-inline: 5px;
+    }
+    .banner-announcement-control span,
+    .banner-announcement-details span {
+        display: none;
+    }
+    .banner-announcement-details {
+        padding-inline: 5px;
+    }
+}

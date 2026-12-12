@@ -35,6 +35,39 @@ func TestTaskForOutputRedactsRoutingAndSecrets(t *testing.T) {
 	}
 }
 
+func TestPublicTaskInputRetainsOnlySafeReferenceIdentities(t *testing.T) {
+	raw := `{"mode":"image","config":{"size":"1:1","imageResolution":"1k","count":1,"apiKey":"secret","baseUrl":"https://private.example"},"referenceImages":[{"storageKey":"resource:reference-1","name":"private name","url":"https://private.example/signed?token=secret","width":1024,"height":1024}],"referenceVideos":[{"resourceId":"video-1","role":"first_frame"}],"mask":{"storageKey":"resource:mask-1","dataUrl":"data:image/png;base64,secret"}}`
+	var output map[string]any
+	if err := json.Unmarshal([]byte(publicTaskInputJSON(raw)), &output); err != nil {
+		t.Fatal(err)
+	}
+	config := output["config"].(map[string]any)
+	if config["size"] != "1:1" || config["count"] != float64(1) || config["apiKey"] != nil || config["baseUrl"] != nil {
+		t.Fatalf("unsafe or missing display config: %#v", config)
+	}
+	images := output["referenceImages"].([]any)
+	if len(images) != 1 || images[0].(map[string]any)["resourceId"] != "reference-1" {
+		t.Fatalf("reference identity missing: %#v", images)
+	}
+	if images[0].(map[string]any)["name"] != nil || images[0].(map[string]any)["url"] != nil {
+		t.Fatalf("sensitive reference metadata leaked: %#v", images)
+	}
+	if output["mask"].(map[string]any)["resourceId"] != "mask-1" {
+		t.Fatalf("mask identity missing: %#v", output["mask"])
+	}
+}
+
+func TestFailedTaskSummaryShowsSafeReasonAfterRefresh(t *testing.T) {
+	failed := taskSummaryForOutput(model.Task{ID: "failed-image", Type: "canvas_image", Status: model.TaskStatusFailed, Error: "模型服务暂时不可用（HTTP 500）；上游：当前服务暂不可用，请稍后重试"})
+	if failed.Error == "" || failed.ErrorCode != "" {
+		t.Fatalf("failed task summary lost provider reason: %+v", failed)
+	}
+	succeeded := taskSummaryForOutput(model.Task{ID: "succeeded-video", Type: "canvas_video", Status: model.TaskStatusSucceeded})
+	if succeeded.Error != "" {
+		t.Fatalf("successful task has failure reason: %+v", succeeded)
+	}
+}
+
 func TestTaskForOutputRedactsHistoricalFailure(t *testing.T) {
 	task := model.Task{Error: `模型服务暂时不可用（HTTP 503）；上游：{"error":{"code":"model_not_found","message":"request id abc at https://private.example/task_abc123"}}`, ProviderCancelError: "取消失败 task_abc123"}
 	output := taskForOutput(task)

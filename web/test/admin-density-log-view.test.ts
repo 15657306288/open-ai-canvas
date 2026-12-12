@@ -24,6 +24,9 @@ test("供应商进行中与失败状态优先于 HTTP 成功，失败不会变�
     }
     expect(logStatus({ status: "failed", providerStatus: "running" }).tone).toBe("error");
     expect(logStatus({ status: "succeeded" }).tone).toBe("success");
+    expect(logStatus({ status: "succeeded", providerStatus: "queued", taskStatus: "succeeded" }).tone).toBe("success");
+    expect(logStatus({ status: "succeeded", providerStatus: "queued", taskStatus: "failed" }).tone).toBe("error");
+    expect(logStatus({ status: "succeeded", providerStatus: "succeeded", taskStatus: "running" }).tone).toBe("warning");
 });
 
 test("账务视图区分不计费、未扣积分、预授权与真实结算", () => {

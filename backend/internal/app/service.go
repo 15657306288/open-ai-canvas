@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -31,7 +32,9 @@ import (
 
 type Service struct {
 	repo                     *repository.Repository
+	creditClock              func() time.Time
 	dataDir                  string
+	profileAvatarModerator   func(context.Context, []byte) (auth.ProfileAvatarDecision, error)
 	cancelMu                 sync.Mutex
 	registrationMu           sync.Mutex
 	emailCodeMu              sync.Mutex
@@ -90,6 +93,7 @@ type Service struct {
 	canvas                   *canvas.Service
 	canvasRealtime           *canvas.RealtimeHub
 	workbench                *workbench.Service
+	thumbnails               thumbnailQueue
 	videoLinkParserOnce      sync.Once
 	videoLinkParserSvc       *videoparser.Service // 参考视频多平台链接解析，首次使用时按环境变量初始化；测试可预先注入
 	poseLibrary              *poselibrary.Service
@@ -122,46 +126,51 @@ type Service struct {
 	modelAvailabilityAt      time.Time
 	adminModelHealthMu       sync.Mutex
 	adminModelHealthCache    *AdminChannelModelHealthReport
+	creditPolicyMu           sync.RWMutex
+	creditPolicyCache        *CreditPolicy
+	creditPolicyAt           time.Time
 	// dramaTaskHook 只在测试中替换短剧调度的任务提交，生产路径始终走 CreateTask 准入。
 	dramaTailFrameHook func(userID, resourceID string, contentDurationMs int64) (string, error)
 	dramaTaskHook      func(userID string, req CreateTaskRequest, timeline *renderProject) (*model.Task, error)
 	// dramaTails 跟踪调度循环之外的尾帧抽取；dramaBackgroundRunner 为空时用后台 worker，测试替换为同步执行。
 	dramaTails            dramaTailWorker
 	dramaBackgroundRunner func(fn func()) bool
-	thumbnailQueueOnce    sync.Once
-	thumbnailQueue        chan string
-	thumbnailQueued       sync.Map
 }
 
 const taskWorkerConcurrency = 3
 const taskLogPayloadLimit = 4000
 
 type CreateTaskRequest struct {
-	creationPrepare *creationTaskPreparation
-	admission       *taskAdmission
-	workbenchKind   string
+	creationPrepare       *creationTaskPreparation
+	admission             *taskAdmission
+	workbenchKind         string
+	submissionFingerprint string
 	// callerHoldsStorageMu 只给已经持有 Service.storageMu 的内部调用设置。
 	// 文件容量检查不能再锁一次，否则审批改参数会自锁。
 	callerHoldsStorageMu  bool
 	ProjectID             string         `json:"projectId"`
+	ClientSubmissionID    string         `json:"clientSubmissionId,omitempty"`
 	Type                  string         `json:"type"`
 	Operation             string         `json:"operation"`
 	Prompt                string         `json:"prompt"`
 	Provider              string         `json:"provider"`
 	Model                 string         `json:"model"`
 	LogicalModelID        string         `json:"logicalModelId"`
-	MaxChargeMicrocredits *int64         `json:"maxChargeMicrocredits,omitempty"`
-	IdempotencyKey        string         `json:"idempotencyKey,omitempty"`
 	Input                 map[string]any `json:"input"`
 	TraceID               string         `json:"-"`
 	RequestID             string         `json:"-"`
+	MaxChargeMicrocredits *int64         `json:"maxChargeMicrocredits,omitempty"`
+	IdempotencyKey        string         `json:"idempotencyKey,omitempty"`
 }
 
 type TaskListOptions struct {
-	Limit         int
-	ProjectID     string
-	ActiveOnly    bool
-	WorkbenchKind string
+	Limit          int
+	ProjectID      string
+	ActiveOnly     bool
+	WorkbenchKind  string
+	Cursor         string
+	ConversationID string
+	MessageID      string
 }
 
 func New(repo *repository.Repository, dataDir string) *Service {
@@ -179,7 +188,7 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 			paymentRegistry = dynamic
 		}
 	}
-	service := &Service{repo: repo, dataDir: dataDir, activeStorageTests: make(map[string]bool), activeCancels: make(map[string]context.CancelFunc), agentConflictStreak: make(map[string]int), agentSchedulerWake: make(chan struct{}, 1), taskDispatcherWake: make(chan struct{}, 1), piRunners: make(map[string]context.CancelFunc), coordinator: coordinator, runtimeErr: err, pluginRuntime: pluginRuntime, pluginRuntimeErr: pluginRuntimeErr, paymentRegistry: paymentRegistry, workerID: newID(), routeCatalogTTL: 30 * time.Second, routeCatalogMaxStale: 5 * time.Minute, routeHealthBlocked: make(map[string]time.Time), geminiCacheLocks: make(map[string]*geminiCacheKeyLock)}
+	service := &Service{repo: repo, dataDir: dataDir, profileAvatarModerator: auth.ModerateProfileAvatar, activeStorageTests: make(map[string]bool), activeCancels: make(map[string]context.CancelFunc), agentConflictStreak: make(map[string]int), agentSchedulerWake: make(chan struct{}, 1), taskDispatcherWake: make(chan struct{}, 1), piRunners: make(map[string]context.CancelFunc), coordinator: coordinator, runtimeErr: err, pluginRuntime: pluginRuntime, pluginRuntimeErr: pluginRuntimeErr, paymentRegistry: paymentRegistry, workerID: newID(), routeCatalogTTL: 30 * time.Second, routeCatalogMaxStale: 5 * time.Minute, routeHealthBlocked: make(map[string]time.Time), geminiCacheLocks: make(map[string]*geminiCacheKeyLock)}
 	service.taskBillingCoordinator = newTaskBillingCoordinator(service.repo)
 	service.taskTerminalCoordinator = newTaskTerminalCoordinator(service)
 	service.taskRouteExecutor = newTaskRouteExecutor(service)
@@ -189,6 +198,14 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 	service.tools = tools.New(service.repo)
 	service.prompts = prompts.New(service.repo, promptAdminGate{svc: service})
 	service.auth = auth.New(service.repo, authHost{svc: service}, nil)
+	service.auth.SetProfileModerationRecorder(service.repo.CreateProfileModeration)
+	if coordinator != nil && coordinator.HasRedis() && strings.EqualFold(strings.TrimSpace(os.Getenv("CANVAS_PHONE_AUTH_ENABLED")), "true") {
+		if verifier, verifierErr := auth.NewAliyunPhoneVerifierFromEnv(); verifierErr == nil {
+			service.auth.SetPhoneAuth(coordinator.Redis(), verifier)
+		} else {
+			slog.Warn("phone auth unavailable: Aliyun PNVS configuration is incomplete")
+		}
+	}
 	service.sms = service.newSMSDomain()
 	service.auth.SetSMSDelivery(service.sms)
 	service.canvas = canvas.New(service.repo, canvasHost{svc: service})
@@ -215,12 +232,15 @@ func (s *Service) StartWorker() {
 		return
 	}
 	s.taskWorker().start(ctx)
+	s.startEcommerceExecutionWorker()
+	s.startSmartRouteReconciliationWorker(ctx)
 	s.startResourceDeletionWorker(ctx)
 	s.startResourceOffloadWorker()
 	s.startResourceThumbnailWorker()
 	s.startSkillSyncWorker(ctx)
 	s.startEcommerceSkillSyncWorker(ctx)
 	s.startPaymentWorker(ctx)
+	s.startChannelModelCatalogWorker()
 	s.startBillingAutoRefundWorker()
 	s.startVideoReplicationCostRecovery(ctx)
 	s.startVideoReplicationSyncWorker()
@@ -293,7 +313,7 @@ func (s *Service) Tasks(userID string, limit int) ([]TaskSummary, error) {
 }
 
 func (s *Service) TasksWithOptions(userID string, options TaskListOptions) ([]TaskSummary, error) {
-	tasks, err := s.repo.TasksWithWorkbenchKind(userID, options.Limit, options.ProjectID, options.ActiveOnly, options.WorkbenchKind)
+	tasks, err := s.repo.TasksWithWorkbenchKind(userID, options.Limit, options.ProjectID, options.ActiveOnly, options.WorkbenchKind, repository.TaskRecoveryFilter{Cursor: options.Cursor, ConversationID: options.ConversationID, MessageID: options.MessageID})
 	if err != nil {
 		return nil, err
 	}
@@ -332,7 +352,70 @@ func (s *Service) Task(userID string, id string) (*model.Task, error) {
 		return nil, err
 	}
 	s.hydrateTaskProviderRequestID(task)
+	if task.BillingOrderID != "" {
+		if order, orderErr := s.repo.BillingOrder(task.BillingOrderID); orderErr == nil && order.UserID == userID && order.TaskID == task.ID {
+			amount := order.ReservedAmountMicrocredits
+			if order.Status == model.BillingStatusSettled {
+				amount = order.ActualAmountMicrocredits
+			} else if order.Status == model.BillingStatusRefunded {
+				amount = 0
+			}
+			task.Billing = &model.TaskBillingDetail{AmountMicrocredits: amount, Status: order.Status}
+		}
+	}
+	if task.SmartRouteActive {
+		if err := s.hydrateTaskRouteAttempts(task); err != nil {
+			return nil, err
+		}
+	}
 	return taskForOutput(*task), nil
+}
+
+func (s *Service) hydrateTaskRouteAttempts(task *model.Task) error {
+	attempts, err := s.repo.RouteAttempts(task.ID, task.RouteRun)
+	if err != nil {
+		return err
+	}
+	if len(attempts) == 0 {
+		return nil
+	}
+	channels, err := s.repo.HistoricalSystemChannelReferences()
+	if err != nil {
+		return err
+	}
+	channelNames := make(map[string]string, len(channels))
+	for _, channel := range channels {
+		channelNames[channel.ID] = channel.Name
+	}
+	modelIDs := make([]string, 0, len(attempts))
+	for _, attempt := range attempts {
+		modelIDs = append(modelIDs, attempt.ChannelModelID)
+	}
+	models, err := s.repo.ChannelModelsByIDs(modelIDs)
+	if err != nil {
+		return err
+	}
+	modelKeys := make(map[string]string, len(models))
+	for _, item := range models {
+		modelKey := item.ProviderModelKey
+		if modelKey == "" {
+			modelKey = item.ModelKey
+		}
+		modelKeys[item.ID] = modelKey
+	}
+	task.RouteAttemptCount = len(attempts)
+	task.AutoSwitchCount = len(attempts) - 1
+	task.RouteAttempts = make([]model.TaskRouteAttempt, 0, len(attempts))
+	previousFailure := ""
+	for _, attempt := range attempts {
+		item := model.TaskRouteAttempt{ID: attempt.ID, AttemptNumber: attempt.AttemptNumber, ChannelID: attempt.ChannelID, ChannelName: channelNames[attempt.ChannelID], ChannelModelID: attempt.ChannelModelID, ExecutionModelID: modelKeys[attempt.ChannelModelID], Status: attempt.Status, DispatchState: attempt.DispatchState, HTTPStatus: attempt.HTTPStatus, FailureCode: attempt.FailureCode, SwitchReason: previousFailure, StartedAt: attempt.StartedAt, CompletedAt: attempt.CompletedAt}
+		if attempt.CompletedAt != nil {
+			item.DurationMs = attempt.CompletedAt.Sub(attempt.StartedAt).Milliseconds()
+		}
+		task.RouteAttempts = append(task.RouteAttempts, item)
+		previousFailure = attempt.FailureCode
+	}
+	return nil
 }
 
 func (s *Service) hydrateTaskProviderRequestID(task *model.Task) {

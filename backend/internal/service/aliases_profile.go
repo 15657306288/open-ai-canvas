@@ -3,6 +3,7 @@ package service
 import "yingce/backend/internal/app"
 
 type UserProfile = app.UserProfile
+type AdminProfileModerationPage = app.AdminProfileModerationPage
 type ProfilePasswordRequest = app.ProfilePasswordRequest
 type ProfileEmailCodeRequest = app.ProfileEmailCodeRequest
 type ProfileEmailChangeRequest = app.ProfileEmailChangeRequest

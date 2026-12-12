@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
@@ -211,6 +212,61 @@ func TestTeamWalletBillingNeverChargesPersonalOrBeyondCap(t *testing.T) {
 	if err != nil || len(logs) != 0 {
 		t.Fatalf("team calls leaked into personal logs: %+v %v", logs, err)
 	}
+}
+
+func TestTeamWalletUncertainKeepsHoldAndPersonalBalance(t *testing.T) {
+	repo, _ := newTeamWalletTestRepo(t)
+	order := seedTeamBillingOrder(t, repo, 100)
+	for range 2 {
+		if err := repo.MarkBillingUncertain(order.ID, "waiting for usage"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stored, err := repo.BillingOrder(order.ID)
+	if err != nil || stored.Status != model.BillingStatusUncertain {
+		t.Fatalf("order=%+v err=%v", stored, err)
+	}
+	requireTeamBalance(t, repo, model.TeamMemberCreditAccountID("member-1"), 700, 100)
+	requireTeamBalance(t, repo, model.PersonalCreditAccountID("member"), 500, 0)
+	if err := repo.RefundBillingOrder(order.ID, "cancelled"); err != nil {
+		t.Fatal(err)
+	}
+	requireTeamBalance(t, repo, model.TeamMemberCreditAccountID("member-1"), 800, 0)
+}
+
+func TestTeamWalletSmartRouteReconciliationKeepsHoldUntilResolution(t *testing.T) {
+	repo, db := newTeamWalletTestRepo(t)
+	if err := db.AutoMigrate(&model.Task{}, &model.RouteAttempt{}); err != nil {
+		t.Fatal(err)
+	}
+	order := seedTeamBillingOrder(t, repo, 100)
+	expires := time.Now().Add(time.Minute)
+	task := model.Task{ID: "team-task", UserID: model.TeamContentKey("team"), BillingOrderID: order.ID,
+		Status: model.TaskStatusRunning, SmartRouteActive: true, RouteRun: 1, LeaseOwner: "worker", LeaseExpiresAt: &expires}
+	if err := db.Model(order).Update("task_id", task.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	attempt := model.RouteAttempt{ID: "attempt", TaskID: task.ID, RouteRun: 1, AttemptNumber: 1, DispatchState: "submission_unknown"}
+	for _, row := range []any{&task, &attempt} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.EnterSmartRouteReconciliation(&task, attempt.ID, expires); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := repo.BillingOrder(order.ID)
+	if err != nil || stored.Status != model.BillingStatusUncertain {
+		t.Fatalf("order=%+v err=%v", stored, err)
+	}
+	requireTeamBalance(t, repo, model.TeamMemberCreditAccountID("member-1"), 700, 100)
+	for range 2 {
+		if err := repo.ResolveSmartRouteReconciliationRefund(task.ID, attempt.ID, "owner", "confirmed no upstream task"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requireTeamBalance(t, repo, model.TeamMemberCreditAccountID("member-1"), 800, 0)
+	requireTeamBalance(t, repo, model.PersonalCreditAccountID("member"), 500, 0)
 }
 
 func TestTeamWalletLeavingPreservesFreezeAndRefundReturnsToPool(t *testing.T) {

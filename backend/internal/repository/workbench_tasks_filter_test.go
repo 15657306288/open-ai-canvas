@@ -22,7 +22,7 @@ func TestTasksWithWorkbenchKindRequiresMatchingTaskType(t *testing.T) {
 	legacyVideo := `{"metadata":{"source":"workbench","workbenchKind":"video"}}`
 	createdAt := time.Now()
 	tasks := []model.Task{
-		{ID: "image-column", UserID: "user", Type: "canvas_image", WorkbenchKind: "image", InputJSON: `{}`, CreatedAt: createdAt},
+		{ID: "image-column", UserID: "user", Type: "canvas_image", WorkbenchKind: "image", Status: model.TaskStatusFailed, Error: "上游返回 HTTP 500", InputJSON: `{}`, CreatedAt: createdAt},
 		{ID: "image-legacy", UserID: "user", Type: "canvas_image", InputJSON: legacyImage, CreatedAt: createdAt.Add(time.Second)},
 		{ID: "video-column", UserID: "user", Type: "canvas_video", WorkbenchKind: "video", InputJSON: `{}`, CreatedAt: createdAt.Add(2 * time.Second)},
 		{ID: "video-legacy", UserID: "user", Type: "canvas_video", InputJSON: legacyVideo, CreatedAt: createdAt.Add(3 * time.Second)},
@@ -51,6 +51,9 @@ func TestTasksWithWorkbenchKindRequiresMatchingTaskType(t *testing.T) {
 			t.Fatalf("%s task IDs = %#v, want %d tasks", tc.kind, got, len(tc.want))
 		}
 		for _, task := range got {
+			if task.ID == "image-column" && task.Error != "上游返回 HTTP 500" {
+				t.Errorf("failed task lost its error when listed: %q", task.Error)
+			}
 			if !tc.want[task.ID] {
 				t.Errorf("%s list included unexpected task %q (type=%q kind=%q)", tc.kind, task.ID, task.Type, task.WorkbenchKind)
 			}

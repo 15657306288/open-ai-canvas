@@ -51,7 +51,7 @@ export default function UsersPanel({ onUserChanged }: { onUserChanged?: (user: L
         }
     });
     const requestSequence = useRef(0);
-    const hasFilters = Boolean(state.filter || state.role !== "all" || state.status !== "all" || state.group !== "all");
+    const hasFilters = Boolean(state.filter || state.role !== "all" || state.status !== "all" || state.group !== "all" || state.sort);
     const detailIndex = detailUserId ? users.findIndex((user) => user.id === detailUserId) : -1;
     const previousUserId = detailIndex > 0 ? users[detailIndex - 1]?.id : undefined;
     const nextUserId = detailIndex >= 0 && detailIndex < users.length - 1 ? users[detailIndex + 1]?.id : undefined;
@@ -77,6 +77,7 @@ export default function UsersPanel({ onUserChanged }: { onUserChanged?: (user: L
             role: state.role === "all" ? undefined : state.role,
             status: state.status === "all" ? undefined : state.status,
             group: state.group === "all" ? undefined : state.group,
+            sort: state.sort || undefined,
             page: state.page,
             pageSize: state.pageSize,
         })
@@ -96,47 +97,64 @@ export default function UsersPanel({ onUserChanged }: { onUserChanged?: (user: L
             .finally(() => {
                 if (sequence === requestSequence.current) setLoading(false);
             });
-    }, [debouncedFilter, message, retry, state.group, state.page, state.pageSize, state.role, state.status, update]);
+    }, [debouncedFilter, message, retry, state.group, state.page, state.pageSize, state.role, state.sort, state.status, update]);
 
-    const replaceUser = useCallback((nextUser: LocalUser) => {
-        setUsers((items) => items.map((item) => item.id === nextUser.id ? { ...item, ...nextUser } : item));
-        onUserChanged?.(nextUser);
-    }, [onUserChanged]);
+    const replaceUser = useCallback(
+        (nextUser: LocalUser) => {
+            setUsers((items) => items.map((item) => (item.id === nextUser.id ? { ...item, ...nextUser } : item)));
+            onUserChanged?.(nextUser);
+        },
+        [onUserChanged],
+    );
 
-    const addUser = useCallback((user: AdminUser) => {
-        setUsers((items) => [user, ...items].slice(0, state.pageSize));
-        setTotal((value) => value + 1);
-        onUserChanged?.(user);
-        setCreateUserOpen(false);
-    }, [onUserChanged, state.pageSize]);
+    const addUser = useCallback(
+        (user: AdminUser) => {
+            setUsers((items) => [user, ...items].slice(0, state.pageSize));
+            setTotal((value) => value + 1);
+            onUserChanged?.(user);
+            setCreateUserOpen(false);
+        },
+        [onUserChanged, state.pageSize],
+    );
 
-    const toggleStatus = useCallback(async (user: AdminUser) => {
-        try {
-            if (user.status === "active") {
-                await deleteAdminUser(user.id);
-                replaceUser({ ...user, status: "disabled" });
-                message.success("用户已停用并清除登录状态");
-                return;
+    const toggleStatus = useCallback(
+        async (user: AdminUser) => {
+            try {
+                if (user.status === "active") {
+                    await deleteAdminUser(user.id);
+                    replaceUser({ ...user, status: "disabled" });
+                    message.success("用户已停用并清除登录状态");
+                    return;
+                }
+                const result = await updateAdminUser(user.id, { status: "active" });
+                replaceUser(result.user);
+                message.success("用户已重新启用");
+            } catch (error) {
+                message.error(error instanceof Error ? error.message : "更新用户状态失败");
             }
-            const result = await updateAdminUser(user.id, { status: "active" });
-            replaceUser(result.user);
-            message.success("用户已重新启用");
-        } catch (error) {
-            message.error(error instanceof Error ? error.message : "更新用户状态失败");
-        }
-    }, [message, replaceUser]);
+        },
+        [message, replaceUser],
+    );
 
-    const columns = useMemo(() => createUserColumns({
-        actorId: actor?.id,
-        visibleColumns,
-        groups,
-        onView: (user) => setDetailUserId(user.id),
-        onEdit: (user) => { setCreateUserOpen(false); setEditingUser(user); },
-        onAdjustCredits: setAdjustingUser,
-        onToggleStatus: toggleStatus,
-    }), [actor?.id, groups, toggleStatus, visibleColumns]);
+    const columns = useMemo(
+        () =>
+            createUserColumns({
+                actorId: actor?.id,
+                visibleColumns,
+                groups,
+                onView: (user) => setDetailUserId(user.id),
+                onEdit: (user) => {
+                    setCreateUserOpen(false);
+                    setEditingUser(user);
+                },
+                onAdjustCredits: setAdjustingUser,
+                onToggleStatus: toggleStatus,
+                creditSort: state.sort,
+            }),
+        [actor?.id, groups, state.sort, toggleStatus, visibleColumns],
+    );
 
-    const resetFilters = () => update({ filter: "", role: "all", status: "all", group: "all", page: 1 });
+    const resetFilters = () => update({ filter: "", role: "all", status: "all", group: "all", sort: "", page: 1 });
 
     const bulkDisable = () => {
         modal.confirm({
@@ -172,7 +190,7 @@ export default function UsersPanel({ onUserChanged }: { onUserChanged?: (user: L
                             prefix={<Search className="size-4 text-foreground/40" />}
                             value={state.filter}
                             aria-label="搜索用户"
-                            placeholder="搜索用户名、名称或邮箱"
+                            placeholder="搜索名称、@用户名、邮箱或用户 ID"
                             onValueChange={(value) => update({ filter: value, page: 1 }, true)}
                         />
                     </>
@@ -185,14 +203,22 @@ export default function UsersPanel({ onUserChanged }: { onUserChanged?: (user: L
                             aria-label="筛选用户角色"
                             className="w-32"
                             value={state.role}
-                            options={[{ value: "all", label: "全部角色" }, { value: "admin", label: "管理员" }, { value: "user", label: "普通用户" }]}
+                            options={[
+                                { value: "all", label: "全部角色" },
+                                { value: "admin", label: "管理员" },
+                                { value: "user", label: "普通用户" },
+                            ]}
                             onChange={(role) => update({ role, page: 1 })}
                         />
                         <Select
                             aria-label="筛选用户状态"
                             className="w-32"
                             value={state.status}
-                            options={[{ value: "all", label: "全部状态" }, { value: "active", label: "已启用" }, { value: "disabled", label: "已停用" }]}
+                            options={[
+                                { value: "all", label: "全部状态" },
+                                { value: "active", label: "已启用" },
+                                { value: "disabled", label: "已停用" },
+                            ]}
                             onChange={(status) => update({ status, page: 1 })}
                         />
                         <Select
@@ -202,12 +228,33 @@ export default function UsersPanel({ onUserChanged }: { onUserChanged?: (user: L
                             options={[{ value: "all", label: "全部分组" }, ...groups.map((group) => ({ value: group.code, label: group.name }))]}
                             onChange={(group) => update({ group, page: 1 })}
                         />
+                        <Select
+                            aria-label="用户排序"
+                            className="w-40"
+                            value={state.sort}
+                            options={[
+                                { value: "", label: "注册时间（新→旧）" },
+                                { value: "credits_desc", label: "可用积分 多→少" },
+                                { value: "credits_asc", label: "可用积分 少→多" },
+                            ]}
+                            onChange={(sort) => update({ sort, page: 1 })}
+                        />
                     </>
                 }
                 trailing={
                     <div className="flex items-center gap-2">
-                        <Link to="/admin/user-groups"><Button icon={<Crown className="size-4" />}>分组管理</Button></Link>
-                        <Button icon={<UserPlus className="size-4" />} onClick={() => { setEditingUser(null); setCreateUserOpen(true); }}>{"\u6dfb\u52a0\u7528\u6237"}</Button>
+                        <Link to="/admin/user-groups">
+                            <Button icon={<Crown className="size-4" />}>分组管理</Button>
+                        </Link>
+                        <Button
+                            icon={<UserPlus className="size-4" />}
+                            onClick={() => {
+                                setEditingUser(null);
+                                setCreateUserOpen(true);
+                            }}
+                        >
+                            {"\u6dfb\u52a0\u7528\u6237"}
+                        </Button>
                         <Dropdown
                             trigger={["click"]}
                             popupRender={() => (
@@ -220,12 +267,14 @@ export default function UsersPanel({ onUserChanged }: { onUserChanged?: (user: L
                                                     bare
                                                     checked={visibleColumns.has(option.key)}
                                                     disabled={option.locked}
-                                                    onChange={(event) => setVisibleColumns((current) => {
-                                                        const next = new Set(current);
-                                                        if (event.target.checked) next.add(option.key);
-                                                        else next.delete(option.key);
-                                                        return next;
-                                                    })}
+                                                    onChange={(event) =>
+                                                        setVisibleColumns((current) => {
+                                                            const next = new Set(current);
+                                                            if (event.target.checked) next.add(option.key);
+                                                            else next.delete(option.key);
+                                                            return next;
+                                                        })
+                                                    }
                                                 />
                                                 {option.label}
                                             </label>
@@ -238,7 +287,13 @@ export default function UsersPanel({ onUserChanged }: { onUserChanged?: (user: L
                         </Dropdown>
                     </div>
                 }
-                batchActions={<AdminBatchBar count={selectedUserIds.length} onClear={() => setSelectedUserIds([])}><Button danger size="small" icon={<Ban className="size-3.5" />} loading={bulkDisabling} onClick={bulkDisable}>批量停用</Button></AdminBatchBar>}
+                batchActions={
+                    <AdminBatchBar count={selectedUserIds.length} onClear={() => setSelectedUserIds([])}>
+                        <Button danger size="small" icon={<Ban className="size-3.5" />} loading={bulkDisabling} onClick={bulkDisable}>
+                            批量停用
+                        </Button>
+                    </AdminBatchBar>
+                }
                 skeletonColumns={Math.max(4, columns.length)}
                 table={{
                     className: "app-data-table admin-users-table",
@@ -255,8 +310,25 @@ export default function UsersPanel({ onUserChanged }: { onUserChanged?: (user: L
                     dataSource: users,
                     pagination: false,
                     scroll: { x: 1320 },
+                    // 积分列表头排序走服务端：点击在 多→少 / 少→多 / 默认 之间切换。
+                    onChange: (_pagination, _filters, sorter) => {
+                        const active = Array.isArray(sorter) ? sorter[0] : sorter;
+                        const next = active?.columnKey === "credits" && active.order ? (active.order === "descend" ? "credits_desc" : "credits_asc") : "";
+                        if (next !== state.sort) update({ sort: next, page: 1 });
+                    },
                 }}
-                empty={loadError ? <div className="admin-inline-load-error" role="status"><span>用户数据暂不可用：{loadError}</span><Button size="small" onClick={() => setRetry((value) => value + 1)}>重试</Button></div> : <AdminTableEmpty filtered={hasFilters} />}
+                empty={
+                    loadError ? (
+                        <div className="admin-inline-load-error" role="status">
+                            <span>用户数据暂不可用：{loadError}</span>
+                            <Button size="small" onClick={() => setRetry((value) => value + 1)}>
+                                重试
+                            </Button>
+                        </div>
+                    ) : (
+                        <AdminTableEmpty filtered={hasFilters} />
+                    )
+                }
                 footer={<PaginationBar alwaysShow current={state.page} pageSize={state.pageSize} total={total} onChange={(page, pageSize) => update({ page: pageSize !== state.pageSize ? 1 : page, pageSize })} />}
             />
 

@@ -97,6 +97,9 @@ describe("ecommerce ratio selection", () => {
         expect(resolveAutoImageSize("auto", gptSizes, "xiaohongshu", "set")).toBe("1024x1360");
         expect(resolveAutoImageSize("auto", gptSizes, "douyin", "detail")).toBe("1024x1360");
         expect(resolveAutoImageSize("auto", gptSizes, "amazon", "set")).toBe("1024x1024");
+        expect(resolveAutoImageSize("auto", gptSizes, "tiktok", "white")).toBe("1024x1024");
+        expect(resolveAutoImageSize("auto", gptSizes, "tiktok", "set")).toBe("1024x1024");
+        expect(resolveAutoImageSize("auto", gptSizes, "tiktok", "set", "宣传图")).toBe("auto");
         expect(resolveAutoImageSize("auto", ["auto", "1:1", "3:4", "9:16"], "pdd", "detail")).toBe("3:4");
         // No recommendation, or no supported size with that exact ratio: the model keeps choosing as before.
         expect(resolveAutoImageSize("auto", gptSizes, "amazon", "detail")).toBe("auto");

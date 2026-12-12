@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { estimatePaymentCharge, parsePaymentRateMicros, paymentOptionsFromProviders } from "@/lib/payment-options";
+import { estimatePaymentCharge, parsePaymentRateMicros, paymentOptionsFromProviders, purchaseOptionForBrand } from "@/lib/payment-options";
 import type { PaymentProvider } from "@/services/api/payments";
 
 const provider = (overrides: Partial<PaymentProvider>): PaymentProvider => ({
@@ -53,5 +53,32 @@ describe("estimatePaymentCharge", () => {
         expect(parsePaymentRateMicros("7.123456")).toBe(BigInt(7_123_456));
         expect(parsePaymentRateMicros("0.000001")).toBe(BigInt(1));
         for (const value of ["0", "1e3", "7.1234567", "10000.1", ".5", "-1"]) expect(parsePaymentRateMicros(value)).toBeNull();
+    });
+});
+describe("purchaseOptionForBrand", () => {
+    const options = paymentOptionsFromProviders([
+        provider({
+            methods: [
+                { id: "alipay", name: "支付宝" },
+                { id: "wxpay", name: "微信" },
+            ],
+        }),
+        provider({ id: "alipay-page-pay", icon: "brand:alipay" }),
+        provider({ id: "wechat-native", icon: "brand:wechat-pay" }),
+    ]);
+    test("prefers the matching official provider and preserves aggregate method", () => {
+        expect(purchaseOptionForBrand(options, "alipay", () => true)?.providerId).toBe("alipay-page-pay");
+        expect(purchaseOptionForBrand(options, "wechat", () => true)?.providerId).toBe("wechat-native");
+        expect(purchaseOptionForBrand(options, "wechat", (p) => p.providerId === "epay")).toMatchObject({ providerId: "epay", method: "wxpay" });
+    });
+    test("never falls back to another brand or unpayable option", () => {
+        expect(purchaseOptionForBrand(options, "alipay", () => false)).toBeUndefined();
+        expect(
+            purchaseOptionForBrand(
+                options.filter((p) => p.providerId === "wechat-native"),
+                "alipay",
+                () => true,
+            ),
+        ).toBeUndefined();
     });
 });

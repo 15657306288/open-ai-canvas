@@ -158,7 +158,7 @@ func (s *Service) loadRouteCatalog() (*routeCatalogSnapshot, error) {
 		cached := cachedLogicalModel{Model: item, Revision: *graph.Revision, ProductSpec: productSpec, Defaults: map[string]any{}}
 		for _, route := range graph.Routes {
 			channelModel, ok := channelModelByID[route.ChannelModelID]
-			if !ok || !channelModel.Enabled || !enabledSystemChannels[channelModel.ChannelID] {
+			if !ok || !channelModel.Enabled || !enabledSystemChannels[channelModel.ChannelID] || strings.HasPrefix(string(channelModel.Protocol), "bria-") {
 				continue
 			}
 			if item.PricePolicy == "unified" && item.BillingMode == "token" && !supportsTokenBilling(item.Capability, channelModel.Protocol) {
@@ -193,6 +193,10 @@ func (s *Service) loadRouteCatalog() (*routeCatalogSnapshot, error) {
 // 否则会出现“目录显示可用、任务实际走另一条线路”的配置漂移。
 // access 为 nil 时不按用户分组过滤线路，只允许内部能力探测和离线迁移工具使用。
 func (s *Service) ResolveLogicalModel(access *userGroupAccess, logicalModelID string, intent ModelRequestIntent) (*RoutedModel, error) {
+	return s.resolveLogicalModel(access, logicalModelID, intent, "")
+}
+
+func (s *Service) resolveLogicalModel(access *userGroupAccess, logicalModelID string, intent ModelRequestIntent, requiredRouteID string) (*RoutedModel, error) {
 	snapshot, err := s.routeCatalogSnapshot()
 	if err != nil {
 		return nil, err
@@ -209,6 +213,16 @@ func (s *Service) ResolveLogicalModel(access *userGroupAccess, logicalModelID st
 	}
 	if match := MatchCapability(cached.ProductSpec, intent); !match.Matched {
 		return nil, modelCapabilityMismatchError(match)
+	}
+	if requiredRouteID != "" {
+		var routes []cachedLogicalRoute
+		for _, route := range cached.Routes {
+			if route.Route.ID == requiredRouteID {
+				routes = append(routes, route)
+				break
+			}
+		}
+		cached.Routes = routes
 	}
 	eligible := s.eligibleLogicalRoutes(access, cached.Routes, intent, nil, cached.Model.PricePolicy == "channel")
 	if len(eligible) == 0 {
@@ -268,6 +282,22 @@ func channelModelPriceTierForIntent(channelModel model.ChannelModel, intent Mode
 	parameters := imagePriceParametersForChannel(channelModel, specs...)
 	if parameters != nil {
 		selector = imagePriceSelectorForParameters(parameters, intent)
+	} else if normalizeCapability(intent.Capability) == "image" && selector["resolution"] == "" {
+		// Legacy MeiYeAI aspect-ratio channels use quality as their resolution
+		// price selector. The v1.6.8 plugin parameter contract takes precedence.
+		if profile, err := DecodeModelCapabilityConfig(channelModel.CapabilityConfigJSON); err == nil && profile != nil && profile.Image != nil && profile.Image.Size.Parameter == "aspect_ratio" && profile.Image.Quality.Supported {
+			quality := strings.ToLower(strings.TrimSpace(fmt.Sprint(intent.Options["quality"])))
+			switch quality {
+			case "low":
+				selector["resolution"] = "1k"
+			case "medium":
+				selector["resolution"] = "2k"
+			case "high":
+				selector["resolution"] = "4k"
+			case "", "auto", "<nil>":
+				selector["resolution"] = "1k"
+			}
+		}
 	}
 	bestScore := -1
 	var best *model.ChannelModelPriceTier
@@ -338,11 +368,6 @@ func skuSelectorForIntent(intent ModelRequestIntent) map[string]string {
 		selector["operation"] = operation
 	}
 	switch normalizeCapability(intent.Capability) {
-	case "text":
-		// 文本模型价格档仅支持不限生成方式或 operation=text_generation；
-		// 报价请求缺省 operation 或任务内部阶段名（如 cloud_agent_step）统一归入 text_generation，
-		// 既能命中显式 text_generation 价格档，也兼容通用通配价格档。
-		selector["operation"] = "text_generation"
 	case "video":
 		// 价格档按实际参考素材归类。供应商执行仍可使用 reference_to_video、extend
 		// 等细分操作；计价时视频参考优先归为视频生视频，其余图片参考无论数量

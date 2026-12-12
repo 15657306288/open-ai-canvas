@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 
 import { searchAdminNavigation, type AdminSearchEntry } from "../lib/navigation-search";
+import { preloadAdminPage } from "../admin-page-loader";
 import "./admin-global-search.css";
 
 export function AdminGlobalSearch({ entries }: { entries: readonly AdminSearchEntry[] }) {
@@ -23,7 +24,7 @@ export function AdminGlobalSearch({ entries }: { entries: readonly AdminSearchEn
                         ? results.map((entry) => ({
                               value: entry.path,
                               label: (
-                                  <span className="admin-global-search-result">
+                                  <span className="admin-global-search-result" onPointerEnter={() => preloadAdminPage(entry.path)}>
                                       <strong>{entry.label}</strong>
                                       <small>{entry.group}</small>
                                   </span>
@@ -34,6 +35,7 @@ export function AdminGlobalSearch({ entries }: { entries: readonly AdminSearchEn
                 onSelect={(path) => {
                     if (!entries.some((entry) => entry.path === path)) return;
                     setQuery("");
+                    preloadAdminPage(path);
                     navigate(path);
                 }}
             >

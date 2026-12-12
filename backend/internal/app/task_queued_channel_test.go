@@ -36,6 +36,9 @@ func TestQueuedCustomChannelRecheck(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, db := newMediaRecoveryTestService(t)
 			actor := &model.User{ID: "admin", Role: "admin"}
+			if err := db.Create(&model.User{ID: "user", Role: model.UserRoleAdmin}).Error; err != nil {
+				t.Fatal(err)
+			}
 			features := FeatureAvailability{CustomChannelsEnabled: true, TaskCenterEnabled: true, CreditsEnabled: true}
 			if _, err := s.UpdateFeatureAvailability(actor, features); err != nil {
 				t.Fatal(err)
@@ -76,10 +79,12 @@ func TestQueuedCustomChannelRecheck(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for _, value := range []any{&order, &model.CreditAccount{UserID: task.UserID, AvailableMicrocredits: 900, ReservedMicrocredits: 100}} {
-				if err := db.Create(value).Error; err != nil {
-					t.Fatal(err)
-				}
+			if err := db.Create(&order).Error; err != nil {
+				t.Fatal(err)
+			}
+			// Retry admission locks the credit account and may already have created it.
+			if err := db.Save(&model.CreditAccount{UserID: task.UserID, AvailableMicrocredits: 900, ReservedMicrocredits: 100}).Error; err != nil {
+				t.Fatal(err)
 			}
 			if err := db.Model(task).Update("billing_order_id", order.ID).Error; err != nil {
 				t.Fatal(err)

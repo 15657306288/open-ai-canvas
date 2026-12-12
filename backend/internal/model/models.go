@@ -39,11 +39,12 @@ type AdminAuditEvent struct {
 }
 
 const (
-	TaskStatusQueued    TaskStatus = "queued"
-	TaskStatusRunning   TaskStatus = "running"
-	TaskStatusSucceeded TaskStatus = "succeeded"
-	TaskStatusFailed    TaskStatus = "failed"
-	TaskStatusCancelled TaskStatus = "cancelled"
+	TaskStatusQueued      TaskStatus = "queued"
+	TaskStatusRunning     TaskStatus = "running"
+	TaskStatusReconciling TaskStatus = "reconciling"
+	TaskStatusSucceeded   TaskStatus = "succeeded"
+	TaskStatusFailed      TaskStatus = "failed"
+	TaskStatusCancelled   TaskStatus = "cancelled"
 	// text_replay 任务是前端自管、不经过 worker 队列的文本生成存档容器：
 	// 前端直连模型流式生成，把增量 POST 到 /tasks/:id/text-deltas 存档，
 	// 完成后调用 /tasks/:id/text-replay-complete 归并为最终正文。
@@ -76,8 +77,10 @@ const (
 	ChannelInterfaceNewAPIVideo                 ChannelInterfaceType = "newapi"
 	ChannelInterfaceNewAPIChannel1              ChannelInterfaceType = "newapi-channel-1"
 	ChannelInterfaceNewAPIChannel2              ChannelInterfaceType = "newapi-channel-2"
+	ChannelInterfaceLecVideo                    ChannelInterfaceType = "lec-video"
 	ChannelInterfaceXAIVideo                    ChannelInterfaceType = "xai-video"
 	ChannelInterfaceVolcengineArkVideo          ChannelInterfaceType = "volcengine-ark-video"
+	ChannelInterfaceVolcengineArkSeedance25     ChannelInterfaceType = "volcengine-ark-seedance-25"
 	ChannelInterfaceVolcengineArkAgentPlanVideo ChannelInterfaceType = "volcengine-ark-agent-plan-video"
 	ChannelInterfaceVolcengineJiMengVideo       ChannelInterfaceType = "volcengine-jimeng-video"
 	ChannelInterfaceGeminiVeo                   ChannelInterfaceType = "gemini-veo"
@@ -102,8 +105,10 @@ const (
 	PlaybackStatusReady      = "ready"
 	PlaybackStatusFailed     = "failed"
 
-	ThumbnailStatusNone   = "none"
+	// 服务器本地缩略图状态：空串 = 尚未生成（首次展示时按需生成）；
+	// none = 格式或尺寸不支持；failed = 解码失败，不再重试以免反复从对象存储拉取原图。
 	ThumbnailStatusReady  = "ready"
+	ThumbnailStatusNone   = "none"
 	ThumbnailStatusFailed = "failed"
 
 	ResourceDeletionStatusPending    ResourceDeletionStatus = "pending"

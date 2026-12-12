@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { App, Button } from "antd";
 import axios from "axios";
@@ -17,6 +18,7 @@ const NOTICE_INTERVAL_MS = 20_000;
  * 只补充提醒，调用方原有的错误处理和提示保持不变。
  */
 export function WorkspaceStorageLimitNotice() {
+    useTranslation();
     const { notification } = App.useApp();
     const queryClient = useQueryClient();
     const navigate = useNavigate();

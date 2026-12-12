@@ -15,7 +15,7 @@ export type CreationRun = {
 };
 export type CreationSubmission = {
     id: string; runId: string; itemKey: string; requestHash: string;
-    quote: { model: string; billingMode: string; quantity: number; amountMicrocredits: number; estimated: boolean; expiresAt: string; quoteHash: string; options?: Record<string, unknown> };
+    quote: { model: string; channelId?: string; channelModelId?: string; billingMode: string; quantity: number; amountMicrocredits: number; estimated: boolean; expiresAt: string; quoteHash: string; options?: Record<string, unknown> };
     approvedAt?: string; revokedAt?: string; taskId?: string;
 };
 export type CreationRunDetail = { run: CreationRun; submissions: CreationSubmission[] };

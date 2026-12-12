@@ -5,15 +5,19 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
+
+	"yingce/backend/internal/model"
 )
 
 type cloudAgentPlanItem struct {
-	ID     string `json:"id"`
-	Title  string `json:"title"`
-	Status string `json:"status"`
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Status   string `json:"status"`
+	Verified bool   `json:"verified,omitempty"`
 }
 
 func cloudAgentPendingPlanItems(plan []cloudAgentPlanItem) []string {
@@ -27,6 +31,8 @@ func cloudAgentPendingPlanItems(plan []cloudAgentPlanItem) []string {
 }
 
 const cloudAgentPlanBlockMarker = "\n\n## 本轮待办清单\n\n"
+
+var cloudAgentOmniMultiMediaStep = regexp.MustCompile(`(?:[2-9][0-9]*|[二三四五六七八九十多])[[:space:]]*(?:张|段|幅|个镜头|镜头)`)
 
 func stripCloudAgentPlanBlock(system string) string {
 	if i := strings.Index(system, cloudAgentPlanBlockMarker); i >= 0 {
@@ -142,6 +148,7 @@ func cloudAgentApplyPlanUpdate(state *cloudAgentRuntime, call cloudAgentCall) (a
 	for i := range args.Items {
 		args.Items[i].ID = strings.TrimSpace(args.Items[i].ID)
 		args.Items[i].Title = strings.TrimSpace(args.Items[i].Title)
+		args.Items[i].Verified = false
 		if args.Items[i].ID == "" || args.Items[i].Title == "" {
 			return nil, BadAuthRequest("待办的 id 和 title 不能为空")
 		}
@@ -154,12 +161,119 @@ func cloudAgentApplyPlanUpdate(state *cloudAgentRuntime, call cloudAgentCall) (a
 		default:
 			args.Items[i].Status = "pending"
 		}
+		if state.Request.PermissionMode == cloudAgentOmniMode {
+			for _, previous := range state.Plan {
+				if previous.ID == args.Items[i].ID && previous.Title == args.Items[i].Title && previous.Status == "done" && previous.Verified {
+					args.Items[i].Status = "done"
+					args.Items[i].Verified = true
+					break
+				}
+			}
+		}
 	}
 	if !slices.Equal(state.Plan, args.Items) {
 		state.ActionNudged = false
 	}
 	state.Plan = args.Items
 	return map[string]any{"items": args.Items, "pendingTitles": cloudAgentPendingPlanItems(args.Items)}, nil
+}
+
+// In omni mode a completed canvas write or media writeback is a stronger fact
+// than a delayed model plan_update. Advance only the current step when its
+// wording matches that verified result; never infer completion from submission.
+func cloudAgentAdvanceOmniPlan(runID string, state *cloudAgentRuntime, call cloudAgentCall, result any) {
+	if state == nil || state.Request.PermissionMode != cloudAgentOmniMode || len(state.Plan) == 0 {
+		return
+	}
+	index := -1
+	for i, item := range state.Plan {
+		if item.Status == "doing" {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		for i, item := range state.Plan {
+			if item.Status != "done" {
+				index = i
+				break
+			}
+		}
+	}
+	if index < 0 {
+		return
+	}
+	title := strings.ToLower(state.Plan[index].Title)
+	if strings.Contains(title, "核对") || strings.Contains(title, "质检") || strings.Contains(title, "交付") || strings.Contains(title, "审核") {
+		return
+	}
+	matched := false
+	switch call.Function.Name {
+	case "canvas_apply_ops":
+		body, _ := result.(map[string]any)
+		if body["committed"] != true {
+			return
+		}
+		var args struct {
+			Ops []struct {
+				Type     string         `json:"type"`
+				NodeType string         `json:"nodeType"`
+				Content  string         `json:"content"`
+				Patch    map[string]any `json:"patch"`
+			} `json:"ops"`
+		}
+		if json.Unmarshal([]byte(call.Function.Arguments), &args) != nil {
+			return
+		}
+		for _, op := range args.Ops {
+			if (op.Type == "add_node" && (op.NodeType == "text" || op.NodeType == "markdown") && strings.TrimSpace(op.Content) != "") ||
+				(op.Type == "update_node" && strings.TrimSpace(stringValue(op.Patch["content"])) != "") {
+				matched = strings.Contains(title, "文案") || strings.Contains(title, "策划") || strings.Contains(title, "剧本") || strings.Contains(title, "文本") || strings.Contains(title, "markdown") || strings.Contains(title, "提示词")
+			}
+			if op.Type == "connect_nodes" && (strings.Contains(title, "连线") || strings.Contains(title, "连接")) {
+				matched = true
+			}
+			if matched {
+				break
+			}
+		}
+	case "generate_media":
+		body, _ := result.(map[string]any)
+		if body["phase"] != "completion" || body["status"] != model.TaskStatusSucceeded || strings.TrimSpace(stringValue(body["nodeId"])) == "" || body["writebackError"] != nil {
+			return
+		}
+		// One successful task cannot complete a plan item that explicitly asks
+		// for several outputs. The model must account for the full set.
+		if cloudAgentOmniMultiMediaStep.MatchString(title) {
+			return
+		}
+		var args struct {
+			Mode string `json:"mode"`
+		}
+		if json.Unmarshal([]byte(call.Function.Arguments), &args) != nil {
+			return
+		}
+		if args.Mode == "image" {
+			matched = strings.Contains(title, "图片") || strings.Contains(title, "插画") || strings.Contains(title, "生图") || strings.Contains(title, "海报")
+		} else if args.Mode == "video" {
+			matched = strings.Contains(title, "视频") || strings.Contains(title, "动画") || strings.Contains(title, "短片")
+		} else if args.Mode == "audio" {
+			matched = strings.Contains(title, "音频") || strings.Contains(title, "配音") || strings.Contains(title, "音效")
+		}
+	}
+	if !matched {
+		return
+	}
+	state.Plan[index].Status = "done"
+	state.Plan[index].Verified = true
+	for i := index + 1; i < len(state.Plan); i++ {
+		if state.Plan[i].Status == "pending" {
+			state.Plan[i].Status = "doing"
+			break
+		}
+	}
+	state.ActionNudged = false
+	state.event(runID, "plan_updated", map[string]any{"items": slices.Clone(state.Plan), "pendingTitles": cloudAgentPendingPlanItems(state.Plan), "source": "verified_result"})
 }
 
 func cloudAgentConfirmationPointFingerprint(_ string, options []map[string]any, fields []map[string]any) string {
@@ -223,10 +337,11 @@ func cloudAgentAskUser(call cloudAgentCall, states ...*cloudAgentRuntime) (any, 
 			AllowCustom  bool            `json:"allowCustom"`
 			Placeholder  string          `json:"placeholder"`
 		} `json:"fields"`
-		AllowFreeform  *bool `json:"allowFreeform"`
-		RecordDecision bool  `json:"recordDecision"`
-		Round          int   `json:"round"`
-		MaxRounds      int   `json:"maxRounds"`
+		AllowFreeform  *bool  `json:"allowFreeform"`
+		RecordDecision bool   `json:"recordDecision"`
+		Round          int    `json:"round"`
+		MaxRounds      int    `json:"maxRounds"`
+		Presentation   string `json:"presentation"`
 	}
 	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, BadAuthRequest("工具参数必须是只含支持字段的JSON对象")
@@ -248,7 +363,7 @@ func cloudAgentAskUser(call cloudAgentCall, states ...*cloudAgentRuntime) (any, 
 		options = append(options, entry)
 	}
 	fields := make([]map[string]any, 0, len(args.Fields))
-	validTypes := map[string]bool{"single_select": true, "multi_select": true, "segmented": true, "text": true, "textarea": true, "model_picker": true}
+	validTypes := map[string]bool{"single_select": true, "multi_select": true, "segmented": true, "text": true, "textarea": true, "model_picker": true, "image_upload": true}
 	for _, field := range args.Fields {
 		id := strings.TrimSpace(field.ID)
 		title := strings.TrimSpace(field.Title)
@@ -291,8 +406,9 @@ func cloudAgentAskUser(call cloudAgentCall, states ...*cloudAgentRuntime) (any, 
 			}
 			fieldOptions = append(fieldOptions, optionEntry)
 		}
-		if len(fieldOptions) > 8 {
-			fieldOptions = fieldOptions[:8]
+		optionLimit := 8
+		if len(fieldOptions) > optionLimit {
+			fieldOptions = fieldOptions[:optionLimit]
 		}
 		if len(fieldOptions) > 0 {
 			entry["options"] = fieldOptions

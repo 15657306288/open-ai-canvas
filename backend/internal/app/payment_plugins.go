@@ -96,6 +96,7 @@ func wechatPaymentConfiguration() protocol.ManifestConfiguration {
 		{Name: "appId", Type: "string", Label: "AppID", Required: true},
 		{Name: "mchId", Type: "string", Label: "商户号", Required: true},
 		{Name: "merchantSerialNo", Type: "string", Label: "商户证书序列号", Required: true},
+		{Name: "merchantCertificate", Type: "textarea", Label: "商户 API 证书（公开证书）", Description: "用于核对商户号、序列号及私钥；不要粘贴私钥。"},
 		{Name: "merchantPrivateKey", Type: "textarea", Label: "商户 API 私钥", Required: true, Secret: true},
 		{Name: "apiV3Key", Type: "password", Label: "APIv3 密钥", Required: true, Secret: true},
 		{Name: "wechatPayPublicKeyId", Type: "string", Label: "微信支付公钥 ID", Required: true},

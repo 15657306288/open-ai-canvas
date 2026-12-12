@@ -148,12 +148,15 @@ func (s *Service) fallbackTaskMediaToLocal(task *model.Task, resource *model.Res
 		_ = os.Remove(localPath)
 		return err
 	}
-	failure := classifyStorageError(cause)
+	code, message := "", ""
+	if cause != nil {
+		code, message = classifyStorageError(cause).Label(), truncateRunes(cause.Error(), 1000)
+	}
 	job := &model.ResourceOffloadJob{
 		ID: newID(), UserID: resource.UserID, ResourceID: resource.ID, TaskID: task.ID, Size: resource.Size,
 		LocalObjectKey: localKey, TargetProvider: resource.Provider, TargetEndpoint: resource.Endpoint, TargetBucket: resource.Bucket,
 		TargetStorageSettingID: resource.StorageSettingID, TargetObjectKey: resource.ObjectKey,
-		Status: model.ResourceOffloadStatusPending, LastErrorCode: failure.Label(), LastError: truncateRunes(cause.Error(), 1000),
+		Status: model.ResourceOffloadStatusPending, LastErrorCode: code, LastError: message,
 		NextAttemptAt: now.Add(resourceOffloadFirstDelay), CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.repo.UpsertResourceOffloadJob(job); err != nil {
@@ -161,8 +164,10 @@ func (s *Service) fallbackTaskMediaToLocal(task *model.Task, resource *model.Res
 		return fmt.Errorf("登记对象存储补传任务失败：%w", err)
 	}
 	resource.Provider, resource.Endpoint, resource.Bucket, resource.StorageSettingID, resource.ObjectKey, resource.ETag = "local", "", "", "", localKey, ""
-	slog.Warn("generated media saved locally after object storage failure", "taskId", task.ID, "resourceId", resource.ID, "storageError", failure.Label())
-	_ = s.log(task.UserID, task.ID, "warn", "对象存储写入失败，作品已先保存到服务器，稍后自动同步", failure.Label())
+	if cause != nil {
+		slog.Warn("generated media saved locally after object storage failure", "taskId", task.ID, "resourceId", resource.ID, "storageError", code)
+		_ = s.log(task.UserID, task.ID, "warn", "对象存储写入失败，作品已先保存到服务器，稍后自动同步", code)
+	}
 	return nil
 }
 
@@ -174,6 +179,11 @@ func (s *Service) taskMediaObjectWriter(task *model.Task, stagedPath string, fal
 			return "", writeLocalResourceObject(filepath.Join(s.dataDir, "resources", filepath.FromSlash(resource.ObjectKey)), body)
 		}
 		refusal := s.localFallbackRefusal(resource)
+		// Images become durable locally before background offload. Do not make
+		// user-visible completion depend on a second network transfer.
+		if resource.Kind == "image" && refusal == nil {
+			return "", s.fallbackTaskMediaToLocal(task, resource, stagedPath, nil)
+		}
 		key := storageBreakerKey(resource)
 		ctx := context.Background()
 		if refusal == nil {

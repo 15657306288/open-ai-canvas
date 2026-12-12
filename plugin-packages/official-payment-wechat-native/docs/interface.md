@@ -58,6 +58,12 @@
         "required": true
       },
       {
+        "name": "merchantCertificate",
+        "type": "textarea",
+        "label": "商户 API 证书（公开证书）",
+        "description": "用于核对商户号、序列号及私钥；不要粘贴私钥。"
+      },
+      {
         "name": "merchantPrivateKey",
         "type": "textarea",
         "label": "商户 API 私钥",

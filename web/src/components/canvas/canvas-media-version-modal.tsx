@@ -303,7 +303,7 @@ function useResolvedMediaUrl(storageKey: string | undefined, fallback: string) {
     const [url, setUrl] = useState("");
     useEffect(() => {
         let cancelled = false;
-        void resolveMediaUrl(storageKey, fallback)
+        void resolveMediaUrl(storageKey, fallback, "original")
             .then((resolved) => {
                 if (!cancelled) setUrl(resolved);
             })

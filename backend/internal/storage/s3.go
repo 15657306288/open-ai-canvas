@@ -125,10 +125,10 @@ func putS3Object(ctx context.Context, setting Settings, objectKey string, mimeTy
 }
 
 func GetS3ObjectRange(setting Settings, objectKey string, rangeHeader string) (*ObjectStream, error) {
-	return getS3ObjectRange(context.Background(), setting, objectKey, rangeHeader)
+	return getS3ObjectRangeContext(context.Background(), setting, objectKey, rangeHeader)
 }
 
-func getS3ObjectRange(ctx context.Context, setting Settings, objectKey string, rangeHeader string) (*ObjectStream, error) {
+func getS3ObjectRangeContext(ctx context.Context, setting Settings, objectKey string, rangeHeader string) (*ObjectStream, error) {
 	setting = NormalizeSettings(setting)
 	client, err := NewS3Client(setting, transferTimeout(setting))
 	if err != nil {

@@ -292,20 +292,21 @@ func runH264Transcode(src string, dst string) error {
 }
 
 func clipText(s string, max int) string {
-	if len(s) <= max {
-		return s
+	if len(s) > max {
+		s = s[:max]
 	}
-	return s[:max]
+	// A byte limit can split the last UTF-8 character. PostgreSQL rejects that text.
+	return strings.ToValidUTF8(s, "")
 }
 
 // OpenResourcePlaybackRange 打开浏览器兼容播放副本（本地 ffmpeg 转码的 H.264）。
-// 仅当资源为本地存储且副本 ready 时可用；否则返回 ErrPlaybackNotReady，调用方回退原件。
+// 历史本地视频迁移原片到 OSS 后，播放副本仍保留本地，直到单独迁移该副本。
 func (s *Service) OpenResourcePlaybackRange(userID string, resourceID string) (*ResourceStream, error) {
 	resource, err := s.repo.ResourceForUser(userID, resourceID)
 	if err != nil {
 		return nil, err
 	}
-	if resource == nil || resource.Status != model.ResourceStatusReady || resource.Provider != "local" ||
+	if resource == nil || resource.Status != model.ResourceStatusReady ||
 		resource.PlaybackStatus != model.PlaybackStatusReady || resource.PlaybackObjectKey == "" {
 		return nil, ErrPlaybackNotReady
 	}

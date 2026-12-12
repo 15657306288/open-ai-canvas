@@ -46,10 +46,23 @@ func classifyUserFacingTaskError(raw string) string {
 	}
 	if index := strings.Index(raw, "；上游："); index >= 0 {
 		prefix := strings.TrimSpace(raw[:index])
+		detail := raw[index+len("；上游："):]
 		if taskErrorIsModeration(prefix) {
 			return taskErrorModerationMessage
 		}
-		if hint := actionableUpstreamReason(raw[index+len("；上游："):]); hint != "" {
+		if prefix == providerModerationMessage || prefix == providerChatReplyMessage {
+			return prefix
+		}
+		// 已失败的旧任务把上游审核拒绝或聊天式回复记成了通用的"请检查模型和参数"，展示时按上游原因归类。
+		if prefix == providerRejectedRequestMessage {
+			if providerChineseModerationRefusal(detail) {
+				return providerModerationMessage
+			}
+			if providerChatReplyInsteadOfImage("", detail) {
+				return providerChatReplyMessage
+			}
+		}
+		if hint := actionableUpstreamReason(detail); hint != "" {
 			if prefix != "" {
 				return prefix + "；" + hint
 			}
@@ -62,16 +75,6 @@ func classifyUserFacingTaskError(raw string) string {
 	}
 	if taskErrorIsModeration(raw) {
 		return taskErrorModerationText(raw)
-	}
-	// 部分视频供应商只返回机器码，不带中文原因；VIDEO_CONTENT_REVIEW 已由 taskErrorIsModeration 归为审核终态。
-	if strings.Contains(strings.ToLower(raw), "upstream_timeout") {
-		return "模型服务响应超时，请稍后再试。"
-	}
-	if strings.Contains(strings.ToLower(raw), "video_input_rejected") {
-		if strings.Contains(raw, "模型不存在") || strings.Contains(raw, "未开放") {
-			return "当前视频模型不存在或未开放，请切换模型或联系管理员核对渠道。"
-		}
-		return "当前视频模型拒绝了这组输入，请调整参考素材或切换模型后重试。"
 	}
 	providerMessage := taskErrorStructuredProviderMessage(raw)
 	if providerMessage == "" {
@@ -194,8 +197,7 @@ func cloudAgentReadableMessage(message string) bool {
 }
 
 func taskErrorIsModeration(value string) bool {
-	lower := strings.ToLower(value)
-	return strings.Contains(lower, "sensitive_words_detected") || strings.Contains(lower, "video_content_review") || strings.Contains(value, "内容审核未通过")
+	return strings.Contains(strings.ToLower(value), "sensitive_words_detected") || strings.Contains(value, "内容审核未通过")
 }
 
 func taskErrorModerationText(raw string) string {

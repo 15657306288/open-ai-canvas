@@ -5,7 +5,7 @@
 - 插件 ID：`km-kemei-video`。
 - Provider ID：`km-kemei-video`。
 - 能力：`video`。
-- 默认 Base URL：`https://token.xinhankr.com`。
+- 默认 Base URL：`https://token.xinhankr-com.relay.example.invalid`。
 - 鉴权：`Authorization: Bearer <apiKey>`。
 - 创建：`POST /v1/video/generations`。
 - 查询：`GET /v1/video/generations/{task_id}`，也兼容上游文档中的 `/v1/tasks/{task_id}`。
@@ -91,7 +91,7 @@
           "creation",
           "agent"
         ],
-        "baseUrl": "https://token.xinhankr.com",
+        "baseUrl": "https://token.xinhankr-com.relay.example.invalid",
         "requiresPublicMediaUrls": false,
         "auth": {
           "type": "bearer",

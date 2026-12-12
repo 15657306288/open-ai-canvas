@@ -5,22 +5,28 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
 
 const wechatCheckoutLifetime = 2 * time.Hour
+
+var wechatPublicKeyIDPattern = regexp.MustCompile(`^PUB_KEY_ID_[0-9]+$`)
 
 type WeChatProvider struct {
 	client  *http.Client
@@ -48,8 +54,35 @@ func (p *WeChatProvider) ValidateConfig(config Config) error {
 	if len([]byte(config["apiV3Key"])) != 32 {
 		return errors.New("微信支付 APIv3 密钥必须为 32 字节")
 	}
-	if _, err := parseRSAPrivateKey(config["merchantPrivateKey"]); err != nil {
+	if !wechatPublicKeyIDPattern.MatchString(strings.TrimSpace(config["wechatPayPublicKeyId"])) {
+		return errors.New("微信支付公钥 ID 必须使用商户平台提供的完整 PUB_KEY_ID_ 格式")
+	}
+	privateKey, err := parseRSAPrivateKey(config["merchantPrivateKey"])
+	if err != nil {
 		return fmt.Errorf("微信支付商户私钥无效：%w", err)
+	}
+	if certificatePEM := strings.TrimSpace(config["merchantCertificate"]); certificatePEM != "" {
+		block, _ := pem.Decode([]byte(certificatePEM))
+		if block == nil || block.Type != "CERTIFICATE" {
+			return errors.New("商户 API 证书不是有效的 PEM 证书")
+		}
+		certificate, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return errors.New("商户 API 证书无法解析")
+		}
+		if strings.TrimSpace(certificate.Subject.CommonName) != strings.TrimSpace(config["mchId"]) {
+			return errors.New("商户 API 证书中的商户号与配置不一致")
+		}
+		if !strings.EqualFold(certificate.SerialNumber.Text(16), strings.TrimSpace(config["merchantSerialNo"])) {
+			return errors.New("商户 API 证书序列号与配置不一致，请检查新旧证书混用")
+		}
+		if now := p.now(); now.Before(certificate.NotBefore) || !now.Before(certificate.NotAfter) {
+			return errors.New("商户 API 证书不在有效期内")
+		}
+		certificateKey, ok := certificate.PublicKey.(*rsa.PublicKey)
+		if !ok || privateKey.PublicKey.E != certificateKey.E || privateKey.PublicKey.N.Cmp(certificateKey.N) != 0 {
+			return errors.New("商户 API 私钥与证书公钥不匹配")
+		}
 	}
 	if _, err := parseRSAPublicKey(config["wechatPayPublicKey"]); err != nil {
 		return fmt.Errorf("微信支付公钥无效：%w", err)
@@ -264,6 +297,14 @@ func (p *WeChatProvider) do(ctx context.Context, config Config, method, path str
 	responseBody, err := io.ReadAll(io.LimitReader(response.Body, 2<<20))
 	if err != nil {
 		return &ProviderError{Code: "wechat_response_read_error", Message: "读取微信支付响应失败", Temporary: true, Cause: err}
+	}
+	if response.StatusCode == http.StatusUnauthorized {
+		var detail struct {
+			Code string `json:"code"`
+		}
+		if json.Unmarshal(responseBody, &detail) == nil && detail.Code == "SIGN_ERROR" {
+			return &ProviderError{Code: "SIGN_ERROR", Message: "微信支付签名认证失败：请核对商户号、商户 API 证书序列号及对应私钥"}
+		}
 	}
 	if err := p.verifyMessage(config, response.Header, responseBody); err != nil {
 		return fmt.Errorf("微信支付响应验签失败：%w", err)

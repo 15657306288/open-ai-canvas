@@ -20,14 +20,14 @@ func (r *Repository) UserAvatar(userID string) (*model.UserAvatar, error) {
 
 // UpdateUserAvatar serializes avatar writes on the user row so the payload and
 // its cache version always belong to the same committed selection.
-func (r *Repository) UpdateUserAvatar(userID string, data []byte, version string, preset string, now time.Time) (*model.User, error) {
+func (r *Repository) UpdateUserAvatar(userID string, data []byte, version string, preset string, now time.Time, moderation ...model.ProfileModerationRecord) (*model.User, error) {
 	var user model.User
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		mode := "default"
 		if len(data) > 0 {
 			mode = "custom"
 		}
-		updates := map[string]any{"avatar_mode": mode, "avatar_version": version, "updated_at": now}
+		updates := map[string]any{"avatar_mode": mode, "avatar_version": version, "avatar_url": "", "profile_avatar_edited": true, "updated_at": now}
 		if mode == "default" {
 			updates["avatar_preset"] = preset
 		}
@@ -46,6 +46,11 @@ func (r *Repository) UpdateUserAvatar(userID string, data []byte, version string
 			}
 		} else if err := tx.Delete(&model.UserAvatar{}, "user_id = ?", userID).Error; err != nil {
 			return err
+		}
+		for i := range moderation {
+			if err := tx.Create(&moderation[i]).Error; err != nil {
+				return err
+			}
 		}
 		return tx.First(&user, "id = ?", userID).Error
 	})

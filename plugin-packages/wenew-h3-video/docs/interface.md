@@ -3,12 +3,12 @@
 ## 协议身份与依据
 
 - 插件和 Provider ID：`wenew-h3-video`；能力：`video`。
-- Base URL：`https://ai.seekthex.com`。
+- Base URL：`https://ai.seekthex-com.relay.example.invalid`。
 - 鉴权：`Authorization: Bearer <API Key>`；配置字段 `apiKey` 为必填 secret。
 - 创建：`POST /api/v1/tasks`；查询：`GET /api/v1/tasks/{task_id}`，均使用域名根路径。
 - 产品固定为 `h3_video`，不能通过扩展参数切换其他计费产品。
 
-合同依据：[官方文档](https://ai.seekthex.com/docs/)、该页面引用的[完整客户端文档数据](https://ai.seekthex.com/_next/static/chunks/2-u4xwfozc01d.js)。以下使用专业任务接口，不混用 OpenAI 或 Sora 格式。
+合同依据：[官方文档](https://ai.seekthex-com.relay.example.invalid/docs/)、该页面引用的[完整客户端文档数据](https://ai.seekthex-com.relay.example.invalid/_next/static/chunks/2-u4xwfozc01d.js)。以下使用专业任务接口，不混用 OpenAI 或 Sora 格式。
 
 ## 统一字段映射
 
@@ -123,7 +123,7 @@ H3 固定输出带声音的 MP4（H.264 + AAC，24帧/秒），没有 `params.au
           "creation",
           "agent"
         ],
-        "baseUrl": "https://ai.seekthex.com",
+        "baseUrl": "https://ai.seekthex-com.relay.example.invalid",
         "requiresPublicMediaUrls": true,
         "detachedPolling": true,
         "auth": {

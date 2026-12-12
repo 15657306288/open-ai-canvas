@@ -18,7 +18,7 @@ export function useCharacterCoverSrc(url?: string) {
     useEffect(() => {
         if (!url || !resourceId) return;
         let cancelled = false;
-        getResourceAccess(resourceStorageKey(decodeURIComponent(resourceId)), "display")
+        getResourceAccess(resourceStorageKey(decodeURIComponent(resourceId)), "display", "thumbnail")
             .then((access) => {
                 if (!cancelled) setResolved({ url, src: resolveResourceAccessURL(access.url) || url });
             })

@@ -45,6 +45,31 @@ func TestValidateTaskStorageQuotaRejectsHistoryGrowth(t *testing.T) {
 	}
 }
 
+func TestMediaTaskRejectsFullAssetLibraryBeforeCreatingTask(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(storageQuotaTestModels()...); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Asset{ID: "existing", UserID: "user-1"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	policy := defaultRuntimePolicy()
+	policy.Resource.AssetCount = 1
+	task := &model.Task{ID: "new-video", UserID: "user-1", Type: "canvas_video", Status: model.TaskStatusQueued}
+	err = createTaskWithStorageQuotaRepository(repository.New(db), task, nil, policy)
+	var quota *AppError
+	if !errors.As(err, &quota) || quota.Reason != ReasonQuotaExceeded {
+		t.Fatalf("media task must reject full asset library before submission: %v", err)
+	}
+	var count int64
+	if err := db.Model(&model.Task{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("failed admission created a task: count=%d err=%v", count, err)
+	}
+}
+
 func TestUserStorageUsageCountsPersistedPayloads(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {

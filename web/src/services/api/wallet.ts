@@ -30,7 +30,7 @@ export function totalReservedMicrocredits(account?: Pick<CreditAccount, "reserve
 export type CreditLedgerEntry = {
     id: string;
     userId: string;
-    type: "redeem" | "payment_topup" | "admin_grant" | "consume" | "refund" | "admin_adjustment" | "signup_bonus" | "checkin_bonus" | "referral_commission" | "team_transfer";
+    type: "redeem" | "payment_topup" | "membership_bonus" | "admin_grant" | "consume" | "refund" | "admin_adjustment" | "signup_bonus" | "checkin_bonus" | "referral_commission" | "team_transfer";
     amountMicrocredits: number;
     availableAfterMicrocredits: number;
     reservedAfterMicrocredits: number;
@@ -57,13 +57,13 @@ export type WalletBillingEntry = {
     createdAt: string;
 };
 
-export type WalletCreditEntry = Pick<CreditLedgerEntry, "id" | "type" | "amountMicrocredits" | "model" | "scene" | "note" | "createdAt"> & {
+export type WalletCreditEntry = Pick<CreditLedgerEntry, "id" | "type" | "amountMicrocredits" | "model" | "scene" | "note" | "createdAt" | "userId" | "availableAfterMicrocredits" | "reservedAfterMicrocredits" | "paymentOrderId"> & {
     paymentProviderId?: string;
     paymentProviderName?: string;
 };
 
 export type WalletHistoryEntry = WalletBillingEntry | WalletCreditEntry;
-export type WalletHistoryType = "all" | "income" | "expenses" | "consume" | "refund";
+export type WalletHistoryType = "topup" | "all" | "income" | "expenses" | "consume" | "refund";
 
 export type WalletSummary = {
     account: CreditAccount;
@@ -75,6 +75,9 @@ export type WalletSummary = {
         signupBonusMicrocredits: number;
         checkinBonusMicrocredits: number;
         checkedInToday: boolean;
+        pendingMicrocredits: number;
+        oldestExpiresAt: string | null;
+        nextRefreshAt: string;
     };
 };
 
@@ -107,6 +110,10 @@ export type ChannelModel = {
     cacheWriteTokenPriceMicrocredits: number;
     priceConfigured: boolean;
     enabled: boolean;
+    upstreamLastSeenAt?: string | null;
+    upstreamLastCheckedAt?: string | null;
+    upstreamMissingChecks?: number;
+    upstreamRemovedAt?: string | null;
     priceVersion: number;
     /** 价格档售价单位；USD/CNY 下单时按用户分组兑换比例换算成积分。 */
     priceCurrency?: import("@/services/api/user-groups").PriceCurrency;

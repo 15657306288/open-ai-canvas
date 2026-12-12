@@ -69,6 +69,9 @@ func (e *taskRouteExecutor) execute(ctx context.Context, task *model.Task, attem
 			break
 		}
 		if nextAttempt == nil {
+			if (attempt.DispatchState == "submission_unknown" || attempt.DispatchState == "accepted") && task.SmartRouteActive {
+				execution.err = routeSubmissionUnknownError{cause: execution.err}
+			}
 			break
 		}
 		// Route selection updates the persisted task in the service port. Keep the

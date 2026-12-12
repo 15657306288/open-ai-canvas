@@ -133,6 +133,7 @@ export function ImageParameterFields({
     profile,
     config,
     onChange,
+    onSizeSelection,
     showCount = true,
     showSize = true,
     showQuality = true,
@@ -142,6 +143,7 @@ export function ImageParameterFields({
     profile: ImageCapabilityConfig;
     config: ImageSettings;
     onChange: (key: "size" | "quality" | "imageResolution" | "transparentBackground" | "count" | "imageParameters", value: string) => void;
+    onSizeSelection?: (size: string, quality?: string, resolution?: string) => void;
     showCount?: boolean;
     showSize?: boolean;
     showQuality?: boolean;
@@ -182,6 +184,10 @@ export function ImageParameterFields({
                     imageResolution={String(values.imageResolution ?? profile.resolution.default)}
                     quality={String(values.quality ?? profile.quality.default)}
                     onChange={(size, _quality, resolution) => {
+                        if (onSizeSelection) {
+                            onSizeSelection(size, _quality, resolution);
+                            return;
+                        }
                         onChange("size", size);
                         if (resolution !== undefined) onChange("imageResolution", resolution);
                     }}

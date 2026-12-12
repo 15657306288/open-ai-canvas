@@ -40,7 +40,7 @@
 | `minimax_h3_b99_003_12s` | `ref_image_0…8` | 无 | 多图参考。 |
 | `minimax_h3_lightx2v_v5` / `_15s` | `ref_image_0…8` | 无 | 多图参考。 |
 | `minimax_h3_zm_u24` / `minimax_h3_zm_u08` | `ref_image_0…8` | 无 | ZM 多参考视频；`@图片1` 对应 `ref_image_0`。 |
-| `minimax_h3_zm_u30` | `ref_image_0…8` | `ref_audio_0…2` | ZM 多图多音频。短剧按实际图片槽位将「参考图N」写为 `@图片N`。工作流字段见 [AutoDL 工作流规格](https://autodl.art/api/v1/comfyui/workflows/minimax_h3_zm_u30)。 |
+| `minimax_h3_zm_u30` | `ref_image_0…8` | `ref_audio_0…2` | ZM 多图多音频。短剧按实际图片槽位将「参考图N」写为 `@图片N`。工作流字段见 [AutoDL 工作流规格](https://autodl-art.relay.example.invalid/api/v1/comfyui/workflows/minimax_h3_zm_u30)。 |
 | `minimax_h3_z0901` | 无 | 无 | 文生视频（高质量直出）。 |
 | `minimax_h3_z0902` | `ref_image_0…5` | 无 | 六图生视频（多图一致性创作）。 |
 | `minimax_h3_z0903` | `ref_image_0…5` | `ref_audio_0…2` | 六图三音频生视频（高质量音画融合）。 |
@@ -68,7 +68,7 @@
   "name": "AutoDL ComfyUI 视频与音频",
   "version": "2.5.1",
   "author": "影策社区",
-  "description": "通过 AutoDL.Art ComfyUI 工作流 API 接入异步视频生成。",
+  "description": "通过 autodl-art.relay.example.invalid ComfyUI 工作流 API 接入异步视频生成。",
   "permissions": [
     "generation.run",
     "media.read"
@@ -110,7 +110,7 @@
           "canvas",
           "creation"
         ],
-        "baseUrl": "https://autodl.art",
+        "baseUrl": "https://autodl-art.relay.example.invalid",
         "requiresPublicMediaUrls": true,
         "auth": {
           "type": "header",

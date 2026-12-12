@@ -5,7 +5,7 @@
 - 插件 ID：`runcrate-chat`。
 - Provider ID：`runcrate-chat`。
 - 能力：`text`。
-- 默认 Base URL：`https://api.runcrate.ai`。
+- 默认 Base URL：`https://api-runcrate-ai.relay.example.invalid`。
 - 鉴权驱动：`bearer`。
 - 创建：`POST /v1/chat/completions`。
 - Agent：`POST /v1/chat/completions`。
@@ -143,7 +143,7 @@
           "creation",
           "agent"
         ],
-        "baseUrl": "https://api.runcrate.ai",
+        "baseUrl": "https://api-runcrate-ai.relay.example.invalid",
         "requiresPublicMediaUrls": false,
         "auth": {
           "type": "bearer",

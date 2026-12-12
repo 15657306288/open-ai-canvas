@@ -62,7 +62,7 @@ func TestSaveLogicalModelBundleAllocatesMonotonicRevisionSequence(t *testing.T) 
 	}
 	repo := New(db)
 
-	item := &model.LogicalModel{ID: "LMODEL_1", Code: "demo", Name: "Demo", Capability: "text", Enabled: true, PricePolicy: "unified", BillingMode: "fixed_request", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	item := &model.LogicalModel{ID: "LMODEL_1", Code: "demo", Name: "Demo", Capability: "text", Enabled: true, PublicationScope: "draft", PublicationAllowUserIDsJSON: "[]", PricePolicy: "unified", BillingMode: "fixed_request", CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	first := &model.LogicalModelRevision{ID: "REVISION_1", LogicalModelID: item.ID, CapabilitySpecJSON: `{"version":1,"capability":"text"}`, DefaultOptionsJSON: `{}`, CreatedAt: time.Now()}
 	if err := repo.SaveLogicalModelBundle(item, first, nil, true); err != nil {
 		t.Fatal(err)
@@ -73,6 +73,8 @@ func TestSaveLogicalModelBundleAllocatesMonotonicRevisionSequence(t *testing.T) 
 		t.Fatal(err)
 	}
 	updated.Name = "Demo 2"
+	updated.PublicationScope = "gray"
+	updated.PublicationAllowUserIDsJSON = `["authorized-user"]`
 	updated.UpdatedAt = time.Now()
 	second := &model.LogicalModelRevision{ID: "REVISION_2", LogicalModelID: item.ID, CapabilitySpecJSON: `{"version":1,"capability":"text"}`, DefaultOptionsJSON: `{}`, CreatedAt: time.Now()}
 	if err := repo.SaveLogicalModelBundle(&updated, second, nil, false); err != nil {
@@ -88,6 +90,13 @@ func TestSaveLogicalModelBundleAllocatesMonotonicRevisionSequence(t *testing.T) 
 	}
 	if updated.RevisionSequence != 2 || updated.ActiveRevisionID != "REVISION_2" {
 		t.Fatalf("updated model state = %#v", updated)
+	}
+	var persisted model.LogicalModel
+	if err := db.First(&persisted, "id = ?", item.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if persisted.PublicationScope != "gray" || persisted.PublicationAllowUserIDsJSON != `["authorized-user"]` {
+		t.Fatalf("publication was not saved: %+v", persisted)
 	}
 }
 
@@ -217,3 +226,148 @@ func TestSwitchTaskLogicalRouteCarriesReferenceVideoSnapshot(t *testing.T) {
 		t.Fatalf("route switch dropped the reference video snapshot: %#v", saved)
 	}
 }
+func TestSoftDeleteLogicalModelRestoresDisabledAndPreservesHistory(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:logical-model-soft-delete-restore?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.LogicalModel{}, &model.Task{}, &model.BillingOrder{}); err != nil {
+		t.Fatal(err)
+	}
+	repo := New(db)
+	item := model.LogicalModel{ID: "restore-me", Code: "restore-me", Name: "Restore", Enabled: true, PublicationScope: "all"}
+	if err := db.Create(&item).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Task{ID: "historical-task", LogicalModelID: item.ID, Status: model.TaskStatusSucceeded}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.BillingOrder{ID: "historical-bill", TaskID: "historical-task", UserID: "user"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.ArchiveLogicalModelWithKind(item.ID, nil, time.Now(), "deleted"); err != nil {
+		t.Fatal(err)
+	}
+	archived, err := repo.ArchivedLogicalModels()
+	if err != nil || len(archived) != 1 || archived[0].ArchiveKind != "deleted" {
+		t.Fatalf("archived models = %+v, %v", archived, err)
+	}
+	if err := repo.RestoreLogicalModel(item.ID, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var restored model.LogicalModel
+	if err := db.First(&restored, "id = ?", item.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if restored.ArchivedAt != nil || restored.Enabled || restored.PublicationScope != "all" {
+		t.Fatalf("restored model = %+v", restored)
+	}
+	var tasks, orders int64
+	if err := db.Model(&model.Task{}).Where("id = ?", "historical-task").Count(&tasks).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.BillingOrder{}).Where("id = ?", "historical-bill").Count(&orders).Error; err != nil {
+		t.Fatal(err)
+	}
+	if tasks != 1 || orders != 1 {
+		t.Fatalf("history missing after restore: tasks=%d orders=%d", tasks, orders)
+	}
+}
+
+func TestArchivedRouteGroupRejectsNewTaskAndRestoresDisabled(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:route-group-archive-create?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.LogicalModel{}, &model.SmartRoutePolicy{}, &model.Task{}); err != nil {
+		t.Fatal(err)
+	}
+	repo := New(db)
+	item := model.LogicalModel{ID: "route-archive", Code: "route-archive", Name: "Route", Enabled: true, ActiveRevisionID: "revision-1"}
+	if err := db.Create(&item).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.ArchiveSmartRoutePolicy(item.ID, "deleted", nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	task := &model.Task{ID: "new-route-task", UserID: "user", LogicalModelID: item.ID, LogicalModelRevisionID: item.ActiveRevisionID, Status: model.TaskStatusQueued}
+	if err := repo.CreateTaskWithActiveLimit(task, 5); !errors.Is(err, ErrLogicalModelUnavailable) {
+		t.Fatalf("archived route allowed a new task: %v", err)
+	}
+	if err := repo.RestoreSmartRoutePolicy(item.ID, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var policy model.SmartRoutePolicy
+	if err := db.First(&policy, "logical_model_id = ?", item.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if policy.ArchivedAt != nil || policy.Enabled {
+		t.Fatalf("restored policy was not disabled: %+v", policy)
+	}
+	var restoredGroup model.LogicalModel
+	if err := db.First(&restoredGroup, "id = ?", item.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if restoredGroup.Enabled {
+		t.Fatal("restored group must require model review before receiving tasks")
+	}
+	if err := db.Create(&model.Task{ID: "reconciling-task", LogicalModelID: item.ID, SmartRouteActive: true, Status: model.TaskStatusReconciling}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.ArchiveSmartRoutePolicy(item.ID, "deleted", nil, time.Now()); !errors.Is(err, ErrLogicalModelInUse) {
+		t.Fatalf("route group with a reconciling task was deleted: %v", err)
+	}
+}
+
+func TestDeleteChannelModelAfterRouteGroupArchived(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:channel-model-archived-route?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.ModelChannel{}, &model.ChannelModel{}, &model.LogicalModel{}, &model.LogicalModelRevision{}, &model.LogicalModelRoute{}, &model.SmartRoutePolicy{}, &model.Task{}); err != nil {
+		t.Fatal(err)
+	}
+	repo := New(db)
+	channel := model.ModelChannel{ID: "channel", Scope: model.ChannelScopeSystem, Enabled: true}
+	channelModel := model.ChannelModel{ID: "channel-model", ChannelID: channel.ID, ModelKey: "gpt-image-2", Enabled: true}
+	group := model.LogicalModel{ID: "gray-group", Code: "gray-group", Name: "Gray group", Enabled: true, ActiveRevisionID: "revision"}
+	route := model.LogicalModelRoute{ID: "route", LogicalModelRevisionID: group.ActiveRevisionID, ChannelModelID: channelModel.ID, Enabled: true, Weight: 1}
+	for _, item := range []any{&channel, &channelModel, &group, &route} {
+		if err := db.Create(item).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := repo.DeleteChannelModels(channel.ID, []string{channelModel.ID}, time.Now()); !errors.Is(err, ErrChannelModelInUse) {
+		t.Fatalf("active route deletion error = %v, want ErrChannelModelInUse", err)
+	}
+	if err := repo.ArchiveSmartRoutePolicy(group.ID, "deleted", nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Task{ID: "historical-task", LogicalModelID: group.ID, ChannelModelID: channelModel.ID, Status: model.TaskStatusSucceeded}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Task{ID: "pending-task", LogicalModelID: group.ID, ChannelModelID: channelModel.ID, Status: model.TaskStatusReconciling}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.DeleteChannelModels(channel.ID, []string{channelModel.ID}, time.Now()); !errors.Is(err, ErrChannelModelInUse) {
+		t.Fatalf("reconciling task deletion error = %v, want ErrChannelModelInUse", err)
+	}
+	if err := db.Model(&model.Task{}).Where("id = ?", "pending-task").Update("status", model.TaskStatusSucceeded).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.DeleteChannelModels(channel.ID, []string{channelModel.ID}, time.Now()); err != nil {
+		t.Fatalf("archived route still blocked deletion: %v", err)
+	}
+	var retained model.ChannelModel
+	if err := db.Unscoped().First(&retained, "id = ?", channelModel.ID).Error; err != nil || !retained.DeletedAt.Valid {
+		t.Fatalf("channel model history was not soft deleted: %+v, %v", retained, err)
+	}
+	if err := repo.RestoreSmartRoutePolicy(group.ID, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var restored model.LogicalModel
+	if err := db.First(&restored, "id = ?", group.ID).Error; err != nil || restored.Enabled {
+		t.Fatalf("restored group became available with a deleted candidate: %+v, %v", restored, err)
+	}
+}
+

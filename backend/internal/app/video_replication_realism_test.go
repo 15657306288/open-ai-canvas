@@ -120,7 +120,17 @@ func TestVideoReplicationEveryReplacementSubmitsNaturalSpeechAndFace(t *testing.
 				t.Fatal(err)
 			}
 			if _, err := svc.ConfirmVideoReplicationPlan(project.UserID, project.ID, VideoReplicationPlanInput{Strategy: VideoReplicationStrategySegmented, AudioMode: videoReplicationAudioNative, SpeakLines: true, LipSyncAcknowledged: true}); err != nil {
+				if strings.HasPrefix(tc.mode, "precise-") && strings.Contains(err.Error(), "未开放") {
+					_, genErr := svc.GenerateVideoReplication(project.UserID, project.ID, VideoReplicationGenerateInput{IdempotencyKey: "closed-mode"}, "")
+					if genErr == nil || !strings.Contains(genErr.Error(), "未开放") {
+						t.Fatalf("closed mode reached generation: %v", genErr)
+					}
+					return
+				}
 				t.Fatal(err)
+			}
+			if strings.HasPrefix(tc.mode, "precise-") {
+				t.Fatal("closed mode reached plan confirmation")
 			}
 			_, _ = svc.GenerateVideoReplication(project.UserID, project.ID, VideoReplicationGenerateInput{IdempotencyKey: "natural-all-modes"}, "")
 			runs := videoReplicationRunsByShot(t, svc, project)["shot_0"]
@@ -130,6 +140,21 @@ func TestVideoReplicationEveryReplacementSubmitsNaturalSpeechAndFace(t *testing.
 			for _, required := range []string{"不蜡像脸", "动作有重心", "台词：人物逐字说", "口型：嘴型与人声逐字同步", "温和自然地讲解新品的质感", "不要平铺直叙"} {
 				if !strings.Contains(runs[0].Prompt, required) {
 					t.Fatalf("final request lost %q: %s", required, runs[0].Prompt)
+				}
+			}
+			// 换人 / 换脸是最终请求的第一句硬性要求。
+			switch {
+			case strings.Contains(tc.targets, "model"):
+				if !strings.HasPrefix(runs[0].Prompt, "换人（必须执行）：成片每一帧出现的主要人物都必须是 @图片") || !strings.Contains(runs[0].Prompt, "不能只换商品不换人") {
+					t.Fatalf("person swap must lead the final request: %.300s", runs[0].Prompt)
+				}
+			case strings.Contains(tc.targets, "face"):
+				if !strings.HasPrefix(runs[0].Prompt, "换脸（必须执行）") {
+					t.Fatalf("face swap must lead the final request: %.300s", runs[0].Prompt)
+				}
+			default:
+				if strings.Contains(runs[0].Prompt, "换人（必须执行）") || strings.Contains(runs[0].Prompt, "换脸（必须执行）") {
+					t.Fatalf("no person target must not ask to swap people: %.300s", runs[0].Prompt)
 				}
 			}
 			if strings.Contains(runs[0].Prompt, "原片夸张叫卖") {
@@ -258,4 +283,22 @@ func TestVideoReplicationNativeDubbedTimelineRetainsAdaptedSubtitles(t *testing.
 		}
 	}
 	t.Fatalf("adapted subtitles were lost in native composition: %+v", timeline.Clips)
+}
+
+// 2026-11-11 wan3.0：结构对齐写「主播身穿新衬衫…」，模型把原主播留下只换了衬衫。
+func TestVideoReplicationEditPromptAdaptationNamesSwappedPerson(t *testing.T) {
+	params := VideoReplicationParameters{PromptMaxChars: 8000}
+	refs := []map[string]string{{"category": model.VideoReplicationAssetProductImage}, {"category": model.VideoReplicationAssetModelImage}}
+	shot := VideoReplicationShot{Adaptation: "主播身穿雾霾蓝衬衫背对镜头展示后背"}
+	prompt := videoReplicationEditPrompt("product,model", params, shot, VideoReplicationStoryboard{}, "", refs)
+	if !strings.Contains(prompt, "本段按新结构调整手部动作（其中的主播、模特、人物都是换成 @图片2 后的人物）：主播身穿") {
+		t.Fatalf("adaptation must say the presenter is the swapped person: %s", prompt)
+	}
+	if !strings.Contains(prompt, "穿在身上的被替换商品换成新商品") {
+		t.Fatalf("worn product must not be locked to the original outfit: %s", prompt)
+	}
+	productOnly := videoReplicationEditPrompt("product", params, shot, VideoReplicationStoryboard{}, "", refs[:1])
+	if strings.Contains(productOnly, "其中的主播、模特、人物都是换成") {
+		t.Fatalf("product-only replication must keep the original presenter: %s", productOnly)
+	}
 }

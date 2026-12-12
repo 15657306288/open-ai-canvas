@@ -20,22 +20,6 @@ export function workspaceApiPath(path: string, teamId = workspaceTeamId, method 
 
 export function isSpatialWorkbenchPath(pathname: string) {
     // 画布列表属于用户工作台，只有具体画布编辑器与运营后台保留各自现有视觉契约。
-    const canvasEditor = /^\/canvas\/[^/]+(?:\/|$)/.test(workspacePagePath(pathname));
+    const canvasEditor = /^\/(?:shop\/)?canvas\/[^/]+(?:\/|$)/.test(workspacePagePath(pathname));
     return !canvasEditor && !pathname.startsWith("/admin");
-}
-
-export const WORKSPACE_HOME_RESET_EVENT = "workspace:home-reset";
-
-export type WorkspaceHomeRouteState = {
-    homeReset?: number;
-};
-
-export function createWorkspaceHomeState(): WorkspaceHomeRouteState {
-    return { homeReset: Date.now() };
-}
-
-export function dispatchWorkspaceHomeReset() {
-    if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event(WORKSPACE_HOME_RESET_EVENT));
-    }
 }

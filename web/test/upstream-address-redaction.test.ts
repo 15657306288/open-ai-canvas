@@ -3,7 +3,7 @@ import { generationErrorMessage, redactUpstreamAddress } from "../src/lib/genera
 
 describe("upstream address redaction", () => {
     test("hides the upstream host but keeps the failure cause", () => {
-        const raw = `Post "https://www.kccai.ai/v1/images/generations": http2: server sent GOAWAY and closed the connection`;
+        const raw = `Post "https://www.kccai-ai.relay.example.invalid/v1/images/generations": http2: server sent GOAWAY and closed the connection`;
         expect(redactUpstreamAddress(raw)).toBe(`Post "[链接已隐藏]": http2: server sent GOAWAY and closed the connection`);
     });
 
@@ -24,7 +24,7 @@ describe("upstream address redaction", () => {
     });
 
     test("canvas failure text never renders the upstream host", () => {
-        const message = generationErrorMessage(`Post "https://www.kccai.ai/v1/images/generations": http2: server sent GOAWAY`);
-        expect(message).not.toContain("kccai.ai");
+        const message = generationErrorMessage(`Post "https://www.kccai-ai.relay.example.invalid/v1/images/generations": http2: server sent GOAWAY`);
+        expect(message).not.toContain("kccai-ai.relay.example.invalid");
     });
 });

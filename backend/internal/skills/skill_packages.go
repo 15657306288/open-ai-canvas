@@ -33,19 +33,21 @@ const (
 )
 
 type SkillInstallRequest struct {
-	Name        string
-	Description string
-	Tag         string
-	IsPrivate   bool
+	Name           string
+	Description    string
+	Tag            string
+	PlatformRootID string
+	IsPrivate      bool
 }
 
 type SkillGitHubInstallRequest struct {
-	URL        string `json:"url"`
-	Ref        string `json:"ref"`
-	Subdir     string `json:"subdir"`
-	Tag        string `json:"tag"`
-	IsPrivate  bool   `json:"isPrivate"`
-	AutoUpdate bool   `json:"autoUpdate"`
+	URL            string `json:"url"`
+	Ref            string `json:"ref"`
+	Subdir         string `json:"subdir"`
+	Tag            string `json:"tag"`
+	PlatformRootID string `json:"platformRootId"`
+	IsPrivate      bool   `json:"isPrivate"`
+	AutoUpdate     bool   `json:"autoUpdate"`
 }
 
 type SkillPackageFileItem struct {
@@ -229,7 +231,7 @@ func (s *Service) InstallGitHubSkill(userID string, req SkillGitHubInstallReques
 		}
 		return nil, kernel.WrapAppError(http.StatusBadGateway, "GitHub 技能读取失败，请检查仓库地址和网络", err)
 	}
-	return s.createSkillFromArchive(userID, archive, SkillInstallRequest{Tag: req.Tag, IsPrivate: req.IsPrivate}, "github", canonicalURL, resolvedRef, spec.Subdir, commit, req.AutoUpdate)
+	return s.createSkillFromArchive(userID, archive, SkillInstallRequest{Tag: req.Tag, PlatformRootID: req.PlatformRootID, IsPrivate: req.IsPrivate}, "github", canonicalURL, resolvedRef, spec.Subdir, commit, req.AutoUpdate)
 }
 
 func (s *Service) SyncGitHubSkill(userID string, skillID string) (*SkillItem, error) {
@@ -336,6 +338,25 @@ func (s *Service) createSkillFromArchive(userID string, archive skillPackageArch
 	if err := s.RequireAdministrator(userID); err != nil {
 		return nil, err
 	}
+	rootID := strings.TrimSpace(req.PlatformRootID)
+	if rootID != "" {
+		curation, err := s.repo.SkillCuration(false)
+		if err != nil {
+			return nil, err
+		}
+		valid := false
+		if curation.Enabled {
+			for _, root := range curation.Roots {
+				if root.ID == rootID && root.Enabled && rootID != "__unassigned__" {
+					valid = true
+					break
+				}
+			}
+		}
+		if !valid {
+			return nil, kernel.BadAuthRequest("所选平台分类不存在或已停用")
+		}
+	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		name = archive.Metadata.Name
@@ -377,7 +398,7 @@ func (s *Service) createSkillFromArchive(userID string, archive skillPackageArch
 		Status: skillStatusEnabled, Source: skillSourceUser, Tag: tag, IsPrivate: req.IsPrivate, MarkdownURL: sourceURL, ShowcaseMediaJSON: "[]",
 	}
 	state := &model.UserSkillState{ID: kernel.NewID(), UserID: userID, SkillID: skillID, Added: true, InstalledVersionID: versionID, AutoUpdate: autoUpdate}
-	if err := s.repo.CreateSkillWithPackage(skill, version, files, state); err != nil {
+	if err := s.repo.CreateSkillWithPackage(skill, version, files, state, rootID); err != nil {
 		_ = os.Remove(filepath.Join(s.dataDir, "skill-packages", filepath.FromSlash(packageKey)))
 		return nil, err
 	}

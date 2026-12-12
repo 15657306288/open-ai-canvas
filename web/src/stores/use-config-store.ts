@@ -31,7 +31,7 @@ export { CHANNEL_MODEL_SEPARATOR, normalizeRawModelName, uniqueModelOptions } fr
 export { mergeWorkflowFieldMappings, normalizeRunningHubCapability, normalizeRunningHubWorkflowKind, normalizeWorkflowFieldMappings, type WorkflowFieldMapping } from "./config-workflow-fields";
 export { decodeChannelModel, encodeChannelModel, hasSystemModelPrice, isChannelModelValue, modelDisplayName, modelIcon, modelOptionLabel, modelOptionName, modelOptionsFromChannels, normalizeModelOptionValue } from "./config-model-options";
 
-export type ApiCallFormat = "openai" | "gemini" | "claude";
+export type ApiCallFormat = "openai" | "gemini" | "claude" | "bria";
 export type ChannelInterfaceType = ModelProtocol;
 export type ChannelHeader = { name: string; value: string };
 export type RunningHubCapability = "image" | "video" | "audio";
@@ -123,12 +123,16 @@ export type ModelChannel = {
         defaultOptions?: Record<string, unknown>;
         availability?: PublicChannelModelAvailability;
         available?: boolean;
+        managedNodeOnly?: boolean;
         /** 仅视频模型：挂参考视频的请求是否另计费；用于报价与费用明细。 */
         referenceVideoBilling?: boolean;
         /** 系统目录里的渠道模型行 ID 与路由键：后台按行 ID 保存配置，前台据此找回对应的可选模型。 */
         channelModelId?: string;
         channelId?: string;
         modelKey?: string;
+        /** Ecommerce-only catalog overlay; never returned by creation catalog. */
+        ecommerceEnabled?: boolean;
+        ecommerceSortOrder?: number;
         sortOrder?: number;
     }>;
 };
@@ -151,6 +155,7 @@ export type AiConfig = {
     audioVoice: string;
     audioFormat: string;
     audioSpeed: string;
+    audioAdvancedOptions: string;
     audioLanguage: string;
     audioDialect: string;
     audioInstructions: string;
@@ -166,6 +171,7 @@ export type AiConfig = {
     audioEmotionCalm: string;
     videoSeconds: string;
     vquality: string;
+    videoDraftMode?: boolean;
     videoGenerateAudio: string;
     videoWatermark: string;
     videoArkPrivateAssetUpload: string;
@@ -208,6 +214,7 @@ export const defaultConfig: AiConfig = {
     audioVoice: "alloy",
     audioFormat: "mp3",
     audioSpeed: "1",
+    audioAdvancedOptions: "",
     audioLanguage: "",
     audioDialect: "",
     audioInstructions: "",
@@ -223,6 +230,7 @@ export const defaultConfig: AiConfig = {
     audioEmotionCalm: "0",
     videoSeconds: "6",
     vquality: "720",
+    videoDraftMode: false,
     videoGenerateAudio: "true",
     videoWatermark: "false",
     videoArkPrivateAssetUpload: "true",
@@ -471,6 +479,7 @@ export function normalizeConfigSnapshot(snapshot: ConfigStoreSnapshot | undefine
             audioVoice: config.audioVoice || defaultConfig.audioVoice,
             audioFormat: config.audioFormat || defaultConfig.audioFormat,
             audioSpeed: config.audioSpeed || defaultConfig.audioSpeed,
+            audioAdvancedOptions: config.audioAdvancedOptions || "",
             audioLanguage: config.audioLanguage || "",
             audioDialect: config.audioDialect || "",
             audioInstructions: config.audioInstructions || "",
@@ -509,8 +518,9 @@ function normalizeSelectedModel(value: string, channels: ModelChannel[], options
 export function useEffectiveConfig() {
     const config = useConfigStore((state) => state.config);
     const customChannelsEnabled = useUserStore((state) => state.features.customChannelsEnabled);
+    const isAdmin = useUserStore((state) => state.user?.role === "admin");
     return useMemo(() => {
-        if (!workspaceTeamId) return effectiveConfigForCustomChannels(config, customChannelsEnabled);
+        if (!workspaceTeamId) return effectiveConfigForCustomChannels(config, isAdmin && customChannelsEnabled);
         const channels = config.channels
             .filter((channel) => channel.scope === "system")
             .map((channel) => ({
@@ -518,7 +528,7 @@ export function useEffectiveConfig() {
                 models: channel.models.filter((name) => channel.modelCosts?.some((cost) => cost.model === name && cost.available !== false && cost.capability === "text" && (cost.billingMode === "fixed_request" || cost.billingMode === "token"))),
             }));
         return normalizeConfigSnapshot({ config: { ...config, taskWorkflowProvider: "model", channels } }).config;
-    }, [config, customChannelsEnabled]);
+    }, [config, customChannelsEnabled, isAdmin]);
 }
 
 export function effectiveConfigForCustomChannels(config: AiConfig, customChannelsEnabled: boolean): AiConfig {
@@ -629,14 +639,16 @@ export function defaultBaseUrlForApiFormat(apiFormat: ApiCallFormat) {
 }
 
 export function defaultBaseUrlForChannelInterface(interfaceType?: ChannelInterfaceType) {
+    if (interfaceType === "lec-video") return "";
+    if (interfaceType === "nezhagate-seedance-25" || interfaceType === "nezhagate-seedance-25-30s") return "";
     if (interfaceType === "gemini-veo" || interfaceType === "gemini-image") return GEMINI_BASE_URL;
-    if (interfaceType === "novita-video") return "https://api.novita.ai/v3";
+    if (interfaceType === "novita-video") return "";
     if (interfaceType === "volcengine-ark-agent-plan-image" || interfaceType === "volcengine-ark-agent-plan-video") return "https://ark.cn-beijing.volces.com/api/plan/v3";
-    if (interfaceType === "volcengine-ark-image" || interfaceType === "volcengine-ark-video") return "https://ark.cn-beijing.volces.com/api/v3";
+    if (interfaceType === "volcengine-ark-image" || interfaceType === "volcengine-ark-video" || interfaceType === "volcengine-ark-seedance-25") return "https://ark.cn-beijing.volces.com/api/v3";
     if (interfaceType === "volcengine-jimeng-image" || interfaceType === "volcengine-jimeng-video") return "https://visual.volcengineapi.com";
     if (interfaceType === "minimax-video") return "https://api.minimaxi.com";
     if (interfaceType === "minimax-speech") return "https://api.minimax.cn";
-    if (interfaceType === "evolink-seed-audio" || interfaceType === "evolink-qwen-audio-tts") return "https://api.evolink.ai";
+    if (interfaceType === "evolink-seed-audio" || interfaceType === "evolink-qwen-audio-tts") return "";
     if (interfaceType === "grok-image" || interfaceType === "newapi" || interfaceType === "newapi-channel-1" || interfaceType === "newapi-channel-2" || interfaceType === "xai-video") return "";
     return OPENAI_BASE_URL;
 }
@@ -646,7 +658,7 @@ function capabilityForChannelInterface(interfaceType?: ChannelInterfaceType): Mo
 }
 
 function normalizeApiFormat(apiFormat: unknown): ApiCallFormat {
-    return apiFormat === "gemini" || apiFormat === "claude" ? apiFormat : "openai";
+    return apiFormat === "gemini" || apiFormat === "claude" || apiFormat === "bria" ? apiFormat : "openai";
 }
 
 function normalizeChannelInterfaceType(value: unknown): ChannelInterfaceType | undefined {

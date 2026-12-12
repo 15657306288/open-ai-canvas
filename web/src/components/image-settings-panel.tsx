@@ -41,6 +41,7 @@ const aspectOptions: AspectOption[] = [
 type ImageSettingsPanelProps = {
     config: AiConfig;
     onConfigChange: (key: "quality" | "imageResolution" | "size" | "transparentBackground" | "count" | "imageParameters", value: string) => void;
+    onSizeSelection?: (size: string, quality?: string, resolution?: string) => void;
     theme: CanvasTheme;
     showTitle?: boolean;
     showQuality?: boolean;
@@ -73,6 +74,7 @@ export function ImageProfileControls({
     protocol,
     priceTiers = [],
     onConfigChange,
+    onSizeSelection,
     theme,
     showTitle = true,
     showQuality = true,
@@ -80,7 +82,7 @@ export function ImageProfileControls({
     showSize = true,
     showCount = true,
     className = "w-[304px] space-y-3 rounded-2xl px-1 py-0.5",
-    maxCount = 15,
+    maxCount = 10,
     quickCount = 3,
     countLimit,
     bypassPriceGuard = false,
@@ -166,7 +168,7 @@ export function ImageProfileControls({
                         size={activeSize}
                         quality={quality}
                         imageResolution={normalized.imageResolution}
-                        onChange={(size, nextQuality, nextResolution) => applyImageSizeSelection(onConfigChange, size, nextQuality, nextResolution)}
+                        onChange={(size, nextQuality, nextResolution) => (onSizeSelection ? onSizeSelection(size, nextQuality, nextResolution) : applyImageSizeSelection(onConfigChange, size, nextQuality, nextResolution))}
                     />
                 ) : null}
             </div>

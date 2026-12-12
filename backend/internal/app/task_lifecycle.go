@@ -31,22 +31,6 @@ func (s *Service) taskLifecycle() *taskLifecycleCoordinator {
 }
 
 func (w *taskLifecycleCoordinator) retryTask(userID string, id string) (*model.Task, error) {
-	return w.prepareRetry(userID, id, w.enqueueRetry)
-}
-
-// QuoteTaskRetry runs the same eligibility and pricing checks without persisting the order.
-func (s *Service) QuoteTaskRetry(userID, id string) (int64, error) {
-	var amount int64
-	_, err := s.taskLifecycle().prepareRetry(userID, id, func(_ string, task *model.Task, order *model.BillingOrder) (*model.Task, error) {
-		if order != nil {
-			amount = order.AmountMicrocredits
-		}
-		return task, nil
-	})
-	return amount, err
-}
-
-func (w *taskLifecycleCoordinator) prepareRetry(userID, id string, complete func(string, *model.Task, *model.BillingOrder) (*model.Task, error)) (*model.Task, error) {
 	s := w.service
 	if s.IsDraining() {
 		return nil, &AppError{Status: 503, Code: 503, Message: "服务正在维护，暂不接受任务重试", Retryable: true}
@@ -54,6 +38,9 @@ func (w *taskLifecycleCoordinator) prepareRetry(userID, id string, complete func
 	task, err := s.repo.TaskForUser(userID, id)
 	if err != nil {
 		return nil, err
+	}
+	if task.Type == model.TaskTypeShopClipAnalysis || task.Type == model.TaskTypeShopClipRender {
+		return nil, BadAuthRequest("请回到视频剪辑确认积分后重试")
 	}
 	if task.MediaRecoveryJSON != "" {
 		return nil, BadAuthRequest("作品已生成，请使用重试保存，不要重复生成")
@@ -93,18 +80,19 @@ func (w *taskLifecycleCoordinator) prepareRetry(userID, id string, complete func
 	if err := s.prepareLogicalTaskRetry(task, billingInput); err != nil {
 		return nil, err
 	}
+	if err := s.requireRetryChannelAccess(userID, task, billingInput); err != nil {
+		return nil, err
+	}
 	if err := s.requireCustomChannelsForTaskInput(billingInput); err != nil {
+		return nil, err
+	}
+	if err := s.requireAdminForCustomTask(userID, billingInput); err != nil {
 		return nil, err
 	}
 	billingOrder, err := s.taskBillingOrder(userID, task, billingInput)
 	if err != nil {
 		return nil, err
 	}
-	return complete(userID, task, billingOrder)
-}
-
-func (w *taskLifecycleCoordinator) enqueueRetry(userID string, task *model.Task, billingOrder *model.BillingOrder) (*model.Task, error) {
-	s := w.service
 	policy, err := s.RuntimePolicy()
 	if err != nil {
 		return nil, err
@@ -134,6 +122,45 @@ func (w *taskLifecycleCoordinator) enqueueRetry(userID string, task *model.Task,
 	}
 	_ = s.log(userID, task.ID, "info", "任务已重新入队", "")
 	return taskForOutput(*task), nil
+}
+
+// requireRetryChannelAccess enforces group access independently of billing.
+func (s *Service) requireRetryChannelAccess(userID string, task *model.Task, input map[string]any) error {
+	channelID := ""
+	if task.LogicalModelID != "" {
+		cm, err := s.repo.ChannelModel(task.ChannelModelID)
+		if err != nil {
+			return err
+		}
+		channelID = strings.TrimSpace(cm.ChannelID)
+		if channelID == "" {
+			return ModelCatalogMismatch("历史任务缺少有效渠道")
+		}
+	} else if config, ok := input["config"].(map[string]any); ok {
+		channelID, _ = config["channelId"].(string)
+		channelID = strings.TrimSpace(channelID)
+		if channelID == "" {
+			if baseURL, ok := config["baseUrl"].(string); ok {
+				channelID = systemChannelIDFromBaseURL(baseURL)
+			}
+		}
+	}
+	if channelID == "" {
+		return nil
+	}
+	actorID := userID
+	if _, team := model.TeamIDFromContentKey(task.UserID); team {
+		var err error
+		actorID, err = s.taskModelActor(task)
+		if err != nil {
+			return err
+		}
+	}
+	access, err := s.userGroupAccess(actorID)
+	if err != nil {
+		return err
+	}
+	return access.requireChannel(channelID)
 }
 
 // 只使用锁定的旧执行证据授权释放；缺少诊断或上游状态不明不能推断为未提交。
@@ -168,11 +195,16 @@ func (w *taskLifecycleCoordinator) cancelTask(ctx context.Context, userID string
 	return w.cancelTaskWithIntent(ctx, userID, id, model.TaskCancellationIntent{Source: model.TaskCancellationUserRequest, ActorID: userID})
 }
 
-func (w *taskLifecycleCoordinator) cancelTaskWithIntent(_ context.Context, userID string, id string, intent model.TaskCancellationIntent) (*model.Task, error) {
-	return w.cancelTaskWithCommit(userID, id, intent, nil)
+func (w *taskLifecycleCoordinator) cancelTaskWithIntent(ctx context.Context, userID string, id string, intent model.TaskCancellationIntent) (*model.Task, error) {
+	return w.cancelTaskWithContext(ctx, userID, id, intent, nil)
 }
 
 func (w *taskLifecycleCoordinator) cancelTaskWithCommit(userID, id string, intent model.TaskCancellationIntent, onQueuedCancel func(*repository.Repository) error) (*model.Task, error) {
+	return w.cancelTaskWithContext(context.Background(), userID, id, intent, onQueuedCancel)
+}
+
+// cancelTaskWithContext 合并上游 v1.9.0 的排队取消提交钩子（onQueuedCancel）与生产的店铺剪辑取消（需要 ctx）。
+func (w *taskLifecycleCoordinator) cancelTaskWithContext(ctx context.Context, userID, id string, intent model.TaskCancellationIntent, onQueuedCancel func(*repository.Repository) error) (*model.Task, error) {
 	s := w.service
 	switch intent.Source {
 	case model.TaskCancellationUserRequest, model.TaskCancellationParentCancelled, model.TaskCancellationParentFailed, model.TaskCancellationWorkerContext:
@@ -185,6 +217,29 @@ func (w *taskLifecycleCoordinator) cancelTaskWithCommit(userID, id string, inten
 	}
 	if onQueuedCancel != nil && task.Status != model.TaskStatusQueued {
 		return nil, repository.ErrTaskStateConflict
+	}
+	if onQueuedCancel == nil && (task.Type == model.TaskTypeShopClipAnalysis || task.Type == model.TaskTypeShopClipRender) {
+		var input struct {
+			ClipID string `json:"clipId"`
+		}
+		if err := json.Unmarshal([]byte(task.InputJSON), &input); err != nil || input.ClipID == "" {
+			return nil, BadAuthRequest("剪辑项目引用无效")
+		}
+		project, err := s.repo.ShopClip(userID, input.ClipID)
+		if err != nil {
+			return nil, err
+		}
+		if project.TaskID != task.ID {
+			return nil, BadAuthRequest("剪辑任务已被替换，请刷新后重试")
+		}
+		if _, err := s.CancelShopClip(ctx, userID, project.ID); err != nil {
+			return nil, err
+		}
+		latest, err := s.repo.TaskForUser(userID, id)
+		if err != nil {
+			return nil, err
+		}
+		return taskForOutput(*latest), nil
 	}
 	if task.Status != model.TaskStatusQueued && task.Status != model.TaskStatusRunning {
 		if task.Status == model.TaskStatusCancelled {
@@ -203,7 +258,7 @@ func (w *taskLifecycleCoordinator) cancelTaskWithCommit(userID, id string, inten
 		if onQueuedCancel != nil {
 			return nil, repository.ErrTaskStateConflict
 		}
-		return nil, BadAuthRequest("第三方请求已提交，任务不可取消")
+		return nil, BadAuthRequest(videoReplicationUpstreamSubmittedCancellationMessage)
 	}
 	originalStatus := task.Status
 	now := time.Now()

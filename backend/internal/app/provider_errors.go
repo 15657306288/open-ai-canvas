@@ -38,6 +38,7 @@ type providerHTTPError struct {
 	Status     string
 	Body       string
 	RetryAfter time.Duration
+	RequestID  string
 }
 
 type providerResponseDecodeError struct {
@@ -82,6 +83,8 @@ type providerAnalyticsContext struct {
 	Billing               taskBillingLifecycle
 	UserID                string
 	TaskID                string
+	RouteAttemptID        string
+	SmartRouteActive      bool
 	TraceID               string
 	RequestID             string
 	BillingOrderID        string
@@ -111,7 +114,8 @@ func withProviderProtocol(ctx context.Context, metadata protocol.Metadata) conte
 }
 
 func withProviderAnalytics(ctx context.Context, service *Service, task model.Task) context.Context {
-	metadata := providerAnalyticsContext{Service: service, UserID: task.UserID, TaskID: task.ID, TraceID: task.TraceID, RequestID: task.RequestID, BillingOrderID: task.BillingOrderID, Capability: capabilityFromTaskType(task.Type), Operation: task.Operation, Model: task.Model, ProviderRequestID: task.ProviderRequestID}
+	metadata := providerAnalyticsContext{Service: service, UserID: task.UserID, TaskID: task.ID, TraceID: task.TraceID, RequestID: task.RequestID, BillingOrderID: task.BillingOrderID, Capability: capabilityFromTaskType(task.Type), Operation: task.Operation, Model: task.Model, ProviderRequestID: task.ProviderRequestID, SmartRouteActive: task.SmartRouteActive}
+	metadata.RouteAttemptID, _ = ctx.Value(providerAttemptIDContext{}).(string)
 	if service != nil {
 		metadata.Billing = service.taskBilling()
 	}
@@ -176,7 +180,7 @@ func (e providerHTTPError) summary() string {
 	case 524:
 		return "上游网关超时（524）：模型请求可能仍在服务端执行并产生费用，请勿立即重试，请先到供应商后台核对任务或账单"
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
-		return "模型服务拒绝了请求，请检查模型和参数"
+		return providerRejectedRequestMessage
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return "模型服务鉴权失败，请检查 API Key 和模型权限"
 	case http.StatusPaymentRequired:
@@ -231,10 +235,8 @@ func providerPayloadErrorCategory(raw string) (string, bool) {
 	// 该类目排在安全审核之前：错误码已经足够具体，比通用审核提示更可行动。
 	case strings.Contains(normalized, "privacyinformation"), strings.Contains(normalized, "sensitivecontentdetected"):
 		return "输入素材疑似包含真人形象，该模型拒绝生成，请更换为非真人素材或改用其他模型", true
-	// 中文供应商的拒绝原文不含英文关键词，补少量稳定的拒绝措辞；不匹配「肖像」「色情」等可能回显提示词的单词。
-	case strings.Contains(normalized, "safety"), strings.Contains(normalized, "moderation"), strings.Contains(normalized, "content policy"), strings.Contains(normalized, "blocked"),
-		strings.Contains(normalized, "违反了关于"), strings.Contains(normalized, "防护限制"), strings.Contains(normalized, "安全策略"), strings.Contains(normalized, "内容安全"), strings.Contains(normalized, "违规内容"):
-		return "请求内容未通过模型服务安全审核，请调整后重试", true
+	case strings.Contains(normalized, "safety"), strings.Contains(normalized, "moderation"), strings.Contains(normalized, "content policy"), strings.Contains(normalized, "content_policy"), strings.Contains(normalized, "blocked"):
+		return providerModerationMessage, true
 	// 工具调用与工具结果不配对：上游要求 assistant 消息声明的每一个 tool_call_id 都在
 	// 紧随其后的 tool 消息里被回应。这是**我们组装请求**的问题——用户改提示词或查额度
 	// 都没用——所以文案指向反馈而不是"调整输入"。
@@ -260,7 +262,7 @@ func providerPayloadErrorCategory(raw string) (string, bool) {
 		strings.Contains(normalized, "tool_choice") && (strings.Contains(normalized, "not support") || strings.Contains(normalized, "unsupported")):
 		return "当前模型为思考/推理模式，不支持强制工具调用（tool_choice=required），请改用自动工具选择或更换非思考模式模型", true
 	case strings.Contains(normalized, "invalid"), strings.Contains(normalized, "parameter"), strings.Contains(normalized, "argument"):
-		return "模型服务拒绝了请求，请检查模型和参数", true
+		return providerRejectedRequestMessage, true
 	}
 	return "", false
 }

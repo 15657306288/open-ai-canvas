@@ -5,7 +5,7 @@
 import { catalogIdOf, type CreationInspiration } from "./catalog";
 
 /** 用户可以改写的字段。id 与 sourceId 是归属标识，不参与改写。 */
-export type InspirationOverride = Partial<Pick<CreationInspiration, "title" | "description" | "image" | "mode" | "prompt" | "promptZh" | "category" | "tags" | "ratio">>;
+export type InspirationOverride = Partial<Pick<CreationInspiration, "title" | "description" | "image" | "videoUrl" | "mode" | "prompt" | "promptZh" | "category" | "tags" | "ratio">>;
 
 export type InspirationOverlay = {
     /** 用户新建的条目，id 一定是自定义前缀。 */

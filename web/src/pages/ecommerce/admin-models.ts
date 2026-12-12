@@ -4,6 +4,21 @@ import { getCommerceAgentSetting, type CommerceAgentModelRef, type CommerceAgent
 import { modelOptionName } from "@/stores/config-model-options";
 import { resolveModelChannel, selectableModelsByCapability, type AiConfig } from "@/stores/use-config-store";
 
+/**
+ * Compatibility surface for existing ecommerce selectors. Ecommerce now uses
+ * the same model catalog as the creative workspace, so these values are not
+ * stored or applied separately.
+ */
+export type CommerceModelOverride = { enabled?: boolean; displayName?: string; sortOrder?: number };
+
+export function applyCommerceModelOverrides(config: AiConfig, _overrides: Record<string, CommerceModelOverride>): AiConfig {
+    return config;
+}
+
+export function useCommerceDisplayConfig(config: AiConfig): AiConfig {
+    return config;
+}
+
 const hasRef = (ref?: CommerceAgentModelRef | null) => Boolean(ref?.channelModelId || ref?.logicalModelId);
 
 /**
@@ -34,22 +49,12 @@ export type CommerceAdminModels = {
     problem: string;
 };
 
-/** 未在后台显式保存阶段模型时，优先回退到可识图的系统渠道模型（避免自定义渠道导致无法走服务端报价）。 */
-export function pickCommerceAdminFallbackModel(config: AiConfig, textModels: string[]): string {
-    const canReadImages = (value: string) => (modelCapabilityConfigFor(config, value).text?.references.maxImages || 0) > 0;
-    return (
-        textModels.find((value) => resolveModelChannel(config, value).scope === "system" && canReadImages(value)) ||
-        textModels.find(canReadImages) ||
-        ""
-    );
-}
-
 /**
  * The ecommerce Agent analysis models are fixed by the administrator; users only
  * choose the image model. When nothing is configured the first text model with
  * image input is used so a fresh deployment still works.
  */
-export function useCommerceAdminModels(config: AiConfig): CommerceAdminModels {
+export function useCommerceAdminModels(config: AiConfig, requireConfigured = false): CommerceAdminModels {
     const [setting, setSetting] = useState<CommerceAgentSetting | null>(null);
     const [loadError, setLoadError] = useState("");
     useEffect(() => {
@@ -68,7 +73,7 @@ export function useCommerceAdminModels(config: AiConfig): CommerceAdminModels {
     const textModels = useMemo(() => selectableModelsByCapability(config, "text"), [config]);
     return useMemo(() => {
         if (!setting) return { planningModel: "", visionModel: "", loaded: false, problem: loadError };
-        const fallback = pickCommerceAdminFallbackModel(config, textModels);
+        const fallback = requireConfigured ? "" : textModels.find((value) => (modelCapabilityConfigFor(config, value).text?.references.maxImages || 0) > 0) || "";
         const planningModel = hasRef(setting) ? matchCommerceAdminModel(config, textModels, setting) : fallback;
         const visionModel = hasRef(setting.vision) ? matchCommerceAdminModel(config, textModels, setting.vision) : planningModel;
         const problem = !planningModel
@@ -79,5 +84,5 @@ export function useCommerceAdminModels(config: AiConfig): CommerceAdminModels {
               ? "后台指定的商品识别模型当前不可用，请联系管理员在「电商 Agent 配置」重新选择"
               : "";
         return { planningModel, visionModel, loaded: true, problem };
-    }, [setting, loadError, config, textModels]);
+    }, [setting, loadError, config, textModels, requireConfigured]);
 }

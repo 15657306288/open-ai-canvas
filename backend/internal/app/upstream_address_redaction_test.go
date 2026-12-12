@@ -11,7 +11,7 @@ func TestRedactUpstreamAddressHidesEndpoint(t *testing.T) {
 	cases := []struct{ name, raw, want string }{
 		{
 			name: "goaway keeps cause but hides host",
-			raw:  `Post "https://www.kccai.ai/v1/images/generations": http2: server sent GOAWAY and closed the connection`,
+			raw:  `Post "https://www.kccai-ai.relay.example.invalid/v1/images/generations": http2: server sent GOAWAY and closed the connection`,
 			want: `Post "[链接已隐藏]": http2: server sent GOAWAY and closed the connection`,
 		},
 		{
@@ -43,11 +43,11 @@ func TestRedactUpstreamAddressHidesEndpoint(t *testing.T) {
 func TestTaskFailureMessageHidesUpstreamHost(t *testing.T) {
 	postErr := &url.Error{
 		Op:  "Post",
-		URL: "https://www.kccai.ai/v1/images/generations",
+		URL: "https://www.kccai-ai.relay.example.invalid/v1/images/generations",
 		Err: errors.New("http2: server sent GOAWAY and closed the connection"),
 	}
 	got := taskFailureMessage(postErr)
-	if strings.Contains(got, "kccai.ai") {
+	if strings.Contains(got, "kccai-ai.relay.example.invalid") {
 		t.Fatalf("task failure message leaked upstream host: %q", got)
 	}
 	if !strings.Contains(got, upstreamAddressLinkPlaceholder) {

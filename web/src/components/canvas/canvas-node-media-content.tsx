@@ -3,6 +3,7 @@
 // 视频只有在进入视口且被激活时才加载真实播放地址（useNearViewport / useVideoPlaybackUrl），
 // 避免大画布上同时拉取大量视频。
 
+import { useTranslation } from "react-i18next";
 import { Image as ImageIcon, ImageOff, LoaderCircle, Music2, Play, RotateCw, Video } from "lucide-react";
 import "./canvas-image-state.css";
 import "./canvas-video-preview-play.css";
@@ -16,7 +17,6 @@ import { CanvasSubtitleOverlay } from "./canvas-subtitle-overlay";
 import { type CanvasNodeData, CanvasNodeType } from "@/types/canvas";
 import { CanvasAudioPlayer } from "./canvas-audio-player";
 import { buildLibTVImagePreviewUrl, buildLibTVVideoSourceUrl } from "@/lib/canvas/libtv-import";
-import { bindCanvasVideoHoverPreview } from "@/lib/canvas/canvas-video-hover-preview";
 import { resolveVideoMediaUrl } from "@/services/file-storage";
 import { hydrateCanvasVideoPreview } from "@/services/canvas-video-preview";
 import { type CanvasTheme } from "@/lib/canvas-theme";
@@ -232,21 +232,16 @@ export function InactiveVideoPreview({ node, theme, onPlay }: Pick<CanvasNodeCon
     const persistedPreview = canvasNodeVideoPreviewReference(node);
     const persistedPreviewSource = persistedPreview?.src || "";
     const persistedPreviewStorageKey = persistedPreview?.storageKey || "";
-    const hasPersistedPreview = Boolean(persistedPreviewSource || persistedPreviewStorageKey);
+    const previewIdentity = `${persistedPreviewStorageKey}:${persistedPreviewSource}`;
+    const [failedPreviewIdentity, setFailedPreviewIdentity] = useState<string | null>(null);
+    const markPreviewFailed = useCallback(() => setFailedPreviewIdentity(previewIdentity), [previewIdentity]);
+    const hasPersistedPreview = Boolean(persistedPreviewSource || persistedPreviewStorageKey) && failedPreviewIdentity !== previewIdentity;
     const { updateMetadata, updateMediaNode } = useCanvasNodeActions();
     const updateMetadataRef = useRef(updateMetadata);
     const updateMediaNodeRef = useRef(updateMediaNode);
     const [hydrating, setHydrating] = useState(false);
     const [localPreviewUrl, setLocalPreviewUrl] = useState("");
     const localPreviewUrlRef = useRef("");
-
-    useEffect(() => {
-        const element = previewRef.current;
-        if (!element) return;
-        const content = node.metadata?.content || "";
-        const fallback = node.metadata?.importSource?.provider === "libtv" ? buildLibTVVideoSourceUrl(content) : content;
-        return bindCanvasVideoHoverPreview(element, () => resolveVideoMediaUrl(node.metadata?.storageKey, fallback));
-    }, [node.metadata?.content, node.metadata?.storageKey, node.metadata?.importSource?.provider]);
 
     useEffect(() => {
         updateMetadataRef.current = updateMetadata;
@@ -322,7 +317,7 @@ export function InactiveVideoPreview({ node, theme, onPlay }: Pick<CanvasNodeCon
                         draggable={false}
                         className="pointer-events-none size-full select-none object-contain"
                         loadingFallback={<LoaderCircle className="size-5 animate-spin text-white/55" />}
-                        fallback={<Video className="size-7 text-white/40" />}
+                        fallback={<UnavailableVideoPoster onUnavailable={markPreviewFailed} />}
                     />
                 ) : (
                     <img src={localPreviewUrl} alt={`${node.title || "视频"} 静态预览`} loading="lazy" decoding="sync" draggable={false} className="pointer-events-none size-full select-none object-contain" />
@@ -337,6 +332,11 @@ export function InactiveVideoPreview({ node, theme, onPlay }: Pick<CanvasNodeCon
             <VideoPreviewPlayButton title={node.title || "视频"} onPlay={onPlay} />
         </div>
     );
+}
+
+function UnavailableVideoPoster({ onUnavailable }: { onUnavailable: () => void }) {
+    useEffect(onUnavailable, [onUnavailable]);
+    return <Video className="size-7 text-white/40" />;
 }
 
 export function VideoPreviewPlayButton({ title, onPlay }: { title: string; onPlay: () => void }) {
@@ -361,6 +361,8 @@ export function VideoPreviewPlayButton({ title, onPlay }: { title: string; onPla
 
 const videoPlaybackRecoveryMaxAttempts = 8;
 const videoPlaybackRecoveryDelayMs = 1_500;
+// 恢复成功超过这段时间后再次出错（签名地址再次过期）时允许重新恢复。
+const videoPlaybackRecoveryCooldownMs = 60_000;
 
 function waitForVideoPlaybackRecovery(signal: AbortSignal) {
     return new Promise<void>((resolve) => {
@@ -383,11 +385,13 @@ export function useVideoPlaybackUrl(node: CanvasNodeData, active: boolean) {
     const [loading, setLoading] = useState(false);
     const recoveryRef = useRef<AbortController | null>(null);
     const recoveryAttemptedRef = useRef(false);
+    const recoveredAtRef = useRef(0);
     const sourceGenerationRef = useRef(0);
 
     useEffect(() => {
         sourceGenerationRef.current += 1;
         recoveryAttemptedRef.current = false;
+        recoveredAtRef.current = 0;
         recoveryRef.current?.abort();
         recoveryRef.current = null;
         let cancelled = false;
@@ -417,11 +421,14 @@ export function useVideoPlaybackUrl(node: CanvasNodeData, active: boolean) {
 
     const onError = () => {
         const resourceId = resourceIdFromStorageKey(storageKey);
-        if (!active || !resourceId || recoveryAttemptedRef.current) {
+        // 刚恢复就又出错说明不是地址问题，不再重试；恢复后隔一段时间再出错按地址再次过期处理。
+        const recoveredLongAgo = recoveredAtRef.current > 0 && Date.now() - recoveredAtRef.current >= videoPlaybackRecoveryCooldownMs;
+        if (!active || !resourceId || (recoveryAttemptedRef.current && !recoveredLongAgo)) {
             if (!resourceId) setUrl("");
             return;
         }
         recoveryAttemptedRef.current = true;
+        recoveredAtRef.current = 0;
         const controller = new AbortController();
         const generation = sourceGenerationRef.current;
         recoveryRef.current?.abort();
@@ -442,20 +449,24 @@ export function useVideoPlaybackUrl(node: CanvasNodeData, active: boolean) {
                     break;
                 }
                 const status = String(resource.playbackStatus || "").toLowerCase();
-                if (resource.status !== "ready" || status === "none" || status === "failed") break;
-                if (status !== "ready") {
+                if (resource.status !== "ready" || status === "failed") break;
+                // 无需转码的视频（none/空）出错多半是签名地址过期或网络中断，重新签发原片地址即可恢复播放；
+                // 需要转码的视频要等兼容副本就绪。
+                const needsPlaybackCopy = status !== "none" && status !== "";
+                if (needsPlaybackCopy && status !== "ready") {
                     if (resource.provider !== "local") break;
                     continue;
                 }
 
                 try {
                     const access = await getResourceAccess(storageKey, "display", "playback", "", { forceRefresh: true });
-                    if (access.actualVariant !== "playback") continue;
+                    if (needsPlaybackCopy && access.actualVariant !== "playback") continue;
                     const resolved = resolveResourceAccessURL(access.url);
                     if (!resolved) continue;
                     if (!controller.signal.aborted && generation === sourceGenerationRef.current) {
                         setUrl(resolved);
                         setLoading(false);
+                        recoveredAtRef.current = Date.now();
                     }
                     return;
                 } catch {
@@ -886,6 +897,7 @@ export function BatchFrame({
     onToggleBatch?: () => void;
     children: ReactNode;
 }) {
+    useTranslation();
     const isBatchRoot = batchCount > 1;
     return (
         <div

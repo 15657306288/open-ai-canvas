@@ -1,4 +1,4 @@
-import { PanelsTopLeft, Eraser, FolderOpen, Hand, MousePointer2, Palette, PersonStanding, Plus, Redo2, Trash2, Undo2 } from "lucide-react";
+import { PanelsTopLeft, Eraser, FolderOpen, Hand, MousePointer2, Palette, PersonStanding, Plus, Shirt, Redo2, Trash2, Undo2, BriefcaseBusiness } from "lucide-react";
 
 import { registerToolbarTools, type ToolDefinition } from "@/lib/canvas/tool-registry";
 import type { CanvasToolMode } from "@/types/canvas";
@@ -60,6 +60,18 @@ export const mainToolbarTools: ToolDefinition[] = [
         run: (ctx, event) => ctx.handlers.onToggleAddPanel(event!),
     },
     {
+        id: "tool-toolbox",
+        toolbar: "main",
+        category: "create",
+        label: "工具箱",
+        icon: <BriefcaseBusiness />,
+        defaultVisible: true,
+        defaultOrder: 55,
+        expands: true,
+        active: (ctx) => Boolean(ctx.toolboxPanelOpen),
+        run: (ctx, event) => ctx.handlers.onToggleToolboxPanel?.(event!),
+    },
+    {
         id: "tool-assets",
         toolbar: "main",
         category: "resource",
@@ -80,6 +92,17 @@ export const mainToolbarTools: ToolDefinition[] = [
         defaultOrder: 62,
         applicable: (ctx) => Boolean(ctx.handlers.onOpenPoseLibrary),
         run: (ctx) => ctx.handlers.onOpenPoseLibrary?.(),
+    },
+    {
+        id: "tool-garment-library",
+        toolbar: "main",
+        category: "resource",
+        label: "服装库",
+        icon: <Shirt />,
+        defaultVisible: true,
+        defaultOrder: 63,
+        applicable: (ctx) => Boolean(ctx.handlers.onOpenGarmentLibrary),
+        run: (ctx) => ctx.handlers.onOpenGarmentLibrary?.(),
     },
     {
         id: "tool-style",

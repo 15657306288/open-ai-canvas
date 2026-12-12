@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { agentPlanVisible, latestAgentPlanItems, pendingAgentQuestion } from "@/lib/canvas/cloud-agent-plan";
+import { advanceOmniPlanFromTool, agentPlanVisible, latestAgentPlanItems, pendingAgentQuestion, preserveOmniVerifiedPlan } from "@/lib/canvas/cloud-agent-plan";
 
 const items = (...statuses: Array<"pending" | "doing" | "done">) => statuses.map((status, index) => ({ id: `${index + 1}`, title: `第 ${index + 1} 项`, status }));
 
@@ -37,6 +37,33 @@ describe("latestAgentPlanItems", () => {
         expect(latestAgentPlanItems([])).toEqual([]);
         expect(latestAgentPlanItems([{ id: "user-1" }, { id: "plan-run-1", planItems: [] }])).toEqual([]);
         expect(agentPlanVisible([])).toBe(false);
+    });
+});
+
+describe("omni plan verified progress", () => {
+    const plan = [
+        { id: "read", title: "读取画布状态", status: "done" as const },
+        { id: "copy", title: "策划插画文案并落到 Markdown 节点", status: "doing" as const },
+        { id: "image", title: "按文案生成插画并等待结果", status: "pending" as const },
+        { id: "review", title: "核对结果并交付成品", status: "pending" as const },
+    ];
+
+    test("replayed text write and finished image advance the current step", () => {
+        const afterText = advanceOmniPlanFromTool(plan, { toolName: "canvas_apply_ops", result: { committed: true }, arguments: JSON.stringify({ ops: [{ type: "add_node", nodeType: "text", content: "小猫看书" }] }) });
+        expect(afterText.map((item) => item.status)).toEqual(["done", "done", "doing", "pending"]);
+        const submitted = advanceOmniPlanFromTool(afterText, { toolName: "generate_media", result: { phase: "submission", status: "running", nodeId: "image" }, arguments: '{"mode":"image"}' });
+        expect(submitted).toEqual(afterText);
+        const finished = advanceOmniPlanFromTool(afterText, { toolName: "generate_media", result: { phase: "completion", status: "succeeded", nodeId: "image" }, arguments: '{"mode":"image"}' });
+        expect(finished.map((item) => item.status)).toEqual(["done", "done", "done", "doing"]);
+        expect(preserveOmniVerifiedPlan(finished, plan)[2].status).toBe("done");
+        expect(preserveOmniVerifiedPlan([{ id: "draft", title: "可重做的草稿", status: "done" }], [{ id: "draft", title: "可重做的草稿", status: "doing" }])[0].status).toBe("doing");
+    });
+
+    test("one result does not complete several images or review", () => {
+        const multi = [{ id: "images", title: "生成8张详情页图片", status: "doing" as const }];
+        const payload = { toolName: "generate_media", result: { phase: "completion", status: "succeeded", nodeId: "image-1" }, arguments: '{"mode":"image"}' };
+        expect(advanceOmniPlanFromTool(multi, payload)).toEqual(multi);
+        expect(advanceOmniPlanFromTool([{ id: "review", title: "核对生成结果", status: "doing" }], payload)[0].status).toBe("doing");
     });
 });
 

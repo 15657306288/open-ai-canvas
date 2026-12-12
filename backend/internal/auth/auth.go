@@ -62,15 +62,19 @@ type LoginRequest struct {
 
 type PublicAuthSettings struct {
 	VerificationPolicy
-	SMSBindingAvailable   bool `json:"smsBindingAvailable"`
-	EmailBindingAvailable bool `json:"emailBindingAvailable"`
-	FirstUser             bool `json:"firstUser"`
-	RegistrationEnabled   bool `json:"registrationEnabled"`
-	LinuxDOEnabled        bool `json:"linuxdoEnabled"`
-	WechatEnabled         bool `json:"wechatEnabled"`
-	OIDCEnabled           bool `json:"oidcEnabled"`
-	EmailEnabled          bool `json:"emailEnabled"`
-	EmailCodeRequired     bool `json:"emailCodeRequired"`
+	PhoneAuthAvailable        bool `json:"phoneAuthAvailable"`
+	PhoneRegistrationEnabled  bool `json:"phoneRegistrationEnabled"`
+	WeChatAvailable           bool `json:"wechatAvailable"`
+	WeChatRegistrationEnabled bool `json:"wechatRegistrationEnabled"`
+	SMSBindingAvailable       bool `json:"smsBindingAvailable"`
+	EmailBindingAvailable     bool `json:"emailBindingAvailable"`
+	FirstUser                 bool `json:"firstUser"`
+	RegistrationEnabled       bool `json:"registrationEnabled"`
+	LinuxDOEnabled            bool `json:"linuxdoEnabled"`
+	OIDCEnabled               bool `json:"oidcEnabled"`
+	EmailEnabled              bool `json:"emailEnabled"`
+	EmailCodeRequired         bool `json:"emailCodeRequired"`
+	WechatEnabled             bool `json:"wechatEnabled"`
 	// EmailRequired：注册必须填写邮箱；EmailVerificationRequired：注册必须先通过验证码。
 	EmailRequired             bool   `json:"emailRequired"`
 	EmailVerificationRequired bool   `json:"emailVerificationRequired"`
@@ -90,7 +94,6 @@ type AuthSessionResult struct {
 
 type AuthUser struct {
 	model.User
-	AvatarURL        string `json:"avatarUrl,omitempty"`
 	IdentityProvider string `json:"identityProvider,omitempty"`
 	IdentityID       string `json:"identityId,omitempty"`
 	IdentityUsername string `json:"identityUsername,omitempty"`
@@ -147,6 +150,10 @@ func (s *Service) PublicAuthSettings() (*PublicAuthSettings, error) {
 	agreementTitle, agreementContent := s.RegistrationAgreement()
 	return &PublicAuthSettings{
 		VerificationPolicy:        p,
+		PhoneAuthAvailable:        s.PhoneAuthAvailable(),
+		PhoneRegistrationEnabled:  s.PhoneAuthAvailable() && phoneRegistrationEnabled(),
+		WeChatAvailable:           s.WeChatAvailable(),
+		WeChatRegistrationEnabled: s.WeChatAvailable() && weChatRegistrationEnabled(),
 		SMSBindingAvailable:       smsBind,
 		EmailBindingAvailable:     emailEnabled,
 		FirstUser:                 false,
@@ -333,9 +340,6 @@ func (s *Service) Register(req RegisterRequest) (*AuthSessionResult, error) {
 		err = createUser(s.repo)
 	}
 	if err != nil {
-		return nil, err
-	}
-	if err := s.host.EnsureSignupBonus(user.ID); err != nil {
 		return nil, err
 	}
 	if count > 0 {
@@ -525,15 +529,18 @@ func (s *Service) PublicAuthUser(user *model.User) (AuthUser, error) {
 	}
 	identity, err := s.repo.UserIdentityForUser(user.ID, "linuxdo")
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		identity, err = s.repo.UserIdentityForUser(user.ID, "wechat")
+		identity, err = s.repo.UserIdentityForUser(user.ID, weChatProvider)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return result, nil
+			identity, err = s.repo.UserIdentityForUser(user.ID, "wechat")
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return result, nil
+			}
 		}
 	}
 	if err != nil {
 		return AuthUser{}, err
 	}
-	if user.AvatarMode == "" {
+	if user.AvatarMode == "" && result.AvatarURL == "" {
 		result.AvatarURL = identity.AvatarURL
 	}
 	result.IdentityProvider = identity.Provider
@@ -542,7 +549,11 @@ func (s *Service) PublicAuthUser(user *model.User) (AuthUser, error) {
 	return result, nil
 }
 
-func (s *Service) createAuthSession(user *model.User, event *model.LoginLog) (*AuthSessionResult, error) {
+func (s *Service) createAuthSession(user *model.User, events ...*model.LoginLog) (*AuthSessionResult, error) {
+	event := NewLoginLog("unknown", "login", LoginContext{})
+	if len(events) > 0 && events[0] != nil {
+		event = events[0]
+	}
 	loginLogUser(event, user)
 	publicUser, err := s.PublicAuthUser(user)
 	if err != nil {
@@ -609,6 +620,9 @@ func NormalizeDisplayName(value string, fallback string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		value = fallback
+	}
+	if containsForbiddenProfileTerm(value) {
+		return forbiddenProfileNickname
 	}
 	runes := []rune(value)
 	if len(runes) > 40 {

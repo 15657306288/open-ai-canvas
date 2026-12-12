@@ -24,10 +24,15 @@ type HTTPStatusError struct {
 	Code       string
 	Status     string
 	Detail     string
+	Operation  string
 }
 
 func (e *HTTPStatusError) Error() string {
-	return fmt.Sprintf("OSS 上传失败：%s %s", e.Status, e.Detail)
+	operation := e.Operation
+	if operation == "" {
+		operation = "上传"
+	}
+	return fmt.Sprintf("OSS %s失败：%s %s", operation, e.Status, e.Detail)
 }
 
 func newHTTPStatusError(provider string, response *http.Response, detail []byte) *HTTPStatusError {

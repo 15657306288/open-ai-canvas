@@ -205,7 +205,7 @@ func TestCreationConcurrentExecuteChargesOnceAndRollback(t *testing.T) {
 	}
 	var account model.CreditAccount
 	db.First(&account, "user_id = ?", "user")
-	if account.AvailableMicrocredits != 9900 || account.ReservedMicrocredits != 100 {
+	if account.AvailableMicrocredits != 9900 || account.ReservedMicrocredits != 0 {
 		t.Fatalf("account = %#v", account)
 	}
 	db.Model(&model.CreationSubmission{}).Where("id = ?", item.ID).Update("expires_at", time.Now().Add(-time.Hour))
@@ -215,6 +215,65 @@ func TestCreationConcurrentExecuteChargesOnceAndRollback(t *testing.T) {
 	db.Model(&model.Task{}).Where("id = ?", first).Update("status", model.TaskStatusFailed)
 	if _, err := s.RetryTask("user", first); err == nil {
 		t.Fatal("legacy retry bypass accepted")
+	}
+}
+
+func TestCreationSameUserIndependentSubmissionsRunConcurrently(t *testing.T) {
+	s, db, id, guard := creationTestService(t)
+	submissions := make([]string, 2)
+	for i, key := range []string{"first", "second"} {
+		item, err := s.PrepareCreationSubmission("user", id, CreationRequest{CreationGuard: guard, ItemKey: key, Request: creationTextRequest()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		submissions[i] = item.ID
+	}
+	if _, err := s.ApproveCreationSubmissions("user", id, CreationRequest{CreationGuard: guard, SubmissionIDs: submissions}); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	taskIDs := make(chan string, len(submissions))
+	errs := make(chan error, len(submissions))
+	for _, submissionID := range submissions {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			task, err := s.ExecuteCreationSubmission("user", id, CreationRequest{CreationGuard: guard, SubmissionID: submissionID})
+			if err != nil {
+				errs <- err
+				return
+			}
+			taskIDs <- task.ID
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	close(taskIDs)
+	for err := range errs {
+		t.Error(err)
+	}
+	seen := map[string]bool{}
+	for taskID := range taskIDs {
+		if seen[taskID] {
+			t.Fatal("independent submissions shared a task")
+		}
+		seen[taskID] = true
+	}
+	if len(seen) != 2 {
+		t.Fatalf("tasks created = %d, want 2", len(seen))
+	}
+	for _, table := range []any{&model.Task{}, &model.BillingOrder{}, &model.CreditLedgerEntry{}} {
+		var count int64
+		if err := db.Model(table).Count(&count).Error; err != nil || count != 2 {
+			t.Fatalf("%T count = %d, err = %v", table, count, err)
+		}
+	}
+	var account model.CreditAccount
+	if err := db.First(&account, "user_id = ?", "user").Error; err != nil || account.AvailableMicrocredits != 9800 || account.ReservedMicrocredits != 200 {
+		t.Fatalf("account = %#v, err = %v", account, err)
+	}
+	if _, err := s.ExecuteCreationSubmission("other", id, CreationRequest{CreationGuard: guard, SubmissionID: submissions[0]}); err == nil {
+		t.Fatal("foreign user replay accepted")
 	}
 }
 

@@ -152,9 +152,22 @@ export function useCanvasProjectLifecycle({
             observedContentRef.current = snapshot;
             chatSessionsRef.current = snapshot.chatSessions;
             activeChatIdRef.current = snapshot.activeChatId;
+            const rawViewport = targetProject.viewport;
+            const safeViewport =
+                rawViewport &&
+                typeof rawViewport === "object" &&
+                typeof rawViewport.x === "number" &&
+                Number.isFinite(rawViewport.x) &&
+                typeof rawViewport.y === "number" &&
+                Number.isFinite(rawViewport.y) &&
+                typeof rawViewport.k === "number" &&
+                Number.isFinite(rawViewport.k) &&
+                rawViewport.k > 0
+                    ? rawViewport
+                    : { x: 0, y: 0, k: 1 };
             nodesRef.current = snapshot.nodes;
             connectionsRef.current = snapshot.connections;
-            viewportRef.current = targetProject.viewport;
+            viewportRef.current = safeViewport;
             setNodes(snapshot.nodes);
             setConnections(snapshot.connections);
             setChatSessions(snapshot.chatSessions);
@@ -163,7 +176,7 @@ export function useCanvasProjectLifecycle({
             useCanvasThemeStore.getState().setTheme(canvasAppearanceBaseTheme(snapshot.canvasAppearance, fallbackTheme));
             setBackgroundMode(snapshot.backgroundMode);
             setShowImageInfo(snapshot.showImageInfo);
-            setViewport(targetProject.viewport);
+            setViewport(safeViewport);
             resetHistory(snapshot);
             editorReadyRef.current = true;
             setProjectLoaded(true);
@@ -280,7 +293,6 @@ export function useCanvasProjectLifecycle({
                         backgroundMode: project.backgroundMode || DEFAULT_CANVAS_BACKGROUND_MODE,
                         showImageInfo: project.showImageInfo || false,
                     };
-                    nodesRef.current = snapshot.nodes;
                     connectionsRef.current = snapshot.connections;
                     chatSessionsRef.current = snapshot.chatSessions;
                     activeChatIdRef.current = snapshot.activeChatId;
@@ -311,14 +323,13 @@ export function useCanvasProjectLifecycle({
                     merged.nodes.filter((node) => !knownNodeIds.has(node.id)).map((node) => node.id),
                     merged.connections.filter((connection) => !knownConnectionIds.has(connection.id)).map((connection) => connection.id),
                 );
-                nodesRef.current = merged.nodes;
                 connectionsRef.current = merged.connections;
                 setNodes(merged.nodes);
                 setConnections(merged.connections);
                 const focus = agentCanvasFocusTargets(previous, project);
                 if (focus) {
                     // 镜头跟随编辑器里的实际位置：用户可能正拖着其中某个节点。
-                    const liveById = new Map(merged.nodes.map((node) => [node.id, node]));
+                    const liveById = new Map(nodesRef.current.map((node) => [node.id, node]));
                     const nodes = focus.nodes.map((node) => liveById.get(node.id)).filter((node): node is CanvasNodeData => Boolean(node));
                     if (nodes.length) setAgentFocus({ projectId: project.id, focus: { ...focus, nodes } });
                 }

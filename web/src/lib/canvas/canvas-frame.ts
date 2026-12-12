@@ -1,5 +1,5 @@
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type Position } from "@/types/canvas";
-import { buildCanvasSpatialIndex, canvasNodeBounds, type CanvasSpatialIndex } from "@/lib/canvas/canvas-spatial-index";
+import { buildCanvasSpatialIndex, canvasNodeBounds, type CanvasSpatialBounds, type CanvasSpatialIndex } from "@/lib/canvas/canvas-spatial-index";
 
 export const FRAME_HEADER_HEIGHT = 36;
 export const FRAME_PADDING = 24;
@@ -36,6 +36,34 @@ export function getFrameChildIds(frameId: string, nodes: CanvasNodeData[]) {
     return new Set(getFrameChildren(frameId, nodes).map((node) => node.id));
 }
 
+type FrameGeometry = Pick<CanvasNodeData, "position" | "width" | "height">;
+
+export function expandCanvasFrameBounds(frame: FrameGeometry, children: Iterable<CanvasSpatialBounds>): FrameGeometry {
+    let { left, top, right, bottom } = canvasNodeBounds(frame);
+    for (const bounds of children) {
+        left = Math.min(left, bounds.left - FRAME_PADDING);
+        top = Math.min(top, bounds.top - FRAME_HEADER_HEIGHT - FRAME_PADDING);
+        right = Math.max(right, bounds.right + FRAME_PADDING);
+        bottom = Math.max(bottom, bounds.bottom + FRAME_PADDING);
+    }
+    return { position: { x: left, y: top }, width: right - left, height: bottom - top };
+}
+
+export function resizeCanvasFrameToChildren(frame: CanvasNodeData, children: CanvasNodeData[]) {
+    const state = frame.metadata?.frame;
+    const width = state?.collapsed ? (state.expandedWidth ?? frame.width) : frame.width;
+    const height = state?.collapsed ? (state.expandedHeight ?? frame.height) : frame.height;
+    const bounds = expandCanvasFrameBounds({ position: frame.position, width, height }, children.map(canvasNodeBounds));
+    if (bounds.position.x === frame.position.x && bounds.position.y === frame.position.y && bounds.width === width && bounds.height === height) return frame;
+    return {
+        ...frame,
+        position: bounds.position,
+        width: state?.collapsed ? frame.width : bounds.width,
+        height: state?.collapsed ? frame.height : bounds.height,
+        metadata: { ...frame.metadata, frame: { ...state, collapsed: Boolean(state?.collapsed), expandedWidth: bounds.width, expandedHeight: bounds.height } },
+    };
+}
+
 export function getCollapsedParentFrame(node: CanvasNodeData, nodes: CanvasNodeData[]) {
     if (!node.parentId) return null;
     const frame = nodes.find((item) => item.id === node.parentId && isFrameNode(item));
@@ -60,11 +88,7 @@ export function findFrameDropTarget(nodes: CanvasNodeData[], draggedNodeIds: Set
     const dragged = nodes.filter((node) => draggedNodeIds.has(node.id));
     if (!dragged.length) return null;
 
-    return (
-        [...nodes]
-            .reverse()
-            .find((frame) => isValidFrameDropTarget(frame, dragged, draggedNodeIds))?.id || null
-    );
+    return [...nodes].reverse().find((frame) => isValidFrameDropTarget(frame, dragged, draggedNodeIds))?.id || null;
 }
 
 export type CanvasFrameDropIndex = CanvasSpatialIndex<CanvasNodeData>;
@@ -81,9 +105,7 @@ export function findFrameDropTargetFromIndex(index: CanvasFrameDropIndex, dragge
     const top = Math.min(...centers.map((center) => center.y)) - 0.01;
     const right = Math.max(...centers.map((center) => center.x)) + 0.01;
     const bottom = Math.max(...centers.map((center) => center.y)) + 0.01;
-    return [...index.query({ left, top, right, bottom })]
-        .reverse()
-        .find((frame) => isValidFrameDropTarget(frame, draggedNodes, draggedNodeIds, offset))?.id || null;
+    return [...index.query({ left, top, right, bottom })].reverse().find((frame) => isValidFrameDropTarget(frame, draggedNodes, draggedNodeIds, offset))?.id || null;
 }
 
 function isValidFrameDropTarget(frame: CanvasNodeData, dragged: CanvasNodeData[], draggedNodeIds: Set<string>, offset: Position = { x: 0, y: 0 }) {
@@ -101,48 +123,42 @@ function isValidFrameDropTarget(frame: CanvasNodeData, dragged: CanvasNodeData[]
     });
 }
 
-export function applyFrameDrop(nodes: CanvasNodeData[], draggedNodeIds: Set<string>, frameId: string | null) {
+export function applyFrameDrop(nodes: CanvasNodeData[], draggedNodeIds: Set<string>, frameId: string | null, keepGroupMembership = false) {
     const target = frameId ? nodes.find((node) => node.id === frameId && isFrameNode(node)) : null;
     const canContain = target?.metadata?.folder?.assetFolderId ? canLinkedFolderArchive : target && isCanvasFolderNode(target) ? canFolderContain : canFrameContain;
+    const affectedFrames = new Set<string>();
+    const byId = new Map(nodes.map((node) => [node.id, node]));
     const next = nodes.map((node) => {
         if (!draggedNodeIds.has(node.id)) return node;
-        if (!frameId) return node.parentId ? { ...node, parentId: undefined } : node;
-        return target && canContain(node) ? { ...node, parentId: frameId } : node;
+        if (target && canContain(node)) {
+            affectedFrames.add(target.id);
+            return node.parentId === target.id ? node : { ...node, parentId: target.id };
+        }
+        if (!frameId && node.parentId) {
+            const parent = byId.get(node.parentId);
+            if (keepGroupMembership && isFrameNode(parent) && !isCanvasFolderNode(parent)) {
+                affectedFrames.add(parent.id);
+                return node;
+            }
+            return { ...node, parentId: undefined };
+        }
+        return node;
     });
-    if (!frameId) return next;
-
-    const children = getFrameChildren(frameId, next);
-    if (!children.length) return next;
-    const frame = next.find((node) => node.id === frameId);
-    if (!frame || !isFrameNode(frame)) return next;
-
-    if (isCanvasFolderNode(frame) && frame.metadata?.frame?.collapsed) {
-        return layoutCollapsedFolderChildren(next, frame);
+    if (target && isCanvasFolderNode(target) && target.metadata?.frame?.collapsed && affectedFrames.has(target.id)) {
+        return layoutCollapsedFolderChildren(next, target);
     }
-
-    const left = Math.min(frame.position.x, ...children.map((node) => node.position.x - FRAME_PADDING));
-    const top = Math.min(frame.position.y, ...children.map((node) => node.position.y - FRAME_HEADER_HEIGHT - FRAME_PADDING));
-    const right = Math.max(frame.position.x + frame.width, ...children.map((node) => node.position.x + node.width + FRAME_PADDING));
-    const bottom = Math.max(frame.position.y + frame.height, ...children.map((node) => node.position.y + node.height + FRAME_PADDING));
-
-    return next.map((node) =>
-        node.id === frameId
-            ? {
-                  ...node,
-                  position: { x: left, y: top },
-                  width: right - left,
-                  height: bottom - top,
-                  metadata: {
-                      ...node.metadata,
-                      frame: {
-                          collapsed: false,
-                          expandedWidth: right - left,
-                          expandedHeight: bottom - top,
-                      },
-                  },
-              }
-            : node,
-    );
+    if (!affectedFrames.size) return next;
+    const childrenByFrame = new Map<string, CanvasNodeData[]>();
+    for (const node of next) {
+        if (!node.parentId || !affectedFrames.has(node.parentId)) continue;
+        const children = childrenByFrame.get(node.parentId);
+        if (children) children.push(node);
+        else childrenByFrame.set(node.parentId, [node]);
+    }
+    return next.map((node) => {
+        const children = childrenByFrame.get(node.id);
+        return children && !node.metadata?.locked ? resizeCanvasFrameToChildren(node, children) : node;
+    });
 }
 
 function layoutCollapsedFolderChildren(nodes: CanvasNodeData[], folder: CanvasNodeData) {

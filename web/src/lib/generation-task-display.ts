@@ -3,6 +3,7 @@ import type { GenerationTask, TaskStatus } from "@/services/api/task-center";
 export const statusLabel: Record<TaskStatus, string> = {
     queued: "排队中",
     running: "生成中",
+    reconciling: "正在确认任务状态",
     succeeded: "已完成",
     failed: "失败",
     cancelled: "已取消",
@@ -39,7 +40,7 @@ export function mediaDeliverySummary(status: TaskStatus | undefined, stage: Gene
 }
 
 export function isGenerationTaskSubmissionUncertain(task: GenerationTaskDisplayTarget) {
-    return task.stage === "submission_unknown";
+    return task.status === "reconciling" || task.stage === "submission_unknown";
 }
 
 function generationTaskSaving(task: GenerationTaskDisplayTarget) {
@@ -65,6 +66,7 @@ const savingStageLabels: Record<GenerationSavingState, string> = {
 };
 
 export function generationTaskStatusLabel(task: GenerationTaskDisplayTarget) {
+    if (task.status === "reconciling") return "正在确认任务状态";
     if (generationTaskSaving(task) && task.status === "failed") return "保存未完成";
     if (generationTaskSaving(task) && (task.status === "queued" || task.status === "running")) return "保存中";
     if (isGenerationTaskSubmissionUncertain(task)) return "提交结果待确认";
@@ -72,9 +74,20 @@ export function generationTaskStatusLabel(task: GenerationTaskDisplayTarget) {
 }
 
 export function generationTaskStageLabel(task: GenerationTaskDisplayTarget) {
+    if (task.status === "reconciling") return task.stage === "等待人工核查上游状态" ? "等待人工核查上游状态，未再次提交" : "正在确认原上游任务，未再次提交";
     if (isGenerationTaskSubmissionUncertain(task)) return "为避免重复扣费，未自动重试";
-    // 状态标签已表达“保存中”，这里补充保存的真实进展（正常保存 / 失败后自动重试 / 等待保存）。
-    if (generationTaskSaving(task) && (task.status === "queued" || task.status === "running")) return savingStageLabels[generationTaskSavingState(task.stage)];
+    if (generationTaskSaving(task) && (task.status === "queued" || task.status === "running")) {
+        const savingState = generationTaskSavingState(task.stage);
+        if (savingState !== "saving") return savingStageLabels[savingState];
+        return {
+            checkpoint: "已生成，正在记录结果",
+            download: "已生成，正在下载作品",
+            upload: "已生成，正在上传作品",
+            local_save: "已生成，正在保存作品",
+            register: "已生成，正在登记素材",
+            completed: "作品已保存",
+        }[task.mediaStage!] || savingStageLabels.saving;
+    }
     switch (task.stage) {
         case "queued":
         case "等待队列调度":

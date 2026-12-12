@@ -168,7 +168,7 @@ func validateOrchestrationCatalogModel(catalog *ModelCatalogResponse, choice Eco
 				if item.ID != choice.ChannelModelID {
 					continue
 				}
-				if !item.Available || item.Capability != "text" {
+				if !item.Available || item.Capability != "text" || item.ManagedNodeOnly {
 					return BadAuthRequest("模型不可用或不是文本模型")
 				}
 				if vision {

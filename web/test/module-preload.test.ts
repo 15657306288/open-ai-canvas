@@ -18,7 +18,7 @@ test("有效的资源下载不受前端总时限中止", async () => {
     }
 });
 
-test("预热合并并发请求，最多四路下载，503 重试后完成正文读取", async () => {
+test("预热合并并发请求，最多八路下载，503 重试后完成正文读取", async () => {
     const original = globalThis.fetch;
     let active = 0;
     let peak = 0;
@@ -35,11 +35,13 @@ test("预热合并并发请求，最多四路下载，503 重试后完成正文�
         return new Response("export default 1", { headers: { "Content-Type": "application/javascript" } });
     }) as typeof fetch;
     try {
-        const urls = Array.from({ length: 8 }, (_, i) => `https://assets.example/${i}.js`);
+        const urls = Array.from({ length: 16 }, (_, i) => `https://assets.example/${i}.js`);
         await Promise.all([warmPreloadResources(urls), warmPreloadResources(urls)]);
-        expect(peak).toBeLessThanOrEqual(4);
+        expect(peak).toBeLessThanOrEqual(8);
         expect(attempts.get(urls[0])).toBe(2);
-        expect([...attempts.values()].reduce((a, b) => a + b)).toBe(9);
+        expect([...attempts.values()].reduce((a, b) => a + b)).toBe(17);
+        await warmPreloadResources(urls);
+        expect([...attempts.values()].reduce((a, b) => a + b)).toBe(17);
     } finally {
         globalThis.fetch = original;
     }
@@ -76,13 +78,15 @@ test("后台最多三路，打开预取中的页面时提升排队资源优先�
         const second = withModuleLoadPriority(priority, () => warmPreloadResources([files[0], files[4]]));
         expect([...downloads.keys()]).toEqual(files.slice(0, 3));
         prioritizeModuleLoad(priority);
-        expect([...downloads.keys()]).toEqual([files[0], files[1], files[2], files[4]]);
+        // 本站总并发为 8（导航性能优化）：提升后 files[0]、files[4] 转为前台，
+        // 后台占用降到 2 路，排队的 files[3] 随即开始，后台仍不超过 3 路。
+        expect([...downloads.keys()]).toEqual([files[0], files[1], files[2], files[4], files[3]]);
         const foreground = warmPreloadResources([files[5]]);
-        expect(downloads.size).toBe(4);
+        // 前台请求不必等待后台下载腾出位置。
+        expect(downloads.size).toBe(6);
         downloads.get(files[4])!();
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(downloads.has(files[5])).toBe(true);
-        expect(downloads.has(files[3])).toBe(false);
         for (const finish of downloads.values()) finish();
         await new Promise((resolve) => setTimeout(resolve, 0));
         downloads.get(files[3])!();

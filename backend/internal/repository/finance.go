@@ -4,12 +4,131 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"yingce/backend/internal/model"
 )
+
+const dailyCreditMigrationVersion = 50
+
+func (r *Repository) DailyCreditStartsAt() (time.Time, error) {
+	var row struct{ AppliedAt time.Time }
+	if err := r.db.Table("schema_migrations").Select("applied_at").Where("version = ?", dailyCreditMigrationVersion).Take(&row).Error; err != nil {
+		return time.Time{}, err
+	}
+	return row.AppliedAt, nil
+}
+
+func dailyCreditReference(userID, day string) string {
+	return fmt.Sprintf("daily-fuel:%s:%s", userID, day)
+}
+
+func legacyCheckinOnBeijingDay(db *gorm.DB, userID, day string) (bool, error) {
+	start, err := time.ParseInLocation("2006-01-02", day, time.FixedZone("Asia/Shanghai", 8*60*60))
+	if err != nil {
+		return false, err
+	}
+	var count int64
+	err = db.Model(&model.CreditLedgerEntry{}).
+		Where("user_id = ? AND type = ? AND reference_key LIKE ? AND created_at >= ? AND created_at < ?",
+			userID, model.CreditLedgerCheckinBonus, "checkin:"+userID+":%", start.UTC(), start.AddDate(0, 0, 1).UTC()).Count(&count).Error
+	return count > 0, err
+}
+
+func (r *Repository) UnclaimedDailyCreditDays(userID string, days []string) ([]string, error) {
+	if len(days) == 0 {
+		return []string{}, nil
+	}
+	refs := make([]string, len(days))
+	for i, day := range days {
+		refs[i] = dailyCreditReference(userID, day)
+	}
+	var claimed []string
+	if err := r.db.Model(&model.CreditLedgerEntry{}).Where("reference_key IN ?", refs).Pluck("reference_key", &claimed).Error; err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(claimed))
+	for _, ref := range claimed {
+		seen[ref] = true
+	}
+	pending := make([]string, 0, len(days))
+	for _, day := range days {
+		if seen[dailyCreditReference(userID, day)] {
+			continue
+		}
+		legacy, err := legacyCheckinOnBeijingDay(r.db, userID, day)
+		if err != nil {
+			return nil, err
+		}
+		if !legacy {
+			pending = append(pending, day)
+		}
+	}
+	return pending, nil
+}
+
+// Each day owns a unique ledger reference. The entries and balance change
+// commit together, including when concurrent requests race on the same days.
+func (r *Repository) ClaimDailyCredits(userID string, days []string, amountPerDay int64) (*model.CreditAccount, int64, error) {
+	var account model.CreditAccount
+	var granted int64
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		account = model.CreditAccount{UserID: userID}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&account).Error; err != nil {
+			return err
+		}
+		if err := tx.First(&account, "user_id = ?", userID).Error; err != nil {
+			return err
+		}
+		for _, day := range days {
+			legacy, err := legacyCheckinOnBeijingDay(tx, userID, day)
+			if err != nil {
+				return err
+			}
+			if legacy {
+				continue
+			}
+			ref := dailyCreditReference(userID, day)
+			entry := model.CreditLedgerEntry{ID: newRepositoryID(), UserID: userID, Type: model.CreditLedgerCheckinBonus,
+				AmountMicrocredits: amountPerDay, ReferenceKey: &ref, Note: "每日赠加油 " + day}
+			created := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "reference_key"}}, DoNothing: true}).Create(&entry)
+			if created.Error != nil {
+				return created.Error
+			}
+			if created.RowsAffected == 0 {
+				continue
+			}
+			updated := tx.Model(&model.CreditAccount{}).
+				Where("user_id = ? AND available_microcredits <= ?", userID, maxPaymentCreditBalance-amountPerDay).
+				Updates(map[string]any{
+					"available_microcredits": gorm.Expr("available_microcredits + ?", amountPerDay),
+					"version":                gorm.Expr("version + 1"), "updated_at": time.Now(),
+				})
+			if updated.Error != nil {
+				return updated.Error
+			}
+			if updated.RowsAffected != 1 {
+				return ErrPaymentCreditOverflow
+			}
+			if err := tx.First(&account, "user_id = ?", userID).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&entry).Updates(map[string]any{
+				"available_delta_microcredits": amountPerDay,
+				"available_after_microcredits": account.AvailableMicrocredits,
+				"reserved_after_microcredits":  account.ReservedMicrocredits,
+			}).Error; err != nil {
+				return err
+			}
+			granted += amountPerDay
+		}
+		return tx.First(&account, "user_id = ?", userID).Error
+	})
+	return &account, granted, err
+}
 
 var (
 	ErrInsufficientCredits        = errors.New("积分不足，请先充值")
@@ -23,43 +142,6 @@ var (
 	ErrBillingChargeLimit         = errors.New("本次费用超过授权上限，已拒绝扣费")
 	ErrChannelModelInUse          = errors.New("该渠道模型正在被使用，无法删除或停用")
 )
-
-// 先抢占唯一业务键再更新账户，确保注册和签到奖励在多实例并发下只入账一次。
-func (r *Repository) GrantCreditsOnce(userID string, entryType model.CreditLedgerType, amount int64, referenceKey string, note string) (*model.CreditAccount, bool, error) {
-	var account model.CreditAccount
-	granted := false
-	err := r.db.Transaction(func(tx *gorm.DB) error {
-		account = model.CreditAccount{UserID: userID}
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&account).Error; err != nil {
-			return err
-		}
-		entry := model.CreditLedgerEntry{ID: newRepositoryID(), UserID: userID, Type: entryType, AmountMicrocredits: amount, ReferenceKey: &referenceKey, Note: note}
-		created := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "reference_key"}}, DoNothing: true}).Create(&entry)
-		if created.Error != nil {
-			return created.Error
-		}
-		if created.RowsAffected == 0 {
-			return tx.First(&account, "user_id = ?", userID).Error
-		}
-		granted = true
-		if err := tx.Model(&model.CreditAccount{}).Where("user_id = ?", userID).Updates(map[string]any{
-			"available_microcredits": gorm.Expr("available_microcredits + ?", amount),
-			"version":                gorm.Expr("version + 1"),
-			"updated_at":             time.Now(),
-		}).Error; err != nil {
-			return err
-		}
-		if err := tx.First(&account, "user_id = ?", userID).Error; err != nil {
-			return err
-		}
-		return tx.Model(&entry).Updates(map[string]any{
-			"available_delta_microcredits": amount,
-			"available_after_microcredits": account.AvailableMicrocredits,
-			"reserved_after_microcredits":  account.ReservedMicrocredits,
-		}).Error
-	})
-	return &account, granted, err
-}
 
 func (r *Repository) CreditAccount(userID string) (*model.CreditAccount, error) {
 	var account model.CreditAccount
@@ -91,6 +173,8 @@ func (r *Repository) CreditLedger(userID string, entryType string, limit int, of
 	var total int64
 	query := r.db.Model(&model.CreditLedgerEntry{}).Where("account_id = ? AND type <> ?", model.PersonalCreditAccountID(userID), model.CreditLedgerReserve)
 	switch entryType {
+	case "topup":
+		query = query.Where("type IN ?", []model.CreditLedgerType{model.CreditLedgerPaymentTopup, model.CreditLedgerRedeem})
 	case "income":
 		query = query.Where("type IN ?", []model.CreditLedgerType{model.CreditLedgerRedeem, model.CreditLedgerAdminGrant, model.CreditLedgerAdminAdjust, model.CreditLedgerSignupBonus, model.CreditLedgerCheckinBonus})
 	case "consume":
@@ -132,6 +216,9 @@ func (r *Repository) CreateTaskWithCreditReservation(task *model.Task, order *mo
 		if err := r.requireActiveLogicalModelForTask(tx, task); err != nil {
 			return err
 		}
+		if err := repo.bindEcommerceAnalysisTask(task); err != nil {
+			return err
+		}
 		if err := enforceActiveTaskLimit(tx, task.UserID, activeTaskLimit); err != nil {
 			return err
 		}
@@ -161,6 +248,9 @@ func (r *Repository) CreateTaskWithActiveLimit(task *model.Task, activeTaskLimit
 			return err
 		}
 		if err := r.requireActiveLogicalModelForTask(tx, task); err != nil {
+			return err
+		}
+		if err := repo.bindEcommerceAnalysisTask(task); err != nil {
 			return err
 		}
 		if err := enforceActiveTaskLimit(tx, task.UserID, activeTaskLimit); err != nil {
@@ -254,6 +344,15 @@ func (r *Repository) RetryTaskWithBilling(userID string, prepared *model.Task, o
 }
 
 func enforceActiveTaskLimit(tx *gorm.DB, userID string, activeTaskLimit int) error {
+	// Lock the account row so concurrent admissions for one user cannot both
+	// pass the count below.
+	account := model.CreditAccount{UserID: userID}
+	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&account).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&model.CreditAccount{}).Where("user_id = ?", userID).UpdateColumn("version", gorm.Expr("version")).Error; err != nil {
+		return err
+	}
 	var count int64
 	if err := tx.Model(&model.Task{}).Where("user_id = ? AND status IN ?", userID, []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning}).Count(&count).Error; err != nil {
 		return err

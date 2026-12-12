@@ -1,6 +1,6 @@
 // 计费订单：预留、运行中、结算、退款与恢复。
 //
-// 积分扣减遵循「先预留、再按实际用量结算、多退少补」；所有状态迁移都带期望状态条件，
+// 新任务直接扣款，失败直接返还；旧订单仍按其冻结快照处理。
 // 并发或重复的结算/退款请求只有一个会生效（ErrBillingStateConflict）。
 
 package repository
@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mattn/go-sqlite3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"yingce/backend/internal/imagebilling"
@@ -25,6 +26,7 @@ func (r *Repository) ReserveBillingOrder(order *model.BillingOrder) error {
 }
 
 func reserveBillingOrder(tx *gorm.DB, order *model.BillingOrder) error {
+	order.DeductedUpfront = order.TeamID == ""
 	if err := validateBillingChargeLimit(*order, order.AmountMicrocredits); err != nil {
 		return err
 	}
@@ -41,6 +43,48 @@ func reserveBillingOrder(tx *gorm.DB, order *model.BillingOrder) error {
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&account).Error; err != nil {
 			return err
 		}
+	}
+	// 生产直扣（个人订单 DeductedUpfront）：下单即从通用可用余额扣款并记消费流水，失败再直接返还。
+	// 上游能力积分池（图片/视频专享）目前只接入预留路径（团队订单与历史预留订单）；
+	// 直扣订单的退款/差额统一经 directBillingAdjustment 回到通用余额，若在此处从专享池扣款，
+	// 失败退款会把专享积分变成通用积分，因此直扣订单暂不消费专享池（见合并报告）。
+	if order.DeductedUpfront {
+		updated := billingAccountQuery(tx, *order).
+			Where("available_microcredits >= ?", order.AmountMicrocredits).
+			Updates(map[string]any{
+				"available_microcredits": gorm.Expr("available_microcredits - ?", order.AmountMicrocredits),
+				"version":                gorm.Expr("version + 1"),
+				"updated_at":             time.Now(),
+			})
+		if updated.Error != nil {
+			return updated.Error
+		}
+		if updated.RowsAffected != 1 {
+			return ErrInsufficientCredits
+		}
+		if err := billingAccountQuery(tx, *order).First(&account).Error; err != nil {
+			return err
+		}
+		order.ImageReservedMicrocredits = 0
+		order.VideoReservedMicrocredits = 0
+		if err := tx.Create(order).Error; err != nil {
+			return err
+		}
+		return tx.Create(&model.CreditLedgerEntry{
+			ID:        newRepositoryID(),
+			UserID:    order.UserID,
+			AccountID: order.BillingAccountID, TeamID: order.TeamID, MembershipID: order.MembershipID,
+			Type:                       model.CreditLedgerConsume,
+			AmountMicrocredits:         -order.AmountMicrocredits,
+			AvailableDeltaMicrocredits: -order.AmountMicrocredits,
+			AvailableAfterMicrocredits: account.AvailableMicrocredits,
+			ReservedAfterMicrocredits:  account.ReservedMicrocredits,
+			BillingOrderID:             order.ID,
+			Model:                      order.Model,
+			ChannelID:                  order.ChannelID,
+			Scene:                      order.Scene,
+			Note:                       referenceVideoLedgerNote(*order),
+		}).Error
 	}
 	updatedAccount, alloc, err := reserveAccountForOrder(tx, order)
 	if err != nil {
@@ -295,7 +339,7 @@ func (r *Repository) MarkBillingRunning(id string) error {
 	if err := r.db.Select("id", "status").First(&order, "id = ?", id).Error; err != nil {
 		return err
 	}
-	if order.Status == model.BillingStatusRunning {
+	if order.Status == model.BillingStatusRunning || order.Status == model.BillingStatusRefunded {
 		return nil
 	}
 	now := time.Now()
@@ -312,14 +356,37 @@ func (r *Repository) MarkBillingRunning(id string) error {
 }
 
 func (r *Repository) MarkBillingUncertain(id string, errorText string) error {
-	// uncertain 保留冻结积分，直到人工核对；这里故意不自动结算或退款。
-	return r.db.Model(&model.BillingOrder{}).
-		Where("id = ? AND status IN ?", id, []model.BillingStatus{model.BillingStatusReserved, model.BillingStatusRunning}).
-		Updates(map[string]any{"status": model.BillingStatusUncertain, "error": errorText, "updated_at": time.Now()}).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := lockTeamForBilling(tx, id); err != nil {
+			return err
+		}
+		var order model.BillingOrder
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&order, "id = ?", id).Error; err != nil {
+			return err
+		}
+		if order.Status == model.BillingStatusSettled || order.Status == model.BillingStatusRefunded {
+			return nil
+		}
+		// An order backed by a hold remains available for reconciliation.
+		if !order.DeductedUpfront || order.TeamID != "" {
+			return updateBillingOrderState(tx, order, map[string]any{"status": model.BillingStatusUncertain, "error": errorText, "updated_at": time.Now()})
+		}
+		return refundBillingOrderTx(tx, id, errorText)
+	})
 }
 
 func (r *Repository) SettleBillingOrder(id string, providerRequestID string) error {
-	return r.settleBillingOrder(id, providerRequestID, nil)
+	// SQLite can reject a concurrent read-to-write upgrade immediately even
+	// with busy_timeout. Each transaction rolls back completely and settlement
+	// is idempotent, so a bounded retry does not create another charge.
+	for attempt := 0; ; attempt++ {
+		err := r.settleBillingOrder(id, providerRequestID, nil)
+		var sqliteErr sqlite3.Error
+		if r.Dialect() != "sqlite" || !errors.As(err, &sqliteErr) || (sqliteErr.Code != sqlite3.ErrBusy && sqliteErr.Code != sqlite3.ErrLocked) || attempt >= 5 {
+			return err
+		}
+		time.Sleep(time.Duration(20*(1<<attempt)) * time.Millisecond)
+	}
 }
 
 // Lock the task before its order, as in retry. Measurement happened outside
@@ -385,7 +452,8 @@ func (r *Repository) settleBillingOrder(id string, providerRequestID string, aud
 			return nil
 		}
 		if order.Status == model.BillingStatusRefunded {
-			return errors.New("billing order already refunded")
+			// A late success may still deliver its result, but never re-debits a refund.
+			return nil
 		}
 		defer func() {
 			if settleErr == nil {
@@ -399,6 +467,9 @@ func (r *Repository) settleBillingOrder(id string, providerRequestID string, aud
 		}
 		if order.BillingMode == imagebilling.Mode {
 			return settleImageBillingOrder(tx, order, providerRequestID)
+		}
+		if order.DeductedUpfront {
+			return settleDirectBillingOrder(tx, &order, providerRequestID, audioDurationMs)
 		}
 		if order.BillingMode != "token" {
 			if err := validateBillingChargeLimit(order, order.AmountMicrocredits); err != nil {
@@ -848,6 +919,14 @@ func refundBillingOrder(tx *gorm.DB, order model.BillingOrder, errorText string)
 	if order.Status == model.BillingStatusSettled {
 		return errors.New("settled billing order requires a manual refund")
 	}
+	// 直扣订单（DeductedUpfront）下单时已从可用余额扣除，没有预留额，退款直接加回可用余额。
+	if order.DeductedUpfront {
+		now := time.Now()
+		if err := directBillingAdjustment(tx, &order, order.AmountMicrocredits, errorText); err != nil {
+			return err
+		}
+		return updateBillingOrderState(tx, order, map[string]any{"status": model.BillingStatusRefunded, "error": errorText, "refunded_amount_microcredits": order.AmountMicrocredits, "refunded_at": &now, "updated_at": now})
+	}
 	account, released, err := refundReservedOrderPools(tx, order)
 	if err != nil {
 		return err
@@ -877,6 +956,15 @@ func refundBillingOrder(tx *gorm.DB, order model.BillingOrder, errorText string)
 		return err
 	}
 	return reclaimDepartedBillingAccount(tx, order)
+}
+
+// refundBillingOrderTx 在调用方事务内锁定订单后退款；预留扣费与直扣订单都由 refundBillingOrder 处理。
+func refundBillingOrderTx(tx *gorm.DB, id string, errorText string) error {
+	var order model.BillingOrder
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&order, "id = ?", id).Error; err != nil {
+		return err
+	}
+	return refundBillingOrder(tx, order, errorText)
 }
 
 // tokenUsageAmount 返回实际费用与命中的分时规则序号（0 表示基础价）。上下文档位按 usage.InputTokens

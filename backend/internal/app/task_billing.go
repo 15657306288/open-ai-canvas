@@ -139,7 +139,7 @@ func billingFailureUncertain(err error) bool {
 	if err == nil {
 		return false
 	}
-	if isRouteDispatchUncertain(err) {
+	if isRouteSubmissionUnknown(err) || isRouteDispatchUncertain(err) {
 		return true
 	}
 	message := strings.ToLower(err.Error())

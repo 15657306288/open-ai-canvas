@@ -171,6 +171,9 @@ func loadRuntimePolicy(c *gin.Context, svc *service.Service) (service.RuntimePol
 // authorizeSystemProxy 校验系统代理请求。declaredPaths 是已安装插件声明的 POST 路径
 // （见 SystemProxyDeclaredPostPaths），只用于内置合同之外的协议。
 func authorizeSystemProxy(channel *model.ModelChannel, protocol model.ChannelInterfaceType, declaredPaths []string, method string, requestPath string, contentType string, body []byte) error {
+	if channel != nil && channel.APIFormat == "bria" {
+		return errors.New("Bria 渠道仅供后端画布媒体处理任务使用")
+	}
 	requestPath, err := normalizedProxyPath(requestPath)
 	if err != nil {
 		return err
@@ -250,7 +253,7 @@ func interfaceAllowsProxyPath(interfaceType model.ChannelInterfaceType, requestP
 		return requestPath == "/images/generations"
 	case model.ChannelInterfaceOpenAIAudio:
 		return requestPath == "/audio/speech"
-	case model.ChannelInterfaceAsyncAudio, model.ChannelInterfaceNewAPIVideo, model.ChannelInterfaceNewAPIChannel1, model.ChannelInterfaceNewAPIChannel2, model.ChannelInterfaceXAIVideo, model.ChannelInterfaceVolcengineArkVideo, model.ChannelInterfaceVolcengineArkAgentPlanVideo, model.ChannelInterfaceVolcengineJiMengImage, model.ChannelInterfaceVolcengineJiMengVideo, model.ChannelInterfaceGeminiVeo, model.ChannelInterfaceGeminiImage, model.ChannelInterfaceNovitaVideo, model.ChannelInterfaceMiniMaxVideo:
+	case model.ChannelInterfaceAsyncAudio, model.ChannelInterfaceNewAPIVideo, model.ChannelInterfaceNewAPIChannel1, model.ChannelInterfaceNewAPIChannel2, model.ChannelInterfaceXAIVideo, model.ChannelInterfaceVolcengineArkVideo, model.ChannelInterfaceVolcengineArkSeedance25, model.ChannelInterfaceVolcengineArkAgentPlanVideo, model.ChannelInterfaceVolcengineJiMengImage, model.ChannelInterfaceVolcengineJiMengVideo, model.ChannelInterfaceGeminiVeo, model.ChannelInterfaceGeminiImage, model.ChannelInterfaceNovitaVideo, model.ChannelInterfaceMiniMaxVideo:
 		return false
 	default:
 		// 内置合同之外的协议只能访问插件自己声明的 create / agent 路径；未安装插件时失败关闭。

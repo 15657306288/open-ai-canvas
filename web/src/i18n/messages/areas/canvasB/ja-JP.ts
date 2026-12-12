@@ -116,10 +116,13 @@ export const jaJP: DeepStringRecord<typeof zhCN> = {
         manageLayers: "レイヤーを管理",
     },
     imagePreview: {
+        interactionHint: "ホイールで拡大縮小 · 拡大後は左ボタンでドラッグ · ダブルクリックでリセット",
         loadingLabel: "画像を読み込み中",
         loadingHd: "高解像度画像を読み込み中",
         unavailable: "画像を表示できません",
         retryHint: "プレビューを閉じてもう一度お試しください",
+        previous: "前の画像",
+        next: "次の画像",
     },
     imageSettings: {
         count: "{{count}} 枚",

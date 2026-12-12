@@ -344,6 +344,7 @@
     padding-inline: 12px;
 }
 
+/* Vidstack synchronizes data-fullscreen for native and provider fullscreen. */
 /* 节点内保持紧凑；全屏使用桌面播放器级别的控制尺寸，不依赖 Vidstack 小布局的默认值。 */
 .canvas-video-player[data-fullscreen],
 .canvas-video-player:fullscreen,
@@ -362,50 +363,50 @@
     --video-sm-chapter-title-font-size: 17px;
 }
 
-.canvas-video-player:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout .vds-controls-group {
+.canvas-video-player[data-fullscreen] .vds-video-layout .vds-controls-group {
     padding-inline: 24px;
 }
 
-.canvas-video-player:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout .vds-controls-group:has(.vds-time-slider) {
+.canvas-video-player[data-fullscreen] .vds-video-layout .vds-controls-group:has(.vds-time-slider) {
     min-height: 64px;
     margin-bottom: -12px;
     padding-inline: 28px;
 }
 
-.canvas-video-player:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout .vds-controls-group:has(.vds-time-group) {
+.canvas-video-player[data-fullscreen] .vds-video-layout .vds-controls-group:has(.vds-time-group) {
     min-height: 82px;
     gap: 4px;
     margin: 0;
     padding: 8px 24px max(12px, env(safe-area-inset-bottom));
 }
 
-.canvas-video-player:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout .vds-time-slider {
+.canvas-video-player[data-fullscreen] .vds-video-layout .vds-time-slider {
     --media-slider-height: 64px;
 }
 
-.canvas-video-player:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout .vds-button {
+.canvas-video-player[data-fullscreen] .vds-video-layout .vds-button {
     width: 60px;
     height: 60px;
     min-width: 60px;
 }
 
-.canvas-video-player:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout .vds-button .vds-icon {
+.canvas-video-player[data-fullscreen] .vds-video-layout .vds-button .vds-icon {
     width: 34px;
     height: 34px;
 }
 
-.canvas-video-player:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout .vds-time {
+.canvas-video-player[data-fullscreen] .vds-video-layout .vds-time {
     min-width: max-content;
     font-size: 16px;
     line-height: 1.25;
 }
 
-.canvas-video-player:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout .vds-chapter-title {
-    font-size: 16px;
+.canvas-video-player[data-fullscreen] .vds-video-layout .vds-chapter-title {
+    font-size: 17px;
     line-height: 1.3;
 }
 
-.canvas-video-player:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-controls .vds-play-button {
+.canvas-video-player[data-fullscreen] .vds-video-layout[data-sm] .vds-controls .vds-play-button {
     margin-bottom: 0;
     transform: none;
 }
@@ -421,22 +422,22 @@
         --video-sm-time-font-size: 16px;
     }
 
-    .canvas-video-player:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout .vds-button {
+    .canvas-video-player[data-fullscreen] .vds-video-layout .vds-button {
         width: 52px;
         height: 52px;
         min-width: 52px;
     }
 
-    .canvas-video-player:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout .vds-button .vds-icon {
+    .canvas-video-player[data-fullscreen] .vds-video-layout .vds-button .vds-icon {
         width: 29px;
         height: 29px;
     }
 
-    .canvas-video-player:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout .vds-time {
+    .canvas-video-player[data-fullscreen] .vds-video-layout .vds-time {
         font-size: 16px;
     }
 
-    .canvas-video-player:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout .vds-controls-group:has(.vds-time-group) {
+    .canvas-video-player[data-fullscreen] .vds-video-layout .vds-controls-group:has(.vds-time-group) {
         min-height: 72px;
         padding-inline: 12px;
     }
@@ -446,19 +447,19 @@
    does inside a node: play, time, volume, fullscreen. Vidstack's small layout
    renders these controls in separate groups, so pin each group explicitly
    instead of relying on the group's DOM order. */
-.canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) {
+.canvas-video-player[data-player-variant="compact"][data-fullscreen] {
     --canvas-video-control-size: 60px;
     --canvas-video-control-gap: 8px;
 }
 
-.canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-controls-group {
+.canvas-video-player[data-player-variant="compact"][data-fullscreen] .vds-video-layout[data-sm] .vds-controls-group {
     box-sizing: border-box;
     align-items: center;
     gap: var(--canvas-video-control-gap);
 }
 
 /* Only the volume control survives from the small layout's top group. */
-.canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-controls-group:has(.vds-volume) {
+.canvas-video-player[data-player-variant="compact"][data-fullscreen] .vds-video-layout[data-sm] .vds-controls-group:has(.vds-volume) {
     position: absolute;
     right: calc(var(--canvas-video-control-size) + var(--canvas-video-control-gap) + 24px);
     bottom: max(12px, env(safe-area-inset-bottom));
@@ -472,11 +473,14 @@
     pointer-events: none;
 }
 
-.canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-controls-group:has(.vds-volume) > :is(.vds-button, .vds-controls-spacer) {
+/* Name the small layout's non-volume children explicitly. A wildcard :not()
+   here makes every canvas descendant a candidate for the ancestor :has()
+   check during transform updates, even when no video is fullscreen. */
+.canvas-video-player[data-player-variant="compact"][data-fullscreen] .vds-video-layout[data-sm] .vds-controls-group:has(.vds-volume) > :is(.vds-controls-spacer, .vds-button, .vds-tooltip-content, .vds-menu) {
     display: none !important;
 }
 
-.canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-controls-group:has(.vds-volume) .vds-volume {
+.canvas-video-player[data-player-variant="compact"][data-fullscreen] .vds-video-layout[data-sm] .vds-controls-group:has(.vds-volume) .vds-volume {
     flex: 0 0 var(--canvas-video-control-size);
     width: var(--canvas-video-control-size);
     min-width: var(--canvas-video-control-size);
@@ -485,7 +489,7 @@
 }
 
 /* Keep the vertical rail above the volume button in fullscreen as well. */
-.canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-volume .vds-volume-popup {
+.canvas-video-player[data-player-variant="compact"][data-fullscreen] .vds-video-layout[data-sm] .vds-volume .vds-volume-popup {
     top: auto;
     bottom: calc(100% + var(--gap, 6px));
     left: 50%;
@@ -498,7 +502,7 @@
 }
 
 /* The center group contains only the play button in the compact layout. */
-.canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-controls-group:has(> .vds-play-button) {
+.canvas-video-player[data-player-variant="compact"][data-fullscreen] .vds-video-layout[data-sm] .vds-controls-group:has(> .vds-play-button) {
     position: absolute;
     left: 24px;
     bottom: max(12px, env(safe-area-inset-bottom));
@@ -512,11 +516,11 @@
     pointer-events: auto !important;
 }
 
-.canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-controls-group:has(> .vds-play-button) > .vds-controls-spacer {
+.canvas-video-player[data-player-variant="compact"][data-fullscreen] .vds-video-layout[data-sm] .vds-controls-group:has(> .vds-play-button) > .vds-controls-spacer {
     display: none;
 }
 
-.canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-controls-group:has(> .vds-play-button) .vds-play-button {
+.canvas-video-player[data-player-variant="compact"][data-fullscreen] .vds-video-layout[data-sm] .vds-controls-group:has(> .vds-play-button) .vds-play-button {
     flex: 0 0 var(--canvas-video-control-size);
     width: var(--canvas-video-control-size);
     min-width: var(--canvas-video-control-size);
@@ -527,7 +531,7 @@
 
 /* Time and fullscreen share the bottom row; the time text may shrink but the
    fullscreen button always keeps its target size. */
-.canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-controls-group:has(.vds-time-group) {
+.canvas-video-player[data-player-variant="compact"][data-fullscreen] .vds-video-layout[data-sm] .vds-controls-group:has(.vds-time-group) {
     position: absolute;
     inset-inline: 24px;
     bottom: max(12px, env(safe-area-inset-bottom));
@@ -542,12 +546,12 @@
     pointer-events: none !important;
 }
 
-.canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-controls-group:has(.vds-time-group) > .vds-controls-spacer,
-.canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-controls-group:has(.vds-time-group) .vds-chapter-title {
+.canvas-video-player[data-player-variant="compact"][data-fullscreen] .vds-video-layout[data-sm] .vds-controls-group:has(.vds-time-group) > .vds-controls-spacer,
+.canvas-video-player[data-player-variant="compact"][data-fullscreen] .vds-video-layout[data-sm] .vds-controls-group:has(.vds-time-group) .vds-chapter-title {
     display: none;
 }
 
-.canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-controls-group:has(.vds-time-group) .vds-time-group {
+.canvas-video-player[data-player-variant="compact"][data-fullscreen] .vds-video-layout[data-sm] .vds-controls-group:has(.vds-time-group) .vds-time-group {
     order: 2;
     flex: 0 1 auto;
     min-width: 0;
@@ -556,7 +560,7 @@
     pointer-events: auto;
 }
 
-.canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-controls-group:has(.vds-time-group) .vds-fullscreen-button {
+.canvas-video-player[data-player-variant="compact"][data-fullscreen] .vds-video-layout[data-sm] .vds-controls-group:has(.vds-time-group) .vds-fullscreen-button {
     order: 4;
     flex: 0 0 var(--canvas-video-control-size);
     width: var(--canvas-video-control-size);
@@ -569,7 +573,7 @@
 /* Keep fullscreen controls in the same single-row order as the compact node:
    play, time, progress, volume, fullscreen. The progress rail stays between
    the time and volume controls instead of moving to a separate upper row. */
-.canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-controls-group:has(.vds-time-slider) {
+.canvas-video-player[data-player-variant="compact"][data-fullscreen] .vds-video-layout[data-sm] .vds-controls-group:has(.vds-time-slider) {
     position: absolute;
     left: calc(var(--canvas-video-control-size) * 3 + var(--canvas-video-control-gap) + 40px);
     right: calc(var(--canvas-video-control-size) * 2 + var(--canvas-video-control-gap) * 2 + 28px);
@@ -583,7 +587,7 @@
     pointer-events: auto !important;
 }
 
-.canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-controls-group:has(.vds-time-slider) .vds-time-slider {
+.canvas-video-player[data-player-variant="compact"][data-fullscreen] .vds-video-layout[data-sm] .vds-controls-group:has(.vds-time-slider) .vds-time-slider {
     width: 100%;
     height: var(--canvas-video-control-size);
     min-width: 0;
@@ -594,24 +598,24 @@
 }
 
 @media screen and (max-width: 599px) {
-    .canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) {
+    .canvas-video-player[data-player-variant="compact"][data-fullscreen] {
         --canvas-video-control-size: 52px;
     }
 
-    .canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-controls-group:has(.vds-volume) {
+    .canvas-video-player[data-player-variant="compact"][data-fullscreen] .vds-video-layout[data-sm] .vds-controls-group:has(.vds-volume) {
         right: calc(var(--canvas-video-control-size) + var(--canvas-video-control-gap) + 12px);
     }
 
-    .canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-controls-group:has(.vds-time-group) {
+    .canvas-video-player[data-player-variant="compact"][data-fullscreen] .vds-video-layout[data-sm] .vds-controls-group:has(.vds-time-group) {
         inset-inline: 12px;
         padding-left: calc(var(--canvas-video-control-size) + var(--canvas-video-control-gap) + 2px);
     }
 
-    .canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-controls-group:has(> .vds-play-button) {
+    .canvas-video-player[data-player-variant="compact"][data-fullscreen] .vds-video-layout[data-sm] .vds-controls-group:has(> .vds-play-button) {
         left: 12px;
     }
 
-    .canvas-video-player[data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout[data-sm] .vds-controls-group:has(.vds-time-slider) {
+    .canvas-video-player[data-player-variant="compact"][data-fullscreen] .vds-video-layout[data-sm] .vds-controls-group:has(.vds-time-slider) {
         left: calc(var(--canvas-video-control-size) * 3 + var(--canvas-video-control-gap) + 28px);
         right: calc(var(--canvas-video-control-size) * 2 + var(--canvas-video-control-gap) * 2 + 20px);
     }

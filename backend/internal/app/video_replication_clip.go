@@ -93,6 +93,9 @@ func videoReplicationEffectiveDurationMs(params VideoReplicationParameters, sour
 
 // videoReplicationClipKey 覆盖影响视频理解结果的裁剪与框选；变化时不能复用已保存的分析。
 func videoReplicationClipKey(params VideoReplicationParameters) string {
+	if params.TargetTrackingID != "" {
+		return fmt.Sprintf("track:%s:%d:%d", params.TargetTrackingID, params.TrimStartMs, params.TrimEndMs)
+	}
 	parts := []string{fmt.Sprintf("trim:%d-%d", params.TrimStartMs, params.TrimEndMs)}
 	if len(params.Regions) > 0 {
 		if videoReplicationProductLocked(params) {
@@ -107,36 +110,32 @@ func videoReplicationClipKey(params VideoReplicationParameters) string {
 }
 
 // trimVideoReplicationFile 把参考视频的 [start, end) 截成新文件（重新编码，切点精确到帧，保留音轨）。
-// 裁剪产物只用于后续的镜头检测 / 抽帧 / 视频理解，不是最终成片，因此按长边 1280 缩放后再编码：
-// 4K 竖屏素材用原始分辨率 + libx264 crf20 重编码十几秒可能要数分钟并被超时杀掉（错误信息还为空），
-// 缩放后编码量降一个数量级，十几秒的片段通常几秒内完成；关键帧、镜头切点与音轨都不受影响。
 func trimVideoReplicationFile(ctx context.Context, ffmpegBin, input string, startMs, endMs int64) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	output := filepath.Join(filepath.Dir(input), "trimmed.mp4")
 	cmd := exec.CommandContext(ctx, ffmpegBin, "-hide_banner", "-loglevel", "error", "-nostdin",
 		"-ss", fmt.Sprintf("%.3f", float64(startMs)/1000), "-i", input, "-t", fmt.Sprintf("%.3f", float64(endMs-startMs)/1000),
-		"-vf", "scale='if(gt(iw,ih),1280,-2)':'if(gt(iw,ih),-2,1280)'",
-		"-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+		"-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
 		"-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-y", output)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", videoReplicationFFmpegError(ctx, "裁剪参考视频", out, err)
+		return "", fmt.Errorf("裁剪参考视频失败：%s", clipText(strings.TrimSpace(string(out)), 300))
 	}
 	return output, nil
 }
 
 // drawVideoReplicationRegions 抽取原视频 atMs 处的一帧并画上红框，供识图模型识别要替换的目标。
 func drawVideoReplicationRegions(ctx context.Context, ffmpegBin, input string, atMs int64, regions []VideoReplicationRegion, output string) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	filters := []string{"scale='if(gt(iw,ih),min(1024,iw),-2)':'if(gt(iw,ih),-2,min(1024,ih))'"}
 	for _, region := range regions {
 		filters = append(filters, fmt.Sprintf("drawbox=x=iw*%.4f:y=ih*%.4f:w=iw*%.4f:h=ih*%.4f:color=red@0.95:t=4", region.X, region.Y, region.W, region.H))
 	}
 	cmd := exec.CommandContext(ctx, ffmpegBin, "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", fmt.Sprintf("%.3f", float64(atMs)/1000), "-i", input,
-		"-frames:v", "1", "-vf", strings.Join(filters, ","), "-q:v", "3", "-update", "1", "-y", output)
+		"-frames:v", "1", "-vf", strings.Join(filters, ","), "-q:v", "3", "-y", output)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return videoReplicationFFmpegError(ctx, "抽取框选画面", out, err)
+		return fmt.Errorf("抽取框选画面失败：%s", clipText(strings.TrimSpace(string(out)), 300))
 	}
 	return nil
 }

@@ -1,21 +1,23 @@
-import type { CreationConversation, CreationMessage } from "@/pages/create/creation-types";
+import type { CreationConversation, CreationMessage } from "@/components/creation-shared/creation-types";
 import type { HistoryDetail, HistoryMutation, HistorySummary } from "./api/creation-history";
-import { conversationFromHistory, historyFingerprint as fingerprint, historyMessagePayload, historyMetadata } from "./creation-history-payload";
+import { conversationFromHistory, historyFingerprint as fingerprint, HistoryMediaUnavailableError, historyMessagePayload, historyMetadata } from "./creation-history-payload";
 import { persistableCreationConversations } from "./creation-conversation-store";
 import { createClientId } from "@/lib/client-id";
 
-export const CREATION_HISTORY_SYNC_KEY = "creation-history-sync-v1";
-export type HistorySyncStatus = { phase: "local" | "pending" | "synced" | "conflict" | "error"; message?: string; backupCount?: number; unresolvedCount?: number };
+export { CREATION_HISTORY_SYNC_KEY } from "./creation-conversation-store";
+export type HistorySyncStatus = { phase: "local" | "pending" | "synced" | "conflict" | "partial" | "error"; message?: string; backupCount?: number; unresolvedCount?: number; deferredCount?: number };
 type ConflictBackup = { id: string; local: CreationConversation; at: string; snapshotId?: string; resolvedAt?: string; restoredConversationId?: string };
 export type HistoryConflictBackup = ConflictBackup & { key: string };
-type Cache = {
+export type HistorySyncCache = {
     version: 1;
     conversations: CreationConversation[];
     bases: Record<string, HistoryDetail>;
     deleted: string[];
     removedMessages: Record<string, Record<string, number>>;
     conflicts: ConflictBackup[];
+    deferredMessages?: [string, [string, string][]][];
 };
+type Cache = HistorySyncCache;
 type Dependencies = {
     read: () => Promise<string | null>;
     readLegacy: () => Promise<CreationConversation[] | null>;
@@ -35,6 +37,8 @@ export class CreationHistorySync {
     private running: Promise<void> | null = null;
     private again = false;
     private disposed = false;
+    private deferred = new Map<string, Map<string, string>>();
+    private retryDeferred = false;
     private status: HistorySyncStatus = { phase: "local" };
     constructor(private readonly deps: Dependencies) {}
     private assertActive() {
@@ -113,6 +117,7 @@ export class CreationHistorySync {
             this.cache.bases = Object.assign(Object.create(null), parsed.bases);
             this.cache.removedMessages = Object.assign(Object.create(null), parsed.removedMessages);
             for (const id of Object.keys(this.cache.removedMessages)) this.cache.removedMessages[id] = Object.assign(Object.create(null), this.cache.removedMessages[id]);
+            this.deferred = new Map((parsed.deferredMessages || []).map(([id, messages]) => [id, new Map(messages)]));
         } else {
             this.cache.conversations = (await this.deps.readLegacy()) || [];
             this.assertActive();
@@ -151,7 +156,10 @@ export class CreationHistorySync {
         return this.save(this.cache.conversations.map((c) => (c.id === id ? { ...c, messages: c.messages.filter((m) => !messageIDs.includes(m.id)) } : c)));
     }
     private serialize(cache: Cache) {
-        return JSON.stringify({ ...cache, conversations: persistableCreationConversations(cache.conversations), conflicts: cache.conflicts.map((item) => ({ ...item, local: persistableCreationConversations([item.local])[0] })) });
+        return JSON.stringify({ ...cache, deferredMessages: this.deferredSnapshot(), conversations: persistableCreationConversations(cache.conversations), conflicts: cache.conflicts.map((item) => ({ ...item, local: persistableCreationConversations([item.local])[0] })) });
+    }
+    private deferredSnapshot(): NonNullable<Cache["deferredMessages"]> {
+        return [...this.deferred].filter(([, messages]) => messages.size > 0).map(([id, messages]) => [id, [...messages]]);
     }
     private persist() {
         const next = this.writes.catch(() => {}).then(() => this.deps.write(this.serialize(this.cache)));
@@ -203,6 +211,7 @@ export class CreationHistorySync {
         } else if (!this.cache.deleted.includes(detail.id)) {
             const remote = conversationFromHistory(detail);
             if (local) {
+                remote.pinned = local.pinned;
                 if (conflicts.size) this.backup(detail.id, local);
                 const acknowledged = sent || (base ? conversationFromHistory(base) : undefined);
                 const sameMetadata = acknowledged && fingerprint(historyMetadata(local)) === fingerprint(historyMetadata(acknowledged));
@@ -232,8 +241,9 @@ export class CreationHistorySync {
         this.deps.onChange(this.cache.conversations);
         return conflicts.size > 0;
     }
-    sync(): Promise<void> {
+    sync(retryDeferred = false): Promise<void> {
         if (!this.deps.cloud) return Promise.resolve();
+        if (retryDeferred) this.retryDeferred = true;
         if (this.running) {
             this.again = true;
             return this.running;
@@ -244,11 +254,14 @@ export class CreationHistorySync {
         return this.running;
     }
     private async run() {
+        const previousDeferred = JSON.stringify(this.deferredSnapshot());
         try {
             let hadConflict = false;
             let failure: string | undefined;
             do {
                 this.again = false;
+                const retryDeferred = this.retryDeferred;
+                this.retryDeferred = false;
                 this.assertActive();
                 await this.writes;
                 for (const id of [...this.cache.deleted]) {
@@ -263,6 +276,7 @@ export class CreationHistorySync {
                         if (base?.deleted) continue;
                         const known = new Map(base?.messages.map((item) => [item.id, item]) || []);
                         const dirty = source.messages.filter((message) => !known.get(message.id)?.deleted && fingerprint(historyMessagePayload(message)) !== fingerprint(known.get(message.id)?.data));
+                        const deferred = this.deferred.get(source.id) ?? new Map<string, string>();
                         const removed = Object.entries(this.cache.removedMessages[source.id] || {}).map(([id, revision]) => ({ id, revision }));
                         const metadataDirty = !base || fingerprint(historyMetadata(source)) !== fingerprint(historyMetadata(base));
                         if (!dirty.length && !removed.length && !metadataDirty) continue;
@@ -280,9 +294,13 @@ export class CreationHistorySync {
                                 acknowledged.title = source.title;
                                 acknowledged.canvasId = source.canvasId;
                             }
-                            const sentIDs = new Set(batch.map((m) => m.id));
+                            const result = await this.deps.api.sync(source.id, { metadata, messages: batch, allowPartial: true });
+                            const deferredIDs = new Set(result.deferredMessageIds);
+                            const sentIDs = new Set(batch.filter((m) => !m.deleted && !deferredIDs.has(m.id)).map((m) => m.id));
+                            for (const message of batch) deferred.delete(message.id);
+                            for (const message of dirty) if (deferredIDs.has(message.id)) deferred.set(message.id, fingerprint(historyMessagePayload(message)));
+                            if (deferred.size) this.deferred.set(source.id, deferred);
                             acknowledged.messages = [...acknowledged.messages.filter((m) => !sentIDs.has(m.id)), ...source.messages.filter((m) => sentIDs.has(m.id))];
-                            const result = await this.deps.api.sync(source.id, { metadata, messages: batch });
                             hadConflict = (await this.apply(result, acknowledged)) || hadConflict;
                             batch = [];
                             bytes = 0;
@@ -290,7 +308,17 @@ export class CreationHistorySync {
                         };
                         for (const message of dirty) {
                             this.assertActive();
-                            const data = await this.deps.prepare(message);
+                            const version = fingerprint(historyMessagePayload(message));
+                            if (!retryDeferred && deferred.get(message.id) === version) continue;
+                            let data: Record<string, unknown>;
+                            try {
+                                data = await this.deps.prepare(message);
+                            } catch (error) {
+                                if (!(error instanceof HistoryMediaUnavailableError)) throw error;
+                                deferred.set(message.id, version);
+                                this.deferred.set(source.id, deferred);
+                                continue;
+                            }
                             this.assertActive();
                             const size = JSON.stringify(data).length * 3;
                             if (batch.length && (batch.length >= 50 || bytes + size > 1500000)) await flush();
@@ -320,7 +348,21 @@ export class CreationHistorySync {
                 } while (after);
             } while (this.again);
             this.assertActive();
-            this.publishStatus(failure ? { phase: "error", message: failure } : { phase: hadConflict ? "conflict" : "synced" });
+            let deferredCount = 0;
+            const conversations = new Map(this.cache.conversations.map((conversation) => [conversation.id, conversation]));
+            for (const [conversationId, deferred] of this.deferred) {
+                const local = new Map(conversations.get(conversationId)?.messages.map((message) => [message.id, message]));
+                const synced = new Map(this.cache.bases[conversationId]?.messages.map((message) => [message.id, message]));
+                for (const [id, version] of deferred) {
+                    const message = local.get(id);
+                    if (message && fingerprint(historyMessagePayload(message)) === version && fingerprint(synced.get(id)?.data) !== version) deferredCount++;
+                    else deferred.delete(id);
+                }
+                if (!deferred.size) this.deferred.delete(conversationId);
+            }
+            if (JSON.stringify(this.deferredSnapshot()) !== previousDeferred) await this.persist();
+            this.assertActive();
+            this.publishStatus(failure ? { phase: "error", message: failure } : deferredCount ? { phase: "partial", deferredCount } : { phase: hadConflict ? "conflict" : "synced" });
         } catch (error) {
             if (!this.disposed && this.deps.active()) this.publishStatus({ phase: "error", message: error instanceof Error ? error.message : "历史同步失败，本机记录已保留" });
         }

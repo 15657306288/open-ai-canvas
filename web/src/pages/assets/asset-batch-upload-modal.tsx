@@ -1,3 +1,4 @@
+import { useNativeDropState } from "@/hooks/use-native-drop-state";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Modal, Progress } from "antd";
 import { useTranslation } from "react-i18next";
@@ -24,7 +25,7 @@ export function AssetBatchUploadModal({ open, defaultFolderId, folders, onClose,
     const [uploading, setUploading] = useState(false);
     const uploadingRef = useRef(false);
     const wasOpenRef = useRef(false);
-    const [dragging, setDragging] = useState(false);
+    const [dragging, setDragging] = useNativeDropState();
     const inputRef = useRef<HTMLInputElement>(null);
     const doneCount = items.filter((item) => item.status === "done").length;
     const failedItems = items.filter((item) => item.status === "error");

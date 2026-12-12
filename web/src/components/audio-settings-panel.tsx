@@ -1,5 +1,6 @@
 import { useId } from "react";
-import { Input, InputNumber, Radio, Select } from "antd";
+import { Input, InputNumber, Radio, Switch } from "antd";
+import { Select } from "@/components/ui/base/select";
 import { ImageSettingsTheme } from "@/components/image-settings-panel";
 import {
     audioFormatOptionsForConfig,
@@ -13,8 +14,11 @@ import {
     normalizeAudioSpeedValue,
     normalizeAudioVoiceForConfig,
 } from "@/lib/audio-generation";
+import { doubaoAudioOptions, type DoubaoAudioOptions } from "@/lib/doubao-audio-options";
+import { isAPIMartMusicProtocol } from "@/lib/apimart-music-options";
+import { APIMartMusicSettingsPanel } from "@/components/apimart-music-settings-panel";
 import type { CanvasTheme } from "@/lib/canvas-theme";
-import type { AiConfig } from "@/stores/use-config-store";
+import { resolveModelRequestConfig, type AiConfig } from "@/stores/use-config-store";
 import type { CanvasAudioSettingKey } from "@/components/canvas/canvas-audio-settings-popover";
 import { canvasReferenceDisplayName, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import type { CanvasAudioVoiceBinding } from "@/lib/canvas/canvas-audio-voice-bindings";
@@ -33,7 +37,15 @@ type AudioSettingsPanelProps = {
 
 export function AudioSettingsPanel({ config, referenceAudioLabels, references = [], onBindingsChange, onConfigChange, theme, showTitle = true, className = "w-[var(--panel-width-compact)] space-y-4" }: AudioSettingsPanelProps) {
     const listId = useId();
+    const protocol = resolveModelRequestConfig(config, config.model || config.audioModel).interfaceType;
+    if (isAPIMartMusicProtocol(protocol))
+        return (
+            <ImageSettingsTheme theme={theme}>
+                <APIMartMusicSettingsPanel protocol={protocol} config={config} onConfigChange={onConfigChange} theme={theme} showTitle={showTitle} className={className} />
+            </ImageSettingsTheme>
+        );
     const doubao = isDoubaoAudioConfig(config);
+    const streaming = doubao;
     const evoLinkSeed = isEvoLinkSeedAudioConfig(config);
     const qwenAudio = isEvoLinkQwenAudioConfig(config);
     const miniMax = isMiniMaxSpeechConfig(config);
@@ -43,6 +55,9 @@ export function AudioSettingsPanel({ config, referenceAudioLabels, references = 
     const formats = audioFormatOptionsForConfig(config);
     const format = normalizeAudioFormatForConfig(config, config.audioFormat);
     const speed = normalizeAudioSpeedValue(config.audioSpeed);
+    const advanced = doubaoAudioOptions(config.audioAdvancedOptions);
+    const setAdvanced = (patch: Partial<DoubaoAudioOptions>) => onConfigChange("audioAdvancedOptions", JSON.stringify({ ...advanced, ...patch }));
+    const setMetadata = (patch: Partial<DoubaoAudioOptions["aigc_metadata"]>) => setAdvanced({ aigc_metadata: { ...advanced.aigc_metadata, ...patch } });
     const selectVoice = (value: string) => onConfigChange("audioVoice", value);
     const referenceVoice = config.audioMode === "unified_edit" && Boolean(referenceAudioLabels?.length);
     const audioReferences = references.filter((reference) => reference.active && reference.kind === "audio");
@@ -153,8 +168,8 @@ export function AudioSettingsPanel({ config, referenceAudioLabels, references = 
                             <Radio.Group aria-label="常用语速" value={speed} options={["0.75", "1", "1.25", "1.5"].map((value) => ({ value, label: audioSpeedLabel(value) }))} onChange={(event) => onConfigChange("audioSpeed", event.target.value)} />
                             <InputNumber
                                 aria-label="自定义语速"
-                                min={miniMax || evoLinkSeed || qwenAudio ? 0.5 : 0.25}
-                                max={miniMax || evoLinkSeed || qwenAudio ? 2 : 4}
+                                min={streaming || miniMax || evoLinkSeed || qwenAudio ? 0.5 : 0.25}
+                                max={streaming || miniMax || evoLinkSeed || qwenAudio ? 2 : 4}
                                 step={0.05}
                                 value={Number(speed)}
                                 className="w-full"
@@ -170,9 +185,68 @@ export function AudioSettingsPanel({ config, referenceAudioLabels, references = 
                         </>
                     )}
                 </fieldset>
+                {streaming ? (
+                    <div className="space-y-3" aria-label="豆包音频生成 1.0 官方参数">
+                        <label className="flex flex-col gap-1 text-xs">
+                            采样率 (Hz)
+                            <Select
+                                className="w-full"
+                                ariaLabel="采样率"
+                                value={String(advanced.sample_rate)}
+                                onChange={(value) => setAdvanced({ sample_rate: Number(value) })}
+                                options={[8000, 16000, 24000, 32000, 44100, 48000].map((value) => ({ value: String(value), label: String(value) }))}
+                            />
+                        </label>
+                        <label className="flex flex-col gap-1 text-xs">
+                            响度调节 (-50 至 100)
+                            <InputNumber
+                                className="w-full"
+                                aria-label="响度调节"
+                                min={-50}
+                                max={100}
+                                step={1}
+                                value={advanced.loudness_rate}
+                                onChange={(value) => {
+                                    if (value !== null) setAdvanced({ loudness_rate: value });
+                                }}
+                            />
+                        </label>
+                        <label className="flex flex-col gap-1 text-xs">
+                            音调调节 (-12 至 12)
+                            <InputNumber
+                                className="w-full"
+                                aria-label="音调调节"
+                                min={-12}
+                                max={12}
+                                step={1}
+                                value={advanced.pitch_rate}
+                                onChange={(value) => {
+                                    if (value !== null) setAdvanced({ pitch_rate: value });
+                                }}
+                            />
+                        </label>
+                        <label className="flex items-center justify-between text-xs">
+                            逐词时间戳字幕 <Switch aria-label="逐词时间戳字幕" checked={advanced.enable_subtitle} onChange={(value) => setAdvanced({ enable_subtitle: value })} />
+                        </label>
+                        <label className="flex items-center justify-between text-xs">
+                            显式 AIGC 音频水印 <Switch aria-label="显式 AIGC 音频水印" checked={advanced.aigc_watermark} onChange={(value) => setAdvanced({ aigc_watermark: value })} />
+                        </label>
+                        <label className="flex items-center justify-between text-xs">
+                            隐式元数据水印 <Switch aria-label="隐式元数据水印" checked={advanced.aigc_metadata.enable} onChange={(value) => setMetadata({ enable: value })} />
+                        </label>
+                        {advanced.aigc_metadata.enable ? (
+                            <div className="space-y-2">
+                                <Input aria-label="内容制作方" placeholder="content_producer" value={advanced.aigc_metadata.content_producer} onChange={(event) => setMetadata({ content_producer: event.target.value })} />
+                                <Input aria-label="内容制作编号" placeholder="produce_id" value={advanced.aigc_metadata.produce_id} onChange={(event) => setMetadata({ produce_id: event.target.value })} />
+                                <Input aria-label="内容传播方" placeholder="content_propagator" value={advanced.aigc_metadata.content_propagator} onChange={(event) => setMetadata({ content_propagator: event.target.value })} />
+                                <Input aria-label="内容传播编号" placeholder="propagate_id" value={advanced.aigc_metadata.propagate_id} onChange={(event) => setMetadata({ propagate_id: event.target.value })} />
+                            </div>
+                        ) : null}
+                    </div>
+                ) : null}
                 {evoLinkSeed ? (
                     <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
-                        在画布连接参考音频，提示词写清要说的台词与语气。第 1 段参考音频在提示词中写作 @audio1；未写时影策会自动补上。当前插件仅支持参考音频，不支持参考图片。
+                        在画布连接参考音频，提示词写清要说的台词与语气。第 1 段参考音频在提示词中写作 @audio1；未写时 MeiyeAI 会自动补上。当前插件仅支持参考音频，不支持参考图片。
                     </p>
                 ) : qwenAudio ? (
                     <label className="flex flex-col gap-2 text-xs" style={{ color: theme.node.muted }}>
@@ -185,7 +259,7 @@ export function AudioSettingsPanel({ config, referenceAudioLabels, references = 
                         <summary className="cursor-pointer">豆包提示词写法</summary>
                         <p className="leading-5">在节点的提示词输入框中写声音要求和台词，不是在这里填写。以下为写法建议，效果需试听确认。</p>
                         <p className="leading-5">建议结构：说话方式 + 情绪与节奏 + 要说的原文。默认自然语速、停顿简短，避免堆叠“缓慢、舒缓、娓娓道来”等要求。</p>
-                        <p className="leading-5">例如：用自然、亲切的语气说，正常语速，句间短暂停顿，不拖尾音。只说：“大家好，欢迎来到影策工作台。”</p>
+                        <p className="leading-5">例如：用自然、亲切的语气说，正常语速，句间短暂停顿，不拖尾音。只说：“大家好，欢迎来到魅夜AI工作台。”</p>
                         <p className="leading-5">参考音频：连接素材后使用 @Audio1、@Audio2、@Audio3，编号与参考顺序对应。例如：参考 @Audio1 的音色，以正常语速说：“我们出发吧。”</p>
                         <p className="leading-5">参考图片：最多连接 1 张图片，写清要说的台词；不要与参考音频混用。</p>
                         <p className="leading-5">当前豆包协议没有独立发送声音指令、语言和方言参数；这些要求写入节点提示词，不保证每项都能精确执行。</p>

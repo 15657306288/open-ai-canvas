@@ -63,7 +63,7 @@ func PutOSSObjectContext(ctx context.Context, setting Settings, objectKey string
 	if setting.Provider == qiniuKodoProvider {
 		return putQiniuObject(ctx, setting, objectKey, mimeType, size, body)
 	}
-	if usesS3Protocol(setting.Provider) {
+	if UsesS3API(setting.Provider) {
 		return putS3Object(ctx, setting, objectKey, mimeType, size, body)
 	}
 	return putAliyunOSSObject(ctx, setting, objectKey, mimeType, size, body)
@@ -123,18 +123,22 @@ func GetOriginObjectRange(setting Settings, objectKey string, rangeHeader string
 	return GetOriginObjectRangeContext(context.Background(), setting, objectKey, rangeHeader)
 }
 
+// GetOriginObjectRangeContext cancels both opening and reading the origin object.
 func GetOriginObjectRangeContext(ctx context.Context, setting Settings, objectKey string, rangeHeader string) (*ObjectStream, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	setting = NormalizeSettings(setting)
-	if usesS3Protocol(setting.Provider) {
-		return getS3ObjectRange(ctx, setting, objectKey, rangeHeader)
+	if UsesS3API(setting.Provider) {
+		return getS3ObjectRangeContext(ctx, setting, objectKey, rangeHeader)
 	}
 	if setting.Provider == tencentCOSProvider {
-		return getCOSObjectRange(ctx, setting, objectKey, rangeHeader)
+		return getCOSObjectRangeContext(ctx, setting, objectKey, rangeHeader)
 	}
 	if setting.Provider == qiniuKodoProvider {
-		return getQiniuObjectRange(ctx, setting, objectKey, rangeHeader)
+		return getQiniuObjectRangeContext(ctx, setting, objectKey, rangeHeader)
 	}
-	return getAliyunOSSObjectRange(ctx, setting, objectKey, rangeHeader)
+	return getAliyunOSSObjectRangeContext(ctx, setting, objectKey, rangeHeader)
 }
 
 func getCDNObjectRange(setting Settings, objectKey string, rangeHeader string) (*ObjectStream, error) {
@@ -145,7 +149,11 @@ func getCDNObjectRange(setting Settings, objectKey string, rangeHeader string) (
 	if setting.Delivery.CDNAuthMode == "" {
 		urlValue, err = OssCDNObjectURL(setting.CDNBaseURL, objectKey)
 	} else {
-		urlValue, err = SignCDNURL(setting, objectKey, time.Now().Add(accessURLTTL(setting)))
+		ttl := accessURLTTL(setting)
+		if SignedCDNMode(setting) {
+			ttl = CDNURLTTL(setting)
+		}
+		urlValue, err = SignCDNURL(setting, objectKey, time.Now().Add(ttl))
 	}
 	if err != nil {
 		return nil, err
@@ -171,15 +179,16 @@ func getCDNObjectRange(setting Settings, objectKey string, rangeHeader string) (
 }
 
 func GetAliyunOSSObjectRange(setting Settings, objectKey string, rangeHeader string) (*ObjectStream, error) {
-	return getAliyunOSSObjectRange(context.Background(), setting, objectKey, rangeHeader)
+	return getAliyunOSSObjectRangeContext(context.Background(), setting, objectKey, rangeHeader)
 }
 
-func getAliyunOSSObjectRange(ctx context.Context, setting Settings, objectKey string, rangeHeader string) (*ObjectStream, error) {
+func getAliyunOSSObjectRangeContext(ctx context.Context, setting Settings, objectKey string, rangeHeader string) (*ObjectStream, error) {
 	setting = NormalizeSettings(setting)
 	req, err := NewOSSRequest(http.MethodGet, setting, objectKey, "", nil)
 	if err != nil {
 		return nil, err
 	}
+	req = req.WithContext(ctx)
 	if rangeHeader != "" {
 		req.Header.Set("Range", rangeHeader)
 	}
@@ -190,7 +199,9 @@ func getAliyunOSSObjectRange(ctx context.Context, setting Settings, objectKey st
 	if (resp.StatusCode < 200 || resp.StatusCode >= 300) && resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
 		defer resp.Body.Close()
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodyLimit(setting)))
-		return nil, fmt.Errorf("OSS 读取失败：%s %s", resp.Status, strings.TrimSpace(string(detail)))
+		failure := newHTTPStatusError(setting.Provider, resp, detail)
+		failure.Operation = "读取"
+		return nil, failure
 	}
 	return &ObjectStream{Body: resp.Body, ETag: resp.Header.Get("ETag"), StatusCode: resp.StatusCode, ContentLength: resp.ContentLength, ContentRange: resp.Header.Get("Content-Range"), AcceptRanges: kernel.FirstNonEmpty(resp.Header.Get("Accept-Ranges"), "bytes")}, nil
 }
@@ -245,7 +256,7 @@ func signingTime(signedAt time.Time) time.Time {
 
 func signedOriginObjectURL(setting Settings, objectKey string, signing objectURLSigning) (string, error) {
 	setting = NormalizeSettings(setting)
-	if usesS3Protocol(setting.Provider) {
+	if UsesS3API(setting.Provider) {
 		return signedS3ObjectURL(setting, objectKey, signing)
 	}
 	if setting.Provider == qiniuKodoProvider {
@@ -314,6 +325,33 @@ func objectDownloadContentDisposition(fileName string, objectKey string) string 
 
 func SignedAliyunOSSObjectURL(setting Settings, objectKey string, expiresAt time.Time) (string, error) {
 	return signedAliyunOSSObjectURL(setting, objectKey, objectURLSigning{ExpiresAt: expiresAt})
+}
+
+// SignedAliyunOSSPutURL grants a time-limited PUT for one fixed object key.
+// The caller must send the same Content-Type used in the signature.
+func SignedAliyunOSSPutURL(setting Settings, objectKey, contentType string, expiresAt time.Time) (string, error) {
+	baseURL, err := OssBucketBaseURL(setting)
+	if err != nil {
+		return "", err
+	}
+	if setting.AccessKeyID == "" || setting.AccessKeySecret == "" || contentType == "" {
+		return "", errors.New("OSS 上传签名配置无效")
+	}
+	objectKey = strings.TrimLeft(strings.TrimSpace(objectKey), "/")
+	if objectKey == "" {
+		return "", errors.New("OSS 对象路径为空")
+	}
+	baseURL.Path = strings.TrimRight(baseURL.Path, "/") + "/" + objectKey
+	expires := strconv.FormatInt(expiresAt.UTC().Unix(), 10)
+	stringToSign := strings.Join([]string{http.MethodPut, "", contentType, expires, "/" + setting.Bucket + "/" + objectKey}, "\n")
+	mac := hmac.New(sha1.New, []byte(setting.AccessKeySecret))
+	_, _ = mac.Write([]byte(stringToSign))
+	query := baseURL.Query()
+	query.Set("OSSAccessKeyId", setting.AccessKeyID)
+	query.Set("Expires", expires)
+	query.Set("Signature", base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+	baseURL.RawQuery = query.Encode()
+	return baseURL.String(), nil
 }
 
 func signedAliyunOSSObjectURL(setting Settings, objectKey string, signing objectURLSigning) (string, error) {
@@ -407,10 +445,10 @@ func putQiniuObject(ctx context.Context, setting Settings, objectKey string, mim
 }
 
 func GetCOSObjectRange(setting Settings, objectKey string, rangeHeader string) (*ObjectStream, error) {
-	return getCOSObjectRange(context.Background(), setting, objectKey, rangeHeader)
+	return getCOSObjectRangeContext(context.Background(), setting, objectKey, rangeHeader)
 }
 
-func getCOSObjectRange(ctx context.Context, setting Settings, objectKey string, rangeHeader string) (*ObjectStream, error) {
+func getCOSObjectRangeContext(ctx context.Context, setting Settings, objectKey string, rangeHeader string) (*ObjectStream, error) {
 	setting = NormalizeSettings(setting)
 	client, err := NewCOSClient(setting, transferTimeout(setting))
 	if err != nil {
@@ -428,10 +466,10 @@ func getCOSObjectRange(ctx context.Context, setting Settings, objectKey string, 
 }
 
 func GetQiniuObjectRange(setting Settings, objectKey string, rangeHeader string) (*ObjectStream, error) {
-	return getQiniuObjectRange(context.Background(), setting, objectKey, rangeHeader)
+	return getQiniuObjectRangeContext(context.Background(), setting, objectKey, rangeHeader)
 }
 
-func getQiniuObjectRange(ctx context.Context, setting Settings, objectKey string, rangeHeader string) (*ObjectStream, error) {
+func getQiniuObjectRangeContext(ctx context.Context, setting Settings, objectKey string, rangeHeader string) (*ObjectStream, error) {
 	setting = NormalizeSettings(setting)
 	signedURL, err := SignedQiniuS3ObjectURL(setting, objectKey, time.Now().Add(accessURLTTL(setting)))
 	if err != nil {

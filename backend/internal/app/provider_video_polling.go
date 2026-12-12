@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const defaultVideoPollInterval = 30 * time.Second
+const defaultVideoPollInterval = 5 * time.Second
 
 type videoPollPolicy struct {
 	InitialDelay          time.Duration
@@ -60,7 +60,7 @@ func (e videoDownloadError) Unwrap() error { return e.Cause }
 
 func defaultVideoPollPolicy() videoPollPolicy {
 	return videoPollPolicy{
-		InitialDelay:          defaultVideoPollInterval,
+		InitialDelay:          0,
 		Interval:              defaultVideoPollInterval,
 		MaxNotFoundMisses:     3,
 		MaxMalformedResponses: 3,
@@ -83,10 +83,16 @@ func runVideoPollLoop(ctx context.Context, taskID string, policy videoPollPolicy
 	retrying := false
 	transientFailures := 0
 	for time.Now().Before(deadline) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if nextDelay > 0 {
 			if err := policy.Sleep(ctx, nextDelay); err != nil {
 				return nil, err
 			}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		outcome, err := query(ctx)
 		if err != nil {

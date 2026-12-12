@@ -1,8 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { canvasOverviewMode, resolveCanvasNodeLOD } from "../src/lib/canvas/canvas-node-lod";
+import { canvasDenseOverviewMode, canvasOverviewMode, resolveCanvasNodeLOD } from "../src/lib/canvas/canvas-node-lod";
 
 describe("canvas overview rendering", () => {
+    test("uses lightweight previews for dense viewports with hysteresis", () => {
+        expect(canvasDenseOverviewMode(99, false)).toBe(false);
+        expect(canvasDenseOverviewMode(100, false)).toBe(true);
+        expect(canvasDenseOverviewMode(72, true)).toBe(true);
+        expect(canvasDenseOverviewMode(71, true)).toBe(false);
+        expect(resolveCanvasNodeLOD(canvasDenseOverviewMode(150, false), true, true, false)).toBe("preview");
+        expect(resolveCanvasNodeLOD(canvasDenseOverviewMode(150, false), true, true, true)).toBe("full");
+    });
     test("uses hysteresis without retaining full editors at 5%", () => {
         expect(canvasOverviewMode(0.05, false)).toBe(true);
         expect(canvasOverviewMode(0.24, false)).toBe(false);

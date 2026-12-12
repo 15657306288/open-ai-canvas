@@ -29,29 +29,16 @@
 }
 
 @keyframes credit-digit-out {
-    from {
-        transform: translateY(0);
-    }
-    to {
-        transform: translateY(-100%);
-    }
+    from { transform: translateY(0); }
+    to { transform: translateY(-100%); }
 }
 
 @keyframes credit-digit-in {
-    from {
-        transform: translateY(100%);
-    }
-    to {
-        transform: translateY(0);
-    }
+    from { transform: translateY(100%); }
+    to { transform: translateY(0); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .rolling-credit-digit-old {
-        display: none;
-        animation: none;
-    }
-    .rolling-credit-digit-new {
-        animation: none;
-    }
+    .rolling-credit-digit-old { display: none; animation: none; }
+    .rolling-credit-digit-new { animation: none; }
 }

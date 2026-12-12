@@ -37,6 +37,9 @@ type dramaRevisionPayload struct {
 	Condensed    int                       `json:"condensed,omitempty"`
 	Rewrite      *dramaRewriteSteps        `json:"rewrite,omitempty"`
 	PreviousWork *dramaPreviousSegmentWork `json:"previousWork,omitempty"`
+	// ReferenceText 把撰稿时不能使用编号的参考图标签换回素材名称；ReferenceCount 是撰稿时的参考图数量，用于拦截越界编号。
+	ReferenceText  map[string]string `json:"referenceText,omitempty"`
+	ReferenceCount *int              `json:"referenceCount,omitempty"`
 }
 
 type dramaPreviousSegmentWork struct {
@@ -154,9 +157,18 @@ func segmentVideoChoice(segment model.DramaSegment, fallback DramaModelChoice) D
 type dramaResourceLookup func(string) (*model.Resource, error)
 
 type dramaSegmentPreparation struct {
-	videoProfile func(DramaModelChoice) (dramaVideoProfile, error)
-	resource     dramaResourceLookup
-	speakerIndex *production.CastIndex
+	referencesOnly bool
+	videoProfile   func(DramaModelChoice) (dramaVideoProfile, error)
+	resource       dramaResourceLookup
+	speakerIndex   *production.CastIndex
+}
+
+func (d dramaSegmentDraft) requestSeconds(settings DramaSettings, model production.DurationOptions) (int, error) {
+	limits := settings.Storyboard.SegmentLimits(model)
+	if d.passthrough {
+		limits = production.SegmentLimits{}
+	}
+	return limits.RequestSeconds(d.view.DurationMs, model)
 }
 
 func (s *Service) prepareDramaSegment(settings DramaSettings, draft dramaSegmentDraft, segment model.DramaSegment, previous *model.DramaSegment, casts map[string]model.DramaCast) (DramaSegmentRequest, []any, []any, error) {
@@ -182,7 +194,7 @@ func (preparation dramaSegmentPreparation) prepare(settings DramaSettings, draft
 	if draft.view.DurationMs > int64(request.MaxVideoSeconds)*1000 {
 		return request, nil, nil, errors.New("剧情段超过所选视频模型的时长上限，请调整分镜时长或重新改编")
 	}
-	request.Seconds, err = settings.Storyboard.SegmentLimits(profile.Durations).RequestSeconds(draft.view.DurationMs, profile.Durations)
+	request.Seconds, err = draft.requestSeconds(settings, profile.Durations)
 	if err != nil {
 		return request, nil, nil, err
 	}
@@ -203,7 +215,7 @@ func (preparation dramaSegmentPreparation) prepare(settings DramaSettings, draft
 			request.Warning = issue
 			return request, nil, nil, errors.New(issue)
 		}
-		canSendReferenceImages := tailMode == protocol.DramaTailFrameReference && profile.video.maxImagesFor("reference_to_video") > 1 &&
+		canSendReferenceImages := tailMode == protocol.DramaTailFrameReference && profile.maxImagesForDrama("reference_to_video") > 1 &&
 			slices.ContainsFunc(draft.view.Request.References, func(ref DramaSegmentReference) bool {
 				cast := casts[ref.CastID]
 				return ref.CastID == "" || cast.ImageStatus == model.DramaMediaReady && cast.ImageResourceID != ""
@@ -226,7 +238,7 @@ func (preparation dramaSegmentPreparation) prepare(settings DramaSettings, draft
 			}
 			refs = append(refs, ref)
 		}
-	} else if profile.supports("reference_to_video") {
+	} else if profile.supports("reference_to_video") && (profile.maxImagesForDrama("reference_to_video") > 0 || !profile.supports("text_to_video")) {
 		request.Operation = "reference_to_video"
 	} else {
 		request.Operation = "text_to_video"
@@ -234,7 +246,7 @@ func (preparation dramaSegmentPreparation) prepare(settings DramaSettings, draft
 	if !profile.supports(request.Operation) {
 		return request, nil, nil, fmt.Errorf("所选模型不支持本段所需的 %s", request.Operation)
 	}
-	request.ModelMaxImages = profile.video.maxImagesFor(request.Operation)
+	request.ModelMaxImages = profile.maxImagesForDrama(request.Operation)
 	request.ReferenceAttachmentsOnly = profile.video.attachmentsOnly
 	tailOnly := previous != nil && request.Operation == "image_to_video" &&
 		(tailMode == protocol.DramaTailFrameReference || tailMode == protocol.DramaTailFrameOmni)
@@ -248,12 +260,14 @@ func (preparation dramaSegmentPreparation) prepare(settings DramaSettings, draft
 	if request.Operation == "text_to_video" {
 		capacity = 0
 	}
-	// 自动取参考图时按“每段最多参考图”收紧，人物排在最前，优先保证角色一致；手动指定的段只受模型上限约束。
-	settingLimited := draft.view.ReferenceMode != "custom" && settings.ReferenceLimit > 0 && settings.ReferenceLimit < capacity
+	settingLimited := settings.ReferenceLimit > 0 && settings.ReferenceLimit < capacity
 	if settingLimited {
 		capacity = settings.ReferenceLimit
 	}
 	request.ReferenceCapacity = max(capacity, 0)
+	// 协议声明了编号规则、但当前工作流不支持编号时，参考图随请求发送，正文按素材名称描述。
+	// 未声明编号规则的协议走上游的随附附件模式（ReferenceAttachmentsOnly），两者互斥。
+	request.UnnumberedReferences = profile.video.referenceContract != nil && !profile.video.referenceContract.SupportsNumbering(profile.video.providerModel)
 	if request.Operation == "text_to_video" && len(draft.view.Request.References) > 0 {
 		request.Warning = "所选视频模型不支持参考图生视频，本段按文生视频生成，人物、道具与场景只按文字设定"
 	}
@@ -283,7 +297,9 @@ func (preparation dramaSegmentPreparation) prepare(settings DramaSettings, draft
 				ref["id"] = dramaReferenceMediaID(reference)
 				refs = append(refs, ref)
 				capacity--
-				header = append(header, headerLine)
+				if !request.UnnumberedReferences {
+					header = append(header, headerLine)
+				}
 			} else {
 				header = append(header, "资产“"+reference.Name+"”未附图")
 				if settingLimited {
@@ -309,7 +325,9 @@ func (preparation dramaSegmentPreparation) prepare(settings DramaSettings, draft
 			ref["id"] = dramaReferenceMediaID(reference)
 			refs = append(refs, ref)
 			capacity--
-			if cast.Locked {
+			if request.UnnumberedReferences {
+				headerLine = reference.Name + "：" + firstNonEmpty(cast.Appearance, cast.Description)
+			} else if cast.Locked {
 				// 用户锁定（含上传）的形象是硬约束，文字设定与图片冲突时以图片为准。
 				headerLine += "（已锁定形象：" + map[string]string{"character": "五官、发型、服装", "prop": "外形、材质、颜色", "scene": "空间布局、陈设、光线"}[cast.Kind] + "必须与此图一致，文字描述与图片不符时以图片为准）"
 			}
@@ -328,7 +346,9 @@ func (preparation dramaSegmentPreparation) prepare(settings DramaSettings, draft
 		}
 		request.References = append(request.References, reference)
 	}
-	if !request.ReferenceAttachmentsOnly && slices.ContainsFunc(request.References, func(ref DramaSegmentReference) bool { return ref.Sent }) {
+	// 协议已解析但未声明编号规则时按随附附件发送（上游 v1.9.0）；协议声明了编号规则但当前工作流
+	// 不支持编号时按素材名称描述（生产 UnnumberedReferences）。只有协议未解析、也没有编号合同时才拒绝发送。
+	if !request.ReferenceAttachmentsOnly && profile.video.referenceContract == nil && slices.ContainsFunc(request.References, func(ref DramaSegmentReference) bool { return ref.Sent }) {
 		if err := profile.video.referenceContract.CheckNumbering(profile.video.providerID, profile.video.providerModel); err != nil {
 			request.ReferenceCapacity = 0
 			for index := range request.References {
@@ -337,6 +357,15 @@ func (preparation dramaSegmentPreparation) prepare(settings DramaSettings, draft
 			request.Warning = err.Error()
 			return request, nil, nil, err
 		}
+	}
+	request.ReferenceText = make(map[string]string)
+	for _, reference := range request.References {
+		if request.UnnumberedReferences || request.ReferenceAttachmentsOnly || !reference.Sent {
+			request.ReferenceText[reference.Label] = "「" + reference.Name + "」"
+		}
+	}
+	if preparation.referencesOnly {
+		return request, refs, nil, nil
 	}
 	audios, err := preparation.audioReferences(&request, profile, draft.shots, casts, len(refs) > 0, segment.AudioCastIDsJSON)
 	if err != nil {
@@ -364,6 +393,9 @@ func (preparation dramaSegmentPreparation) prepare(settings DramaSettings, draft
 		if len(overflow) > 0 {
 			notes = append(notes, fmt.Sprintf("超出视频模型参考图上限（%d 张，含首帧），按文字设定生成：%s", request.ModelMaxImages, strings.Join(overflow, "、")))
 		}
+		if request.UnnumberedReferences && slices.ContainsFunc(request.References, func(ref DramaSegmentReference) bool { return ref.Sent }) {
+			notes = append(notes, "此线路随请求附图，正文按素材名称和文字设定描述")
+		}
 		request.Warning = strings.Join(notes, "；")
 	}
 	request.Header = strings.Join(header, "\n")
@@ -388,7 +420,7 @@ func (preparation dramaSegmentPreparation) prepare(settings DramaSettings, draft
 		request.Warning = fmt.Sprintf("提示词里的 %s 不是本段的参考图（本段共 %d 张），生成前请改成正确的编号", strings.Join(unknown, "、"), len(request.References))
 	}
 	used := make(map[string]bool)
-	for _, label := range dramaPromptReferenceLabels(body) {
+	for _, label := range dramaPromptReferenceLabels(segment.VideoPromptOverride) {
 		used[label] = true
 	}
 	var unsent, unnumbered []string
@@ -398,6 +430,7 @@ func (preparation dramaSegmentPreparation) prepare(settings DramaSettings, draft
 		}
 		name := reference.Label + "（" + reference.Name + "）"
 		if !reference.Sent {
+			request.BlockedReferences = append(request.BlockedReferences, reference.Label)
 			unsent = append(unsent, name)
 		} else if request.ReferenceAttachmentsOnly {
 			unnumbered = append(unnumbered, name)
@@ -426,6 +459,9 @@ func (preparation dramaSegmentPreparation) prepare(settings DramaSettings, draft
 	}
 	if sent < profile.MinImages {
 		return request, refs, audios, fmt.Errorf("所选视频模型至少需要 %d 张参考图，本段只能发送 %d 张；请为本段补充已生成参考图的设定，或换用不强制参考图的视频模型", profile.MinImages, sent)
+	}
+	if strings.TrimSpace(segment.VideoPromptOverride) != "" && segment.PromptSeconds > 0 && segment.PromptSeconds != request.Seconds {
+		return request, refs, audios, errors.New("所选模型的时长档位与手写提示词不同，请调整正文或采用 AI 新稿")
 	}
 	if missingDialogue != "" && strings.TrimSpace(segment.VideoPromptOverride) == "" {
 		prompt := request.submissionPrompt(segment, map[string]any{})
@@ -567,7 +603,10 @@ func dramaImageReference(resource *model.Resource, name, role string) (map[strin
 }
 
 func (request DramaSegmentRequest) bindVideoReferences(metadata map[string]any) string {
-	bindings := dramaReferenceBindings(request.References)
+	var bindings []dramaReferenceBinding
+	if !request.UnnumberedReferences {
+		bindings = dramaReferenceBindings(request.References)
+	}
 	header := request.Header
 	if request.TailFrameAsReference {
 		bindings = append(bindings, dramaReferenceBinding{Label: dramaTailReferenceLabel, MediaID: "first-frame"})
@@ -575,7 +614,10 @@ func (request DramaSegmentRequest) bindVideoReferences(metadata map[string]any) 
 	} else if request.FirstFrameResourceID != "" {
 		metadata["videoStartFrameNodeId"] = "first-frame"
 	}
-	metadata[dramaReferenceBindingsKey] = bindings
+	// 不支持编号的工作流不下发编号绑定（尾帧参考除外）；其余情况与上游一致始终下发。
+	if !request.UnnumberedReferences || len(bindings) > 0 {
+		metadata[dramaReferenceBindingsKey] = bindings
+	}
 	if request.ReferenceAttachmentsOnly && header != "" {
 		metadata[dramaAttachmentHeaderKey] = header
 	}
@@ -583,7 +625,7 @@ func (request DramaSegmentRequest) bindVideoReferences(metadata map[string]any) 
 }
 
 func (request DramaSegmentRequest) submissionPrompt(segment model.DramaSegment, metadata map[string]any) string {
-	body := firstNonEmpty(segment.VideoPromptOverride, segment.VideoPrompt)
+	body := production.RewriteReferenceTokens(firstNonEmpty(segment.VideoPromptOverride, segment.VideoPrompt), request.ReferenceText)
 	return strings.TrimSpace(request.bindVideoReferences(metadata) + "\n\n" + body)
 }
 
@@ -602,6 +644,8 @@ func (r *dramaRun) submitSegmentVideo(job *model.DramaJob) (*model.Task, bool, e
 		}
 		if queued.Revision == segment.Revision {
 			payload.PreviousWork = queued.PreviousWork
+		} else if job.AutoRetry > 0 {
+			return nil, true, nil
 		}
 	}
 	initial, _ := json.Marshal(payload)
@@ -654,12 +698,14 @@ func (r *dramaRun) submitSegmentVideo(job *model.DramaJob) (*model.Task, bool, e
 		if draft.view.Index != segment.SegmentIndex {
 			continue
 		}
+		draft.passthrough = episode.Passthrough
 		request, refs, audios, err := r.s.prepareDramaSegment(r.settings, draft, *segment, previous, casts)
 		if err != nil {
 			return nil, false, err
 		}
 		if segment.PromptSeconds > 0 && segment.PromptSeconds != request.Seconds {
-			return nil, false, errors.New("所选模型时长档位与提示词不同，请先用该模型重新撰写提示词")
+			_, err := r.s.repo.UpdateDramaSegmentRevision(segment.ID, segment.Revision, map[string]any{"prompt_status": "", "prompt_error": ""})
+			return nil, err == nil, err
 		}
 		if len(request.UnknownReferences) > 0 {
 			return nil, false, errors.New(request.Warning)
@@ -694,7 +740,9 @@ func (r *dramaRun) submitSegmentVideo(job *model.DramaJob) (*model.Task, bool, e
 			return nil, true, nil
 		}
 		payload.Seconds = request.Seconds
-		if strings.TrimSpace(segment.VideoPromptOverride) == "" {
+		if episode.Passthrough {
+			payload.ContentDurationMs = draft.view.DurationMs
+		} else if strings.TrimSpace(segment.VideoPromptOverride) == "" {
 			payload.ContentDurationMs = segment.PromptContentDurationMs
 		}
 		encoded, _ := json.Marshal(payload)
@@ -739,6 +787,17 @@ func (r *dramaRun) applySegmentVideo(job *model.DramaJob, task *model.Task) erro
 		}
 	}
 	if !current {
+		// A paid task can finish after the user edits this segment. Keep the result
+		// visible when the newer revision has no video yet, while marking it stale
+		// so it cannot be used as the current continuity source.
+		if segment.VideoResourceID == "" {
+			_, err := r.s.repo.UpdateDramaSegmentRevision(segment.ID, segment.Revision, map[string]any{
+				"video_resource_id": resourceID, "video_seconds": seconds,
+				"video_content_duration_ms": payload.ContentDurationMs, "video_status": model.DramaMediaStale,
+				"video_error": "",
+			})
+			return err
+		}
 		return nil
 	}
 	if !sameOutput {
@@ -823,7 +882,7 @@ func (s *Service) ReprocessDramaSegmentVideo(userID, projectID, episodeID string
 	if segment == nil {
 		return nil, BadAuthRequest("剧情段不存在")
 	}
-	if segment.VideoStatus != model.DramaMediaFailed || segment.VideoResourceID == "" {
+	if segment.VideoStatus != model.DramaMediaFailed {
 		return nil, BadAuthRequest("本段没有需要重新处理的视频")
 	}
 	jobs, err := s.repo.RecentDramaSegmentJobs(project.ID, episode.ID)
@@ -836,9 +895,15 @@ func (s *Service) ReprocessDramaSegmentVideo(userID, projectID, episodeID string
 		}
 		// 只看最近一次视频作业：更早的结果已被后续生成取代，不能拿来重放。
 		if !dramaVideoJobReplayable(job) {
-			break
+			task, taskErr := s.repo.TaskForUser(userID, job.TaskID)
+			if taskErr != nil || job.Status != model.DramaJobFailed || task.MediaRecoveryJSON == "" {
+				break
+			}
+			if _, recoverErr := s.RecoverTaskMedia(userID, job.TaskID); recoverErr != nil {
+				return nil, recoverErr
+			}
 		}
-		reopened, err := s.repo.ReopenDramaSegmentVideoJob(job.ID, segment.ID)
+		reopened, err := s.repo.ReopenDramaSegmentVideoJob(job.ID, segment.ID, job.TaskID)
 		if err != nil {
 			return nil, err
 		}

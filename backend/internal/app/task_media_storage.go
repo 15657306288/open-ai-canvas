@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -22,6 +24,11 @@ import (
 const mediaStagingBudget int64 = 512 << 20
 const mediaStagingTTL = 24 * time.Hour
 
+var (
+	errTaskMediaEmpty       = errors.New("生成文件为空")
+	errTaskMediaTooLarge    = errors.New("生成文件超过大小限制")
+	errTaskMediaInvalidType = errors.New("上游返回的内容不是有效媒体")
+)
 var errMediaStagingFull = errors.New("作品暂存空间不足")
 
 // 单次结果下载的时限：上游慢但一直在传输时允许跑完，长时间收不到任何字节才判定卡住。
@@ -155,6 +162,11 @@ func (s *Service) stageInlineMedia(data []byte) (string, error) {
 }
 
 func (s *Service) downloadTaskMedia(ctx context.Context, config providerConfig, url, mode string) (name, mimeType string, err error) {
+	failurePhase := "prepare"
+	url, err = resolveProtocolMediaURL(config.BaseURL, url)
+	if err != nil {
+		return "", "", err
+	}
 	policy, err := s.RuntimePolicy()
 	if err != nil {
 		return "", "", err
@@ -182,7 +194,7 @@ func (s *Service) downloadTaskMedia(ctx context.Context, config providerConfig, 
 		logged.URL = &redactedURL
 		var safeErr error
 		if err != nil {
-			safeErr = mediaDownloadLogError(err)
+			safeErr = fmt.Errorf("结果下载失败（%s）：%w", failurePhase, mediaDownloadLogError(err))
 		}
 		recordProviderRequest(logged, started, statusCode, nil, safeErr)
 	}()
@@ -197,6 +209,7 @@ func (s *Service) downloadTaskMedia(ctx context.Context, config providerConfig, 
 			proxyURL = ch.ProxyURL
 		}
 	}
+	failurePhase = "validate_url"
 	if _, err = ValidateOutboundURLWithProxy(url, proxyURL); err != nil {
 		return "", "", err
 	}
@@ -205,22 +218,26 @@ func (s *Service) downloadTaskMedia(ctx context.Context, config providerConfig, 
 		ApplyOutboundHeaders(req, config.Headers)
 	}
 	ApplyDefaultOutboundHeaders(req)
+	failurePhase = "request"
 	// 客户端总时限与上下文一致；真正决定何时放弃的是停滞看门狗。
-	response, err := providerRequestClient(mediaDownloadMaxDuration, proxyURL, "download").Do(req)
+	client := providerRequestClient(mediaDownloadMaxDuration, proxyURL, "download")
+	response, err := client.Do(req)
 	if err != nil {
 		return "", "", mediaDownloadError(downloadCtx, err)
 	}
 	defer response.Body.Close()
 	statusCode = response.StatusCode
+	failurePhase = "http_status"
 	if statusCode < 200 || statusCode >= 300 {
 		return "", "", providerHTTPError{StatusCode: statusCode, Status: response.Status, RetryAfter: parseRetryAfter(response.Header.Get("Retry-After"), time.Now())}
 	}
 	if response.ContentLength > limit {
-		return "", "", errors.New("生成文件超过大小限制")
+		return "", "", errTaskMediaTooLarge
 	}
 	if response.ContentLength > 0 {
 		limit = response.ContentLength
 	}
+	failurePhase = "reserve"
 	file, err := s.newMediaTemp(limit)
 	if err != nil {
 		return "", "", err
@@ -231,16 +248,29 @@ func (s *Service) downloadTaskMedia(ctx context.Context, config providerConfig, 
 			_ = os.Remove(file.Name())
 		}
 	}()
-	size, err := io.Copy(file, io.LimitReader(mediaDownloadProgress{reader: response.Body, stall: stall}, limit+1))
+	failurePhase = "copy"
+	var size int64
+	parallel := false
+	if parallelVideoDownload(mode, response) {
+		parallel, size, err = downloadMediaRanges(downloadCtx, client, req, response, file, stall)
+	}
+	if !parallel && err == nil {
+		size, err = io.Copy(file, io.LimitReader(mediaDownloadProgress{reader: response.Body, stall: stall}, limit+1))
+	}
 	if err != nil {
 		return "", "", mediaDownloadError(downloadCtx, err)
 	}
-	if size == 0 || size > limit {
-		return "", "", errors.New("生成文件为空或超过大小限制")
+	failurePhase = "validate_size"
+	if size == 0 {
+		return "", "", errTaskMediaEmpty
+	}
+	if size > limit {
+		return "", "", errTaskMediaTooLarge
 	}
 	if response.ContentLength >= 0 && size != response.ContentLength {
 		return "", "", io.ErrUnexpectedEOF
 	}
+	failurePhase = "file_io"
 	if err = file.Truncate(size); err != nil {
 		return "", "", err
 	}
@@ -256,8 +286,10 @@ func (s *Service) downloadTaskMedia(ctx context.Context, config providerConfig, 
 		mimeType = "audio/ogg"
 	}
 	if !strings.HasPrefix(mimeType, mode+"/") {
-		return "", "", errors.New("上游返回的内容不是有效的" + mode + "媒体")
+		failurePhase = "validate_type"
+		return "", "", errTaskMediaInvalidType
 	}
+	failurePhase = "sync"
 	if err = file.Sync(); err != nil {
 		return "", "", err
 	}
@@ -297,6 +329,74 @@ func (s *Service) storeTaskMediaFile(task *model.Task, index int, path, mimeType
 	}
 	width, height := 0, 0
 	durationMs := int64(0)
+	if kind == "image" {
+		reopen := func() error {
+			reopened, openErr := os.Open(path)
+			if openErr != nil {
+				return openErr
+			}
+			file.Close()
+			file = reopened
+			info, err = file.Stat()
+			return err
+		}
+		// The deferred Close above holds the original handle; close the latest reopened one too.
+		defer func() { file.Close() }()
+		// Trim black padding bars some relays add, so the image fills the
+		// requested canvas. A retry reuses the already processed staging file.
+		rawInput, decodeErr := s.decryptTaskInputJSON(task.InputJSON)
+		if decodeErr != nil {
+			return nil, nil, decodeErr
+		}
+		var layoutInput struct {
+			Metadata struct {
+				Layer *referenceTextContract `json:"referenceTextLayer"`
+			} `json:"metadata"`
+		}
+		if err := json.Unmarshal([]byte(rawInput), &layoutInput); err != nil {
+			return nil, nil, err
+		}
+		if layoutInput.Metadata.Layer != nil {
+			finalPath, err := s.referenceTextFile(task, path, rawInput)
+			if err != nil {
+				return nil, nil, &referenceTextProcessingError{cause: err}
+			}
+			path, mimeType = finalPath, "image/png"
+			if err := reopen(); err != nil {
+				return nil, nil, err
+			}
+		}
+		targetW, targetH := requestedImageSize(rawInput)
+		if layoutInput.Metadata.Layer == nil && existing == nil {
+			if newMime, changed := fillLetterboxedImage(path, mimeType, targetW, targetH); changed {
+				slog.Info("generated image letterbox removed", "taskId", task.ID, "index", index, "width", targetW, "height", targetH)
+				mimeType = newMime
+				if err := reopen(); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+		// Tall pages generated at 2:3 are extended to the wanted canvas without cropping.
+		if canvas := workbenchImageCanvas(rawInput); canvas != "" && layoutInput.Metadata.Layer == nil && existing == nil {
+			data, readErr := os.ReadFile(path)
+			if readErr != nil {
+				return nil, nil, readErr
+			}
+			fitted, newMime, fitErr := fitGeneratedImageCanvas(data, mimeType, canvas)
+			if fitErr != nil {
+				return nil, nil, fitErr
+			}
+			if !bytes.Equal(fitted, data) {
+				if err := os.WriteFile(path, fitted, 0o600); err != nil {
+					return nil, nil, err
+				}
+				mimeType = newMime
+				if err := reopen(); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+	}
 	if kind == "image" {
 		config, _, err := image.DecodeConfig(file)
 		if err != nil {
@@ -391,6 +491,7 @@ func (s *Service) cleanupMediaCheckpointFiles(task *model.Task) {
 	}
 	for _, item := range checkpoint.Items {
 		if path := s.mediaTempPath(item.TempName); path != "" {
+			_ = os.Remove(path + ".layout.png")
 			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 				_ = s.log(task.UserID, task.ID, "warn", "清理作品暂存文件失败", "")
 			}
@@ -415,6 +516,7 @@ func (s *Service) referencedMediaStagingNames() func(string) bool {
 				for _, item := range checkpoint.Items {
 					if item.TempName != "" {
 						names[item.TempName] = true
+						names[item.TempName+".layout.png"] = true
 					}
 				}
 			}

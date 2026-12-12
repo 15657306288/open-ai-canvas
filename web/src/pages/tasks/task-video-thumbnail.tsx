@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { Video } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MediaPreview } from "@/components/media-preview";
-import { captureVideoPoster } from "@/lib/video-poster";
+import { hydrateCanvasVideoPreview } from "@/services/canvas-video-preview";
 
-/** 只解码进入视口的视频，复用串行解码队列；缩略图随组件释放，不写入用户资产。 */
+/** 优先复用服务器封面；缺失时保留浏览器抽帧并缓存封面。 */
 export function TaskVideoThumbnail({ src }: { src: string }) {
     const { t } = useTranslation();
     const container = useRef<HTMLSpanElement>(null);
@@ -16,15 +16,17 @@ export function TaskVideoThumbnail({ src }: { src: string }) {
         const capture = () => {
             if (started || controller.signal.aborted) return;
             started = true;
-            void captureVideoPoster(src, { signal: controller.signal, maxWidth: 400 })
-                .then((result) => {
-                    if (controller.signal.aborted || !result.poster) return;
-                    objectUrl = URL.createObjectURL(result.poster);
-                    setPoster({ source: src, url: objectUrl });
-                })
-                .catch((error) => {
-                    if (!controller.signal.aborted) console.warn("任务视频首帧提取失败", error instanceof Error ? error.name : "UnknownError");
-                });
+            void hydrateCanvasVideoPreview({ id: "task-preview", metadata: { content: src } }, controller.signal, "thumbnail-small").then((result) => {
+                if (!result) return;
+                objectUrl = result.localUrl;
+                if (controller.signal.aborted) {
+                    if (objectUrl.startsWith("blob:")) URL.revokeObjectURL(objectUrl);
+                    return;
+                }
+                setPoster({ source: src, url: objectUrl });
+            }).catch((error) => {
+                if (!controller.signal.aborted) console.warn("任务视频首帧提取失败", error instanceof Error ? error.name : "UnknownError");
+            });
         };
         const observer = new IntersectionObserver((entries) => {
             if (entries.some((entry) => entry.isIntersecting)) {
@@ -36,7 +38,7 @@ export function TaskVideoThumbnail({ src }: { src: string }) {
         return () => {
             controller.abort();
             observer.disconnect();
-            if (objectUrl) URL.revokeObjectURL(objectUrl);
+            if (objectUrl.startsWith("blob:")) URL.revokeObjectURL(objectUrl);
         };
     }, [src]);
     return (

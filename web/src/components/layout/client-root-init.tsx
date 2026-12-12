@@ -88,7 +88,7 @@ export function ClientRootInit({ children }: { children: ReactNode }) {
     }, []);
 
     useEffect(() => {
-        if (handledConfigParams.current) return;
+        if (handledConfigParams.current || !userId) return;
         const searchParams = new URLSearchParams(window.location.search);
         const baseUrl = searchParams.get("baseUrl") || searchParams.get("baseurl");
         const ignoredApiKey = searchParams.has("apiKey") || searchParams.has("apikey");
@@ -99,6 +99,7 @@ export function ClientRootInit({ children }: { children: ReactNode }) {
         searchParams.delete("apiKey");
         searchParams.delete("apikey");
         window.history.replaceState(null, "", `${window.location.pathname}${searchParams.size ? `?${searchParams}` : ""}${window.location.hash}`);
+        if (useUserStore.getState().user?.role !== "admin") return;
         const firstChannel = config.channels[0];
         updateConfig(
             "channels",
@@ -117,7 +118,7 @@ export function ClientRootInit({ children }: { children: ReactNode }) {
         navigateToSettings({ section: "channels" });
         if (ignoredApiKey) message.warning(t("account.layout.clientInit.apiKeyIgnored"));
         else message.success(t("account.layout.clientInit.baseUrlImported"));
-    }, [config.channels, message, t, updateConfig]);
+    }, [config.channels, message, updateConfig, userId]);
 
     return <>{children}</>;
 }

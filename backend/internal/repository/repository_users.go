@@ -27,6 +27,47 @@ func (r *Repository) User(id string) (*model.User, error) {
 	return &user, nil
 }
 
+// Profile writes only these columns, so concurrent login and account updates survive.
+func (r *Repository) UpdateOwnProfile(userID string, name *string, avatarURL *string) (*model.User, error) {
+	updates := map[string]any{"updated_at": time.Now()}
+	if name != nil {
+		updates["display_name"] = *name
+		updates["profile_name_edited"] = true
+	}
+	if avatarURL != nil {
+		updates["avatar_url"] = *avatarURL
+		updates["profile_avatar_edited"] = true
+	}
+	result := r.db.Model(&model.User{}).Where("id = ? AND status = ?", userID, model.UserStatusActive).Updates(updates)
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	if result.RowsAffected != 1 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return r.User(userID)
+}
+
+// WeChat may only fill fields that the user has never edited. An empty provider
+// value is ignored; one provider response cannot erase an existing profile.
+func (r *Repository) UpdateWeChatProfileIfUnedited(userID, name, avatarURL string) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if name != "" {
+			if err := tx.Model(&model.User{}).Where("id = ? AND profile_name_edited = ? AND display_name IN ?", userID, false, []string{"", "微信用户", "手机用户"}).
+				Updates(map[string]any{"display_name": name, "updated_at": time.Now()}).Error; err != nil {
+				return err
+			}
+		}
+		if avatarURL != "" {
+			if err := tx.Model(&model.User{}).Where("id = ? AND profile_avatar_edited = ? AND (avatar_url IS NULL OR avatar_url = ?)", userID, false, "").
+				Updates(map[string]any{"avatar_url": avatarURL, "updated_at": time.Now()}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // UpdateUserLoginTime preserves concurrent changes to status and profile fields.
 func (r *Repository) UpdateUserLoginTime(userID string, now time.Time) error {
 	return r.db.Model(&model.User{}).Where("id = ?", userID).
@@ -39,6 +80,62 @@ func (r *Repository) UserByAccount(account string) (*model.User, error) {
 		return nil, err
 	}
 	return &user, nil
+}
+
+// PhoneUserOrCreate serializes first-time registrations for a verified number.
+// The existing partial unique index on users(phone) remains the final guard.
+func (r *Repository) PhoneUserOrCreate(phone string, create bool, candidate *model.User) (*model.User, bool, error) {
+	var user model.User
+	created := false
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		if tx.Dialector.Name() == "postgres" {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?)::bigint)", "registration-phone:"+phone).Error; err != nil {
+				return err
+			}
+		} else if tx.Dialector.Name() == "sqlite" {
+			if err := tx.Exec("UPDATE users SET updated_at = updated_at WHERE 1 = 0").Error; err != nil {
+				return err
+			}
+		} else {
+			return gorm.ErrInvalidData
+		}
+		if err := tx.First(&user, "phone = ?", phone).Error; err == nil {
+			return nil
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if !create || candidate == nil {
+			return gorm.ErrRecordNotFound
+		}
+		if err := tx.Create(candidate).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&model.CreditAccount{UserID: candidate.ID}).Error; err != nil {
+			return err
+		}
+		user = *candidate
+		created = true
+		return nil
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return &user, created, nil
+}
+
+// VerifyBoundAdminPhone marks only the explicitly selected, already-bound
+// administrator number as verified after the SMS provider has accepted a code.
+func (r *Repository) VerifyBoundAdminPhone(userID, phone string, now time.Time) error {
+	result := r.db.Model(&model.User{}).
+		Where("id = ? AND phone = ? AND role = ? AND status = ?", userID, phone, model.UserRoleAdmin, model.UserStatusActive).
+		Updates(map[string]any{"phone_verified_at": now, "updated_at": now})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 func (r *Repository) UserByUsername(username string) (*model.User, error) {
@@ -74,8 +171,20 @@ func (r *Repository) TotalCreditBalance() (int64, error) {
 	return total, err
 }
 
+// AdminUserKeyword 规整后台搜索词：表格里展示的是 "@username"，管理员常整段复制粘贴，去掉开头的 @。
+func AdminUserKeyword(keyword string) string {
+	return strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(keyword), "@＠"))
+}
+
+// adminLikePattern 转义 LIKE 通配符，phone_xxx 这类用户名按字面匹配。
+func adminLikePattern(value string) string {
+	escaped := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(strings.ToLower(value))
+	return "%" + escaped + "%"
+}
+
 // group 为空表示不过滤；default 分组同时匹配未分配分组（空编码）的用户。
-func (r *Repository) AdminUsers(keyword string, role model.UserRole, status model.UserStatus, group string, limit int, offset int) ([]model.User, int64, error) {
+// sort 为 credits_asc / credits_desc 时按可用积分排序，否则按注册时间倒序。
+func (r *Repository) AdminUsers(keyword string, role model.UserRole, status model.UserStatus, group string, sort string, limit int, offset int) ([]model.User, int64, error) {
 	var users []model.User
 	var total int64
 	query := r.db.Model(&model.User{})
@@ -84,9 +193,9 @@ func (r *Repository) AdminUsers(keyword string, role model.UserRole, status mode
 	} else if value != "" {
 		query = query.Where("user_group = ?", value)
 	}
-	if value := strings.TrimSpace(keyword); value != "" {
-		pattern := "%" + strings.ToLower(value) + "%"
-		query = query.Where("lower(username) LIKE ? OR lower(display_name) LIKE ? OR lower(email) LIKE ?", pattern, pattern, pattern)
+	if value := AdminUserKeyword(keyword); value != "" {
+		pattern := adminLikePattern(value)
+		query = query.Where(`lower(users.username) LIKE ? ESCAPE '\' OR lower(users.display_name) LIKE ? ESCAPE '\' OR lower(users.email) LIKE ? ESCAPE '\' OR users.id = ?`, pattern, pattern, pattern, value)
 	}
 	if role == model.UserRoleAdmin || role == model.UserRoleUser {
 		query = query.Where("role = ?", role)
@@ -97,7 +206,19 @@ func (r *Repository) AdminUsers(keyword string, role model.UserRole, status mode
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	if err := query.Order("created_at desc").Limit(limit).Offset(offset).Find(&users).Error; err != nil {
+	switch sort {
+	case "credits_asc", "credits_desc":
+		direction := "ASC"
+		if sort == "credits_desc" {
+			direction = "DESC"
+		}
+		query = query.Select("users.*").
+			Joins("LEFT JOIN credit_accounts ON credit_accounts.user_id = users.id").
+			Order("COALESCE(credit_accounts.available_microcredits, 0) " + direction + ", users.created_at DESC, users.id DESC")
+	default:
+		query = query.Order("users.created_at DESC, users.id DESC")
+	}
+	if err := query.Limit(limit).Offset(offset).Find(&users).Error; err != nil {
 		return nil, 0, err
 	}
 	return users, total, nil

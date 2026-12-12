@@ -1,4 +1,5 @@
 import { AnimatePresence } from "motion/react";
+import { createPortal } from "react-dom";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import {
     ArrowLeft,
@@ -61,6 +62,8 @@ type CanvasNodeContextMenuProps = {
     onClose: () => void;
     onAddNode: (type: CanvasNodeTypeId) => void;
     onAddFolder: () => void;
+    onAddEcommerce: () => void;
+    onAddClone: () => void;
     onChooseStyle: () => void;
     onOpenPrevis: (position: Position) => void;
     onUpload: () => void;
@@ -111,6 +114,8 @@ export function CanvasNodeContextMenu({
     onClose,
     onAddNode,
     onAddFolder,
+    onAddEcommerce,
+    onAddClone,
     onChooseStyle,
     onOpenPrevis,
     onUpload,
@@ -217,7 +222,7 @@ export function CanvasNodeContextMenu({
         />
     ) : null;
 
-    return (
+    return createPortal(
         <>
             <SpotlightSurface
                 spotlightColor={theme.toolbar.itemHover}
@@ -225,7 +230,7 @@ export function CanvasNodeContextMenu({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 transition={{ duration: aceternityMotion.duration.instant, ease: aceternityMotion.easing.enter }}
-                className="canvas-context-panel aceternity-floating-panel fixed z-[var(--z-popover)] flex w-[224px] origin-top-left flex-col overflow-hidden rounded-[var(--r-lg)] border p-2 backdrop-blur-2xl backdrop-saturate-150"
+                className="meiye-canvas-menu canvas-context-panel aceternity-floating-panel fixed z-[var(--z-popover)] flex w-[224px] origin-top-left flex-col overflow-hidden rounded-[var(--r-lg)] border p-2 backdrop-blur-2xl backdrop-saturate-150"
                 style={
                     {
                         left: position.left,
@@ -234,6 +239,7 @@ export function CanvasNodeContextMenu({
                         borderColor: theme.toolbar.border,
                         color: theme.node.text,
                         "--menu-hover": theme.toolbar.itemHover,
+                        "--menu-accent": theme.node.activeStroke,
                         "--tw-ring-color": theme.node.muted,
                     } as CSSProperties
                 }
@@ -380,6 +386,8 @@ export function CanvasNodeContextMenu({
                         isProjectLinked={isProjectLinked}
                         onAddNode={(type) => runAction(() => onAddNode(type))}
                         onAddFolder={() => runAction(onAddFolder)}
+                        onAddEcommerce={() => runAction(onAddEcommerce)}
+                        onAddClone={() => runAction(onAddClone)}
                         onChooseStyle={() => runAction(onChooseStyle)}
                         onOpenPrevis={() => runAction(() => onOpenPrevis(menu.position))}
                         onUpload={() => runAction(onUpload)}
@@ -389,7 +397,8 @@ export function CanvasNodeContextMenu({
                     />
                 ) : null}
             </AnimatePresence>
-        </>
+        </>,
+        document.body,
     );
 }
 
@@ -399,6 +408,8 @@ function AddNodeContextMenu({
     isProjectLinked,
     onAddNode,
     onAddFolder,
+    onAddEcommerce,
+    onAddClone,
     onChooseStyle,
     onOpenPrevis,
     onUpload,
@@ -411,6 +422,8 @@ function AddNodeContextMenu({
     isProjectLinked: boolean;
     onAddNode: (type: CanvasNodeTypeId) => void;
     onAddFolder: () => void;
+    onAddEcommerce: () => void;
+    onAddClone: () => void;
     onChooseStyle: () => void;
     onOpenPrevis: () => void;
     onUpload: () => void;
@@ -437,6 +450,8 @@ function AddNodeContextMenu({
             onAddDrawing: () => onAddNode(CanvasNodeType.Drawing),
             onAddExtensionNode: onAddNode,
             onAddWorkflow: () => onAddNode(CanvasNodeType.Config),
+            onAddEcommerce,
+            onAddClone,
             onChooseStyle,
             onOpenPrevis,
             onUpload,
@@ -461,9 +476,9 @@ function AddNodeContextMenu({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: aceternityMotion.duration.instant, ease: aceternityMotion.easing.enter }}
-            className="canvas-context-panel aceternity-floating-panel fixed z-[var(--z-popover)] flex w-[360px] max-w-[calc(100vw-24px)] origin-top flex-col overflow-hidden rounded-[var(--r-lg)] border p-2 backdrop-blur-2xl backdrop-saturate-150"
+            className="meiye-canvas-menu is-create canvas-context-panel aceternity-floating-panel fixed z-[var(--z-popover)] flex w-[360px] max-w-[calc(100vw-24px)] origin-top flex-col overflow-hidden rounded-[var(--r-lg)] border p-2 backdrop-blur-2xl backdrop-saturate-150"
             contentClassName="thin-scrollbar relative z-[1] min-h-0 overflow-y-auto overscroll-contain"
-            style={{ left, "--canvas-context-anchor-y": `${parentPosition.top}px`, background: theme.spatial.elevated, borderColor: theme.toolbar.border, color: theme.node.text } as CSSProperties}
+            style={{ left, "--canvas-context-anchor-y": `${parentPosition.top}px`, background: theme.spatial.elevated, borderColor: theme.toolbar.border, color: theme.node.text, "--menu-accent": theme.node.activeStroke } as CSSProperties}
             onContextMenu={(event) => event.preventDefault()}
             onPointerDown={(event) => event.stopPropagation()}
         >

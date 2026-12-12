@@ -5,7 +5,7 @@ import { imageParameterRequest, projectImageParameters, resolveImageParameters, 
 import { IMAGE_RATIOS, imagePresetForRatio, imageSizeConfigWithPresets } from "../src/lib/image-size-presets";
 import { defaultImageCapabilityConfig, type ImageCapabilityConfig } from "../src/lib/model-capabilities";
 import { projectLogicalCapability } from "../src/lib/user-session";
-import { capabilitySpecFromChannelModel } from "../src/pages/admin/logical-models/model-routing-capabilities";
+import { capabilitySpecFromChannelModel } from "../src/lib/capability-specs";
 import type { ChannelModel } from "../src/services/api/wallet";
 
 const definitions: ImageParameter[] = [

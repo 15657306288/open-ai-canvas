@@ -34,12 +34,13 @@ test("每次打开菜单都展开当前选中模型所属目录，无有效选�
     expect(opening).not.toContain("setActiveGroupKey(null)");
 });
 
-test("选择模型关闭菜单并将焦点返还触发器，支持通过 Escape 和外部点击关闭", async () => {
+test("选择模型默认保留菜单，需确认的入口可以在选择后收起菜单", async () => {
     const component = await Bun.file(new URL("../src/components/model-picker.tsx", import.meta.url)).text();
     const selection = component.match(/onClick=\{\(\) => \{\s*if \(!model\) return;([\s\S]*?)\}\}/)?.[1] || "";
     expect(selection).toContain("onChange(model)");
-    expect(selection).toContain("setOpen(false)");
-    expect(selection).toContain("focus()");
+    expect(component).toContain("closeOnSelect = false");
+    expect(selection).toMatch(/if \(closeOnSelect\) \{\s*setOpen\(false\);\s*triggerRef\.current\?\.focus/);
+    expect(selection).not.toContain("focus()");
     expect(component).toContain('event.key === "Escape"');
     expect(component).toContain('window.addEventListener("pointerdown", closeOnOutsidePointer, true)');
 });

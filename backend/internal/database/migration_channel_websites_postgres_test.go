@@ -51,6 +51,7 @@ func TestPostgresChannelWebsiteMigrationUpgradesVersion96(t *testing.T) {
 
 	// Recreate the v96 channel/pricing slice without website_id or the three
 	// new tables; unrelated historical migrations are recorded, not rerun.
+	createPreMembershipTables(t, db)
 	if err := db.AutoMigrate(&schemaMigration{}, &model.ModelChannel{}, &model.ChannelModel{}, &model.ChannelModelPriceTier{}); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +78,7 @@ func TestPostgresChannelWebsiteMigrationUpgradesVersion96(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, migration := range schemaMigrations {
-		if migration.version < 97 {
+		if migration.version < 104 {
 			if err := db.Create(&schemaMigration{Version: migration.version, Name: migration.name, Checksum: migration.checksum, AppliedAt: stamp}).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -97,7 +98,7 @@ func TestPostgresChannelWebsiteMigrationUpgradesVersion96(t *testing.T) {
 		t.Fatal(err)
 	}
 	status, err := ReadSchemaStatus(db)
-	if err != nil || status.Current != 96 || status.Ready {
+	if err != nil || status.Current != 103 || status.Ready {
 		t.Fatalf("legacy schema status: %+v err=%v", status, err)
 	}
 	// Startup migrates a newly opened pool before reading channel rows. Keep
@@ -193,7 +194,7 @@ func TestPostgresChannelWebsiteMigrationUpgradesVersion96(t *testing.T) {
 	}
 	var applied []migration
 	for _, entry := range schemaMigrations {
-		if entry.version >= 97 {
+		if entry.version >= 104 {
 			applied = append(applied, entry)
 		}
 	}

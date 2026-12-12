@@ -2,6 +2,8 @@ import { assertMediaSettings, resolvedMediaConfig } from "@/lib/media-settings";
 import type { ThinkingRequest } from "@/lib/text-thinking";
 import { createClientUUID } from "@/lib/client-id";
 import { normalizeAudioFormatForConfig, normalizeAudioVoiceForConfig } from "@/lib/audio-generation";
+import { doubaoAudioOptions } from "@/lib/doubao-audio-options";
+import { apimartMusicOptions, isAPIMartMusicProtocol } from "@/lib/apimart-music-options";
 import { imageParameterRequest } from "@/lib/image-parameters";
 import { getMediaBlob } from "@/services/file-storage";
 import { getImageBlob } from "@/services/image-storage";
@@ -10,6 +12,7 @@ import { createGenerationTask, waitForGenerationTask, type GenerationTask, type 
 import { modelCapabilityConfigFor, referenceMediaLimitError } from "@/lib/model-capabilities";
 import { grokImagePromptLimitError } from "@/lib/grok-image-prompt-limit";
 import { resolveGenerationWorkflowExecution, type GenerationWorkflowExecution } from "@/lib/generation-workflow-execution";
+import { isVolcengineArkImageProtocol, isVolcengineArkVideoProtocol } from "@/lib/model-protocols";
 import { isArkPlanBaseUrl } from "@/lib/seedance-video";
 import { resolveVideoOperation } from "@/lib/model-selection";
 import { logicalModelIDForConfig, modelOptionName, resolveModelChannel, resolveModelRequestConfig, type AiConfig } from "@/stores/use-config-store";
@@ -189,17 +192,20 @@ export async function runBackendToolGenerationTask(options: BackendToolGeneratio
 }
 
 export async function runBackendGenerationTaskBatch(options: BackendGenerationTaskOptions & { count: number }, dependencies: GenerationTaskDependencies = defaultDependencies) {
-    const count = Math.max(1, Math.min(15, Math.floor(Number(options.count)) || 1));
+    const count = Math.max(1, Math.min(10, Math.floor(Number(options.count)) || 1));
     throwIfAborted(options.signal);
     assertClientPromptLimit(options.mode, options.prompt, options.config, options.metadata);
     if (options.retryContextsByBatchIndex && options.retryContextsByBatchIndex.length !== count) throw new Error("生成重试批次任务数量不匹配");
     const prepared = await prepareGenerationReferences(options);
     throwIfAborted(options.signal);
+    // Submit every selected output immediately. Server admission and provider
+    // limits own concurrency; saving one image must not delay another request.
     return Promise.allSettled(
         Array.from({ length: count }, (_, batchIndex) =>
             createAndWaitGenerationTask(
                 {
                     ...options,
+                    ...options.retryContextsByBatchIndex?.[batchIndex],
                     metadata: { ...options.metadata, batchIndex, batchCount: count },
                 },
                 prepared,
@@ -286,15 +292,15 @@ async function prepareGenerationReferences({
 // 跳过可信素材上传同步（适合已录入方舟素材 ID 的素材，例如被授权的真人像素材）。
 function usesArkVideoAssetReference(config: AiConfig) {
     const interfaceType = resolveModelRequestConfig(config, config.model).interfaceType;
-    if (interfaceType === "volcengine-ark-video" || interfaceType === "volcengine-ark-agent-plan-video") return true;
-    if (interfaceType === "volcengine-ark-image" || interfaceType === "volcengine-ark-agent-plan-image") return false;
+    if (isVolcengineArkVideoProtocol(interfaceType)) return true;
+    if (isVolcengineArkImageProtocol(interfaceType)) return false;
     return isArkPlanBaseUrl(config.baseUrl || "");
 }
 
 async function createAndWaitGenerationTask(options: BackendGenerationTaskOptions, prepared: PreparedGenerationReferences, dependencies: GenerationTaskDependencies) {
     const task = await createBackendGenerationTask(options, prepared, dependencies);
     const { signal, onTaskUpdate, onTextDelta } = options;
-    const completed = await dependencies.waitTask(task.id, { signal, initialTask: task, onTaskUpdate, onTextDelta });
+    const completed = await dependencies.waitTask(task.id, { signal, initialTask: task, onTaskUpdate, onTextDelta, ...(options.mode === "image" ? { intervalMs: 1000 } : {}) });
     return parseBackendGenerationResult(completed);
 }
 
@@ -354,17 +360,18 @@ function generationMetadata(config: AiConfig, metadata?: Record<string, unknown>
     const channel = resolveModelChannel(config, config.model);
     const model = modelOptionName(config.model);
     const modelCost = channel.modelCosts?.find((item) => item.model === model);
-    if (modelCost?.capability === "image" && modelCost.capabilityConfig?.image?.parameters) {
+    const protocol = modelCost?.protocol || channel.interfaceType;
+    if (modelCost?.capability === "image" && modelCost.capabilityConfig?.image?.parameters && !(metadata?.canvasNodeId && protocol?.startsWith("bria-"))) {
         const { providerOptions: _providerOptions, ...rest } = metadata || {};
         return rest;
     }
-    const protocol = modelCost?.protocol || channel.interfaceType;
     if (!protocol) return metadata;
     const existing = metadata?.providerOptions && typeof metadata.providerOptions === "object" && !Array.isArray(metadata.providerOptions) ? (metadata.providerOptions as Record<string, unknown>) : {};
     const namespace = existing[protocol] && typeof existing[protocol] === "object" && !Array.isArray(existing[protocol]) ? (existing[protocol] as Record<string, unknown>) : {};
     const defaults = modelCost?.defaultOptions && typeof modelCost.defaultOptions === "object" ? modelCost.defaultOptions : {};
-    if (!Object.keys(defaults).length && !Object.keys(namespace).length) return metadata;
-    return { ...metadata, providerOptions: { ...existing, [protocol]: { ...defaults, ...namespace } } };
+    const audioOptions = protocol === "doubao-streaming-tts" ? doubaoAudioOptions(config.audioAdvancedOptions) : isAPIMartMusicProtocol(protocol) ? apimartMusicOptions(protocol, config.audioAdvancedOptions) : {};
+    if (!Object.keys(defaults).length && !Object.keys(namespace).length && !Object.keys(audioOptions).length) return metadata;
+    return { ...metadata, providerOptions: { ...existing, [protocol]: { ...defaults, ...audioOptions, ...namespace } } };
 }
 
 async function prepareBackendMediaReference(media: ReferenceVideo | ReferenceAudio) {

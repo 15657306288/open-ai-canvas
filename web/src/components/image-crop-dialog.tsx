@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { useRef, useState, type PointerEvent } from "react";
 import { Button } from "antd";
 import { AppModal } from "@/components/ui/product/app-modal";
@@ -25,6 +26,7 @@ export function ImageCropDialog(props: ImageCropDialogProps) {
 }
 
 function CropEditor({ dataUrl, onClose, onConfirm, fixedAspect, title = "裁剪图片", confirmLoading = false }: ImageCropDialogProps) {
+    useTranslation();
     const { size, error } = useImageToolSource(dataUrl);
     const [selected, setSelection] = useState<ImageCropRect | null>(null);
     const selection = selected ?? (size && fixedAspect !== undefined ? centeredAspectSelection(size, fixedAspect) : initialSelection);

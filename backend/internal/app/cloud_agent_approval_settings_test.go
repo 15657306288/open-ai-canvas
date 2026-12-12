@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/protocol"
 )
 
 func TestCloudAgentMediaReadHashSurvivesMoveBeforeDraft(t *testing.T) {
@@ -249,6 +250,71 @@ func TestCloudAgentImageApprovalEditsAreValidatedAndIdempotent(t *testing.T) {
 	db.Model(&model.Task{}).Where("type = ?", "canvas_image").Count(&count)
 	if count != 1 {
 		t.Fatalf("expected exactly one image task, got %d", count)
+	}
+}
+
+func TestCloudAgentImageApprovalAcceptsPixelSizeAndResolutionTiers(t *testing.T) {
+	for _, selection := range []struct{ resolution, size, tier string }{
+		{"1k", "1824x1024", "tier-1k"},
+		{"2k", "2752x1536", "tier-2k"},
+		{"4k", "3840x2160", "tier-4k"},
+	} {
+		t.Run(selection.resolution, func(t *testing.T) {
+			s, db, a := agentMediaFixture(t)
+			profile := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceOpenAIImage), "gpt-image-2-ext")
+			profile.Image.Parameters = []protocol.ImageParameter{
+				{Name: "size", Label: "画幅 / 尺寸", Type: "string", Values: []any{"1824x1024", "2752x1536", "3840x2160"}, Default: "1824x1024", Pricing: true, Binding: "aspectRatio", Encoding: "pixels"},
+				{Name: "imageResolution", Label: "分辨率", Type: "string", Values: []any{"1k", "2k", "4k"}, Default: "1k", Pricing: true, Binding: "resolution"},
+			}
+			profile.Image.Size = ImageSizeConfig{Parameter: "size", Values: []string{"1824x1024", "2752x1536", "3840x2160"}, Default: "1824x1024", Presets: []ImageSizePreset{
+				{Tier: "1k", Ratio: "16:9", Size: "1824x1024", Width: 1824, Height: 1024},
+				{Tier: "2k", Ratio: "16:9", Size: "2752x1536", Width: 2752, Height: 1536},
+				{Tier: "4k", Ratio: "16:9", Size: "3840x2160", Width: 3840, Height: 2160},
+			}}
+			profile.Image.Quality = ImageQualityConfig{Supported: false, Default: "auto"}
+			projectImageParameters(profile.Image)
+			channelModel := model.ChannelModel{ID: "stable-image", ChannelID: "channel", ModelKey: "gpt-image-2-ext", DisplayName: "GPT-Image-2", Capability: "image", Protocol: model.ChannelInterfaceOpenAIImage, CapabilityConfigJSON: mustEncodeModelCapabilityConfig(t, profile), BillingMode: "fixed_request", PriceConfigured: true, Enabled: true}
+			if err := db.Create(&channelModel).Error; err != nil {
+				t.Fatal(err)
+			}
+			for _, tier := range []struct{ id, resolution string }{{"tier-1k", "1k"}, {"tier-2k", "2k"}, {"tier-4k", "4k"}} {
+				row := model.ChannelModelPriceTier{ID: tier.id, ChannelModelID: channelModel.ID, SelectorKey: `{"imageResolution":"` + tier.resolution + `"}`, SelectorJSON: `{"imageResolution":"` + tier.resolution + `"}`, BillingMode: "fixed_request", UnitPriceMicrocredits: 80000, PriceConfigured: true, Enabled: true}
+				if err := db.Create(&row).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			a.Mode, a.ChannelModelKey, a.Duration, a.VideoGenerateAudio = "image", channelModel.ModelKey, 0, nil
+			a.Size, a.ImageResolution, a.Quality, a.NodeID = "1824x1024", "", "", "image-shot-1"
+			a.ReferenceNodeIDs = []string{"cat"}
+			run, id := waitingAgentMediaApproval(t, s, a)
+			if selection.resolution != "1k" {
+				var tasksBefore, ordersBefore int64
+				if err := db.Model(&model.Task{}).Count(&tasksBefore).Error; err != nil {
+					t.Fatal(err)
+				}
+				if err := db.Model(&model.BillingOrder{}).Count(&ordersBefore).Error; err != nil {
+					t.Fatal(err)
+				}
+				stale := CloudAgentMediaSettings{ChannelID: "channel", ChannelModelKey: channelModel.ModelKey, Size: selection.size, ImageResolution: selection.resolution, ImageParameters: `{"size":"1824x1024","imageResolution":"1k"}`}
+				if err := s.DecideCloudAgentApproval("user", run.ID, id, "approve", "", &stale); err == nil || (!strings.Contains(err.Error(), "模型解析后的生成规格与审批参数不同") && !strings.Contains(err.Error(), "与申请的规格不一致")) {
+					t.Fatalf("stale nested image parameters should fail the approval comparison, got %v", err)
+				}
+				var tasksAfter, ordersAfter int64
+				if err := db.Model(&model.Task{}).Count(&tasksAfter).Error; err != nil {
+					t.Fatal(err)
+				}
+				if err := db.Model(&model.BillingOrder{}).Count(&ordersAfter).Error; err != nil {
+					t.Fatal(err)
+				}
+				if tasksAfter != tasksBefore || ordersAfter != ordersBefore {
+					t.Fatalf("rejected stale approval created paid work: tasks %d->%d, orders %d->%d", tasksBefore, tasksAfter, ordersBefore, ordersAfter)
+				}
+			}
+			settings := CloudAgentMediaSettings{ChannelID: "channel", ChannelModelKey: channelModel.ModelKey, Size: selection.size, ImageResolution: selection.resolution, ImageParameters: "{}"}
+			if err := s.DecideCloudAgentApproval("user", run.ID, id, "approve", "", &settings); err != nil {
+				t.Fatalf("approval rejected matching %s pixel size: %v", selection.resolution, err)
+			}
+		})
 	}
 }
 

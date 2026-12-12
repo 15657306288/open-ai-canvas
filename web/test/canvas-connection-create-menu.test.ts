@@ -12,10 +12,18 @@ test("connection menu omits the header and provides descriptions for every optio
     expect(component).not.toContain("absolute inset-x-8 top-0 h-px");
     const list = component.slice(component.indexOf("const CONNECTION_CREATE_OPTIONS"), component.indexOf("export function CanvasConnectionCreateMenu("));
     const options = list.match(/\{ type: CanvasNodeType\.\w+, title: "[^"]+", description: "[^"]+"/g) || [];
-    expect(options).toHaveLength(9);
+    expect(options).toHaveLength(11);
     expect(list).toContain('title: "批量创作表"');
     expect(list).toContain("type: CanvasNodeType.BatchTable");
     expect(component).toContain("onCreate(option.type)");
+    expect(list).toContain("type: CanvasNodeType.ProductDetail");
+    expect(list).toContain("type: CanvasNodeType.ProductReplica");
+});
+
+test("add-node menu includes the canvas product workflows", () => {
+    const commands = readFileSync(new URL("../src/lib/canvas/tool-registry/definitions/add-node-menu-tools.tsx", import.meta.url), "utf8");
+    expect(commands).toContain("nodeCommand(CanvasNodeType.ProductDetail");
+    expect(commands).toContain("nodeCommand(CanvasNodeType.ProductReplica");
 });
 
 test("add-node submenu uses a four-column medium-size grid", () => {

@@ -1,6 +1,6 @@
 import { motion, useReducedMotion } from "motion/react";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
-import { Clapperboard, Image as ImageIcon, List, Music2, Pencil, Table2, Video, Workflow as WorkflowIcon, ArrowRightLeft } from "lucide-react";
+import { ArrowRightLeft, Clapperboard, Image as ImageIcon, List, ListChecks, Music2, Pencil, Table2, Video, WandSparkles, Workflow as WorkflowIcon } from "lucide-react";
 
 import { useCanvasOverlayLayer } from "@/components/canvas/canvas-overlay-layer";
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -204,12 +204,14 @@ function resolveNodePanelWidth(node: CanvasNodeData, viewport: ViewportTransform
     return clamp(Math.round(node.width * viewport.k * 1.5), node.type === CanvasNodeType.Config ? 680 : 720, 920);
 }
 
-type ConnectionCreateNodeType = CanvasNodeType.Image | CanvasNodeType.Text | CanvasNodeType.Script | CanvasNodeType.BatchTable | CanvasNodeType.Video | CanvasNodeType.Audio | CanvasNodeType.Drawing | CanvasNodeType.Config | CanvasNodeType.MediaConversion;
+type ConnectionCreateNodeType = CanvasNodeType.Image | CanvasNodeType.Text | CanvasNodeType.Script | CanvasNodeType.BatchTable | CanvasNodeType.ProductDetail | CanvasNodeType.ProductReplica | CanvasNodeType.Video | CanvasNodeType.Audio | CanvasNodeType.Drawing | CanvasNodeType.Config | CanvasNodeType.MediaConversion;
 
 const CONNECTION_CREATE_OPTIONS: Array<{ type: ConnectionCreateNodeType; title: string; description: string; icon: ReactNode }> = [
     { type: CanvasNodeType.Text, title: "文本生成", description: "引用当前内容，生成或改写文本", icon: <List /> },
     { type: CanvasNodeType.Script, title: "分镜脚本", description: "根据剧情拆解镜头，编排分镜脚本", icon: <Clapperboard /> },
     { type: CanvasNodeType.BatchTable, title: "批量创作表", description: "汇总多张图片，批量执行换装或创意生图", icon: <Table2 /> },
+    { type: CanvasNodeType.ProductDetail, title: "一键详情", description: "产品策划、逐屏出图与长图合并", icon: <ListChecks /> },
+    { type: CanvasNodeType.ProductReplica, title: "一键复刻", description: "产品替换、模板文字识别与逐图复刻", icon: <WandSparkles /> },
     { type: CanvasNodeType.Image, title: "图片生成", description: "结合提示词和参考图，生成新的画面", icon: <ImageIcon /> },
     { type: CanvasNodeType.Config, title: "生成配置", description: "选择模型，或使用已启用的工作流插件", icon: <WorkflowIcon /> },
     { type: CanvasNodeType.Drawing, title: "绘图", description: "以参考图片为底图，自由绘制和标注", icon: <Pencil /> },
@@ -234,11 +236,11 @@ export function CanvasConnectionCreateMenu({
     containerRef: RefObject<HTMLDivElement | null>;
     canCreateDrawing: boolean;
     getDisabledReason: (
-        type: CanvasNodeType.Image | CanvasNodeType.Text | CanvasNodeType.Script | CanvasNodeType.BatchTable | CanvasNodeType.Video | CanvasNodeType.Audio | CanvasNodeType.Drawing | CanvasNodeType.Config | CanvasNodeType.MediaConversion,
+        type: CanvasNodeType.Image | CanvasNodeType.Text | CanvasNodeType.Script | CanvasNodeType.BatchTable | CanvasNodeType.ProductDetail | CanvasNodeType.ProductReplica | CanvasNodeType.Video | CanvasNodeType.Audio | CanvasNodeType.Drawing | CanvasNodeType.Config | CanvasNodeType.MediaConversion,
         provider?: "runninghub",
     ) => string;
     onCreate: (
-        type: CanvasNodeType.Image | CanvasNodeType.Text | CanvasNodeType.Script | CanvasNodeType.BatchTable | CanvasNodeType.Video | CanvasNodeType.Audio | CanvasNodeType.Drawing | CanvasNodeType.Config | CanvasNodeType.MediaConversion,
+        type: CanvasNodeType.Image | CanvasNodeType.Text | CanvasNodeType.Script | CanvasNodeType.BatchTable | CanvasNodeType.ProductDetail | CanvasNodeType.ProductReplica | CanvasNodeType.Video | CanvasNodeType.Audio | CanvasNodeType.Drawing | CanvasNodeType.Config | CanvasNodeType.MediaConversion,
         provider?: "runninghub",
     ) => void;
     onClose: () => void;

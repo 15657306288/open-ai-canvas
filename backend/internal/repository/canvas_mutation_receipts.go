@@ -23,6 +23,16 @@ func (r *Repository) CanvasMutationReceiptForUser(userID, canvasID, mutationID s
 	return &receipt, err
 }
 
+// A committed receipt distinguishes a removed cloud canvas from a new local draft.
+func (r *Repository) HasCommittedCanvasMutation(userID, canvasID string) (bool, error) {
+	var receipt model.CanvasMutationReceipt
+	err := r.db.Select("id").Where("user_id = ? AND canvas_id = ? AND result_json <> ''", userID, canvasID).Take(&receipt).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (r *Repository) TryCreateCanvasMutationReceipt(receipt *model.CanvasMutationReceipt) (bool, error) {
 	if receipt.CreatedAt.IsZero() {
 		receipt.CreatedAt = time.Now().UTC()

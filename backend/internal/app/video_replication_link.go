@@ -22,6 +22,9 @@ func (s *Service) DeleteVideoReplicationProject(userID, projectID string) error 
 	if err != nil {
 		return videoReplicationNotFound(err)
 	}
+	if project.Stage == viralDirectSubmitting {
+		return BadAuthRequest("正在提交视频，请稍候")
+	}
 	switch project.Status {
 	case model.VideoReplicationStatusAnalyzing, model.VideoReplicationStatusGenerating, model.VideoReplicationStatusComposing:
 		return BadAuthRequest("视频正在生成中，请等待完成或取消后再删除")
@@ -59,6 +62,9 @@ func (s *Service) videoReplicationKindDisabled(params VideoReplicationParameters
 		return err
 	}
 	kind := params.ReplaceMode
+	if params.Dance {
+		kind = "dance"
+	}
 	if kind != "" && containsString(setting.DisabledKinds, kind) {
 		return BadAuthRequest("该视频功能暂未开放")
 	}

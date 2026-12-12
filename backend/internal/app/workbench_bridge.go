@@ -1,6 +1,8 @@
 package app
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 
@@ -107,39 +109,53 @@ func (s *Service) SetWorkbenchPresetEnabled(actor *model.User, id string, enable
 }
 
 func (s *Service) CreateWorkbenchTask(userID string, req WorkbenchTaskInput, traceID, requestID string) (*model.Task, error) {
+	return s.createWorkbenchTask(userID, req, traceID, requestID, nil)
+}
+
+func (s *Service) createWorkbenchTask(userID string, req WorkbenchTaskInput, traceID, requestID string, prepare *creationTaskPreparation) (*model.Task, error) {
+	fingerprint := ""
+	if req.ClientSubmissionID != "" && prepare == nil {
+		raw, err := json.Marshal(req)
+		if err != nil {
+			return nil, err
+		}
+		digest := sha256.Sum256(raw)
+		fingerprint = hex.EncodeToString(digest[:])
+		_, _, existing, err := s.taskSubmissionReceipt(userID, CreateTaskRequest{ClientSubmissionID: req.ClientSubmissionID, submissionFingerprint: fingerprint})
+		if err != nil {
+			return nil, err
+		}
+		if existing != nil {
+			return existing, nil
+		}
+	}
 	projectID := strings.TrimSpace(req.EcommerceProjectID)
-	if err := s.requireTaskGenerationFeatures(userID, "", "canvas_"+req.Kind, "", req.Kind, map[string]any{"metadata": map[string]any{"ecommerceProjectId": projectID}}); err != nil {
+	if err := s.requireTaskGenerationFeatures(userID, "", "canvas_"+req.Kind, "", req.Kind, map[string]any{"metadata": map[string]any{"ecommerceProjectId": projectID}}, prepare != nil && prepare.Ecommerce); err != nil {
 		return nil, err
 	}
 	if req.Kind != WorkbenchKindImage && req.Kind != WorkbenchKindVideo {
 		return nil, BadAuthRequest("工作台类型无效")
 	}
+	// 批量换装出图带 tryon_<功能>_ 批次编号：按功能检查后台开放状态。
+	if req.Batch != nil {
+		if fn := tryOnFunctionFromBatchID(req.Batch.ID); fn != "" {
+			if err := s.RequireEcommerceTryOn(userID, fn); err != nil {
+				return nil, err
+			}
+		}
+	}
 	resolved, err := s.workbenchDomain().ResolveTask(userID, req)
 	if err != nil {
 		return nil, err
-	}
-	if req.InteriorStage == "render" {
-		parent, err := s.repo.TaskForUser(userID, req.ParentTaskID)
-		if err != nil || parent.Status != "succeeded" || parent.Type != "canvas_image" {
-			return nil, BadAuthRequest("清空任务未完成或不属于当前账号")
-		}
-		var prior struct {
-			Metadata struct {
-				Workbench struct {
-					InteriorStage string `json:"interiorStage"`
-				} `json:"workbench"`
-			} `json:"metadata"`
-		}
-		resourceID, _ := taskOutputResource(parent.ResultJSON, parent.Type)
-		if json.Unmarshal([]byte(parent.InputJSON), &prior) != nil || prior.Metadata.Workbench.InteriorStage != "clear" || resourceID != req.References[0].ResourceID {
-			return nil, BadAuthRequest("请选择这个清空任务的实际产物")
-		}
 	}
 	providerConfig, err := s.resolveWorkbenchProviderConfig(userID, req.Kind, resolved.Operation, resolved.Model, resolved.LogicalModelID, resolved.ChannelID, resolved.Parameters, resolved.Input)
 	if err != nil {
 		return nil, err
 	}
 	resolved.Input["config"] = providerConfig
+	if prepare != nil && prepare.ReferenceTextLayer != nil {
+		resolved.Input["metadata"].(map[string]any)["referenceTextLayer"] = prepare.ReferenceTextLayer
+	}
 	if projectID != "" {
 		resolved.Input["metadata"].(map[string]any)["ecommerceProjectId"] = projectID
 	}
@@ -155,7 +171,7 @@ func (s *Service) CreateWorkbenchTask(userID string, req WorkbenchTaskInput, tra
 		return nil, BadAuthRequest("所选系统模型不可用")
 	}
 	resolved.Model = modelName
-	return s.CreateTask(userID, CreateTaskRequest{ProjectID: projectID, Type: resolved.TaskType, Operation: resolved.Operation, Prompt: resolved.Prompt, Model: resolved.Model, LogicalModelID: resolved.LogicalModelID, Input: resolved.Input, TraceID: traceID, RequestID: requestID, workbenchKind: req.Kind})
+	return s.CreateTask(userID, CreateTaskRequest{ProjectID: projectID, ClientSubmissionID: req.ClientSubmissionID, submissionFingerprint: fingerprint, Type: resolved.TaskType, Operation: resolved.Operation, Prompt: resolved.Prompt, Model: resolved.Model, LogicalModelID: resolved.LogicalModelID, Input: resolved.Input, TraceID: traceID, RequestID: requestID, workbenchKind: req.Kind, creationPrepare: prepare})
 }
 
 func (s *Service) WorkbenchTasks(userID, kind string, activeOnly bool, limit int) ([]TaskSummary, error) {
@@ -166,6 +182,14 @@ func (s *Service) WorkbenchTasks(userID, kind string, activeOnly bool, limit int
 }
 
 func (s *Service) resolveWorkbenchProviderConfig(userID, kind, operation, modelName, logicalModelID, channelID string, parameters map[string]any, input map[string]any) (map[string]any, error) {
+	config, err := workbenchProviderOptions(kind, parameters)
+	if err != nil {
+		return nil, err
+	}
+	return s.resolveWorkbenchConfiguredModel(userID, kind, operation, modelName, logicalModelID, channelID, config, input)
+}
+
+func workbenchProviderOptions(kind string, parameters map[string]any) (map[string]any, error) {
 	config := map[string]any{"mode": kind}
 	if kind == WorkbenchKindImage {
 		for _, key := range []string{"size", "quality", "imageResolution", "count"} {
@@ -185,6 +209,10 @@ func (s *Service) resolveWorkbenchProviderConfig(userID, kind, operation, modelN
 	} else {
 		return nil, BadAuthRequest("工作台类型无效")
 	}
+	return config, nil
+}
+
+func (s *Service) resolveWorkbenchConfiguredModel(userID, kind, operation, modelName, logicalModelID, channelID string, config, input map[string]any) (map[string]any, error) {
 	if logicalModelID != "" {
 		config["model"] = modelName
 		return config, nil

@@ -43,12 +43,17 @@
     color: var(--user-ink);
 }
 .commerce-market-body {
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: var(--space-5);
     min-height: 0;
     overflow-y: auto;
     padding: var(--space-2) var(--space-5) var(--space-5);
     scrollbar-width: thin;
+}
+/* body 是纵向滚动容器：子项保持内容高度，超出时整体滚动，不互相压扁或重叠。 */
+.commerce-market-body > * {
+    flex: none;
 }
 .commerce-market h3 {
     margin: 0 0 var(--space-2);
@@ -70,6 +75,7 @@
     align-items: center;
     gap: var(--space-2);
     min-width: 0;
+    height: auto;
     min-height: 44px;
     padding: 0 var(--space-2);
     border: 0;
@@ -135,6 +141,7 @@
     gap: var(--space-2);
     width: 100%;
     height: 36px;
+    min-height: 36px;
     padding: 0 var(--space-3);
     border: 0;
     border-radius: var(--r-md);
@@ -148,8 +155,13 @@
 }
 .commerce-market .commerce-language-trigger strong {
     flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    font-size: inherit;
     font-weight: 500;
     text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .commerce-market .commerce-language-trigger .is-open {
     transform: rotate(180deg);
@@ -160,23 +172,28 @@
 .commerce-market-field input:focus-visible {
     box-shadow: inset 0 0 0 1px var(--user-border-strong);
 }
-.commerce-market .commerce-language-options {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-    gap: var(--space-1);
-    max-height: none;
-    margin: calc(var(--space-2) * -1) 0 0;
+/* 语言列表是挂在 body 上的 Popover 浮层，不在 .commerce-market 内，选择器不能带父级前缀。 */
+.commerce-market-language-popover .ant-popover-inner {
     padding: var(--space-2);
-    border: 0;
     border-radius: var(--r-lg);
-    background: var(--user-surface-muted);
-    box-shadow: none;
+    background: var(--user-surface);
+    box-shadow: var(--shadow-lg, 0 12px 32px rgb(0 0 0 / 0.28));
 }
-.commerce-market .commerce-language-options button {
+.commerce-market-language-menu {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(132px, 1fr));
+    gap: var(--space-1);
+    width: min(320px, calc(100vw - 48px));
+    max-height: min(320px, calc(100vh - 160px));
+    overflow-y: auto;
+    scrollbar-width: thin;
+}
+.commerce-market-language-menu button {
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    height: 32px;
+    min-width: 0;
+    height: 34px;
     padding: 0 var(--space-2);
     border: 0;
     border-radius: var(--r-sm);
@@ -184,21 +201,33 @@
     color: var(--user-ink);
     cursor: pointer;
 }
-.commerce-market .commerce-language-options button:hover {
+.commerce-market-language-menu button:hover {
     background: var(--user-surface-hover);
 }
-.commerce-market .commerce-language-options button[aria-selected="true"] {
+.commerce-market-language-menu button[aria-selected="true"] {
     background: var(--control-selected-bg);
     color: var(--control-selected-fg);
 }
-.commerce-market .commerce-language-options button strong {
+.commerce-market-language-menu button:focus-visible {
+    outline: var(--focus-ring-width, 2px) solid var(--ring);
+    outline-offset: 2px;
+}
+.commerce-market-language-menu button strong {
     flex: 1;
+    min-width: 0;
     overflow: hidden;
     font-size: var(--fs-caption);
     font-weight: 500;
     text-align: left;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+.commerce-market-language-menu .commerce-language-flag {
+    flex: none;
+    width: 20px;
+    height: 15px;
+    border-radius: 2px;
+    object-fit: cover;
 }
 .commerce-market .commerce-language-flag {
     flex: none;

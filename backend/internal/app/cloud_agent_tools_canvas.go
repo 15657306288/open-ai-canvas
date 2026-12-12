@@ -80,6 +80,7 @@ type agentCanvasOp struct {
 	NodeType string         `json:"nodeType"`
 	Title    *string        `json:"title"`
 	Content  *string        `json:"content"`
+	Size     string         `json:"size"`
 	Patch    map[string]any `json:"patch"`
 	// X/Y 为指针：nil 表示模型没有指定坐标，服务端按画布内容自动落位（不再落到原点重叠）。
 	// 指针语义与 canvas/capability/builtin.go 的 positionPatchFields 一致（坐标是可选的数字）。

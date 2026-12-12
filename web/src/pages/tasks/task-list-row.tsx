@@ -1,3 +1,5 @@
+import { CachedResourceImage } from "@/components/cached-resource-image";
+import { resourceStorageKeyFromUrl } from "@/services/api/resources";
 import { Button } from "antd";
 import { useTranslation } from "react-i18next";
 import { IconButton } from "@/components/ui/base/buttons";
@@ -136,7 +138,11 @@ function TaskPreviewThumbnail({ task, onOpen }: { task: GenerationTask; onOpen: 
             title={previewUnavailable ? t("library.tasks.row.previewMissing") : undefined}
         >
             {thumbnailUrl ? (
-                <MediaPreview src={thumbnailUrl} kind="image" width={64} height={48} loading="lazy" fallbackLabel={t("library.tasks.row.previewUnavailable")} onUnavailable={() => setUnavailableUrl(thumbnailUrl)} />
+                resourceStorageKeyFromUrl(thumbnailUrl) ? (
+                    <CachedResourceImage storageKey={resourceStorageKeyFromUrl(thumbnailUrl)} src={thumbnailUrl} variant="thumbnail-small" alt="" width={64} height={48} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                ) : (
+                    <MediaPreview src={thumbnailUrl} kind="image" width={64} height={48} loading="lazy" fallbackLabel={t("library.tasks.row.previewUnavailable")} onUnavailable={() => setUnavailableUrl(thumbnailUrl)} />
+                )
             ) : (
                 <TaskVideoThumbnail src={task.previewUrl} />
             )}

@@ -25,6 +25,7 @@ const groups: Array<{
 export function ModelDefaultGrid({ config, onChange }: { config: AiConfig; onChange: (key: DefaultModelKey, model: string) => void }) {
     const { t } = useTranslation();
     const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
+    const isAdmin = useUserStore((state) => state.user?.role === "admin");
     return (
         <div className="space-y-1">
             {groups.map((group) => {
@@ -80,8 +81,8 @@ export function ModelDefaultGrid({ config, onChange }: { config: AiConfig; onCha
                                                         {modelName}
                                                     </span>
                                                     <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[var(--fs-tiny)] text-foreground/45">
-                                                        <span className="max-w-full truncate">{channel.scope === "system" ? t("account.settings.models.systemModel") : channel.name || t("account.settings.channels.unnamed")}</span>
-                                                        <span className="model-default-option-scope">{channel.scope === "system" ? t("account.settings.models.scopeSystem") : t("account.settings.models.scopeCustom")}</span>
+                                                        <span className="max-w-full truncate">{modelDefaultChannelName(channel, isAdmin) ?? "系统模型"}</span>
+                                                        <span className="model-default-option-scope">{channel.scope === "system" ? "系统" : "自定义"}</span>
                                                         {creditsEnabled && cost ? (
                                                             <span className="model-default-price">
                                                                 {formatPrice(cost.billingMode === "token" ? cost.outputTokenPriceMicrocredits || 0 : cost.unitPriceMicrocredits)} /
@@ -106,6 +107,14 @@ export function ModelDefaultGrid({ config, onChange }: { config: AiConfig; onCha
             })}
         </div>
     );
+}
+
+export function modelDefaultChannelName(channel: AiConfig["channels"][number], isAdmin: boolean) {
+    return channel.scope === "system" && !isAdmin ? null : channel.name || "未命名渠道";
+}
+
+function capabilityLabel(capability: ModelCapability) {
+    return { image: "图片", video: "视频", text: "文本", audio: "音频" }[capability];
 }
 
 function formatPrice(microcredits: number) {

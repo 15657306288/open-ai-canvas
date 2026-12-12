@@ -1,4 +1,5 @@
-import { Clapperboard, Globe, Image as ImageIcon, Music2, PanelTop, Palette, Pencil, Settings2, Table2, Type, Video, ArrowRightLeft, Blocks } from "lucide-react";
+import { Globe, Palette, Settings2, Blocks } from "lucide-react";
+import { AudioNodeIcon, BatchTableNodeIcon, ConversionNodeIcon, DrawingNodeIcon, FrameNodeIcon, ImageNodeIcon, ProductDetailNodeIcon, ProductReplicaNodeIcon, ScriptNodeIcon, TextNodeIcon, VideoNodeIcon } from "@/components/ui/meiye-icons";
 
 import { NODE_SPECS } from "@/constant/canvas";
 import { MEDIA_NODE_MIN_SIZE } from "@/lib/canvas/canvas-node-size";
@@ -19,9 +20,11 @@ const DEFAULT_MIN_SIZE = { width: 220, height: 160 } as const;
  * 内置节点保持集中定义；第三方节点通过同一 registry 以命名空间 ID 动态注册。
  */
 const BUILTIN_NODE_TRAITS = {
+    [CanvasNodeType.ProductDetail]: { label: "一键详情", icon: <ProductDetailNodeIcon />, minSize: { width: 520, height: 600 }, showInCreateMenu: true, acceptsInputKind: ["image", "text"], showOutputConnection: false },
+    [CanvasNodeType.ProductReplica]: { label: "一键复刻", icon: <ProductReplicaNodeIcon />, minSize: { width: 520, height: 600 }, showInCreateMenu: true, acceptsInputKind: ["image", "text"], showOutputConnection: false },
     [CanvasNodeType.Image]: {
         label: "图片",
-        icon: <ImageIcon />,
+        icon: <ImageNodeIcon />,
         minSize: MEDIA_NODE_MIN_SIZE,
         keepAspectRatio: (node: CanvasNodeData) => !node.metadata?.freeResize,
         showInCreateMenu: true,
@@ -31,7 +34,7 @@ const BUILTIN_NODE_TRAITS = {
     },
     [CanvasNodeType.Text]: {
         label: "文本",
-        icon: <Type />,
+        icon: <TextNodeIcon />,
         minSize: DEFAULT_MIN_SIZE,
         showInCreateMenu: true,
         resourceKind: (node: CanvasNodeData) => (node.metadata?.content || node.metadata?.prompt ? "text" : null),
@@ -40,7 +43,7 @@ const BUILTIN_NODE_TRAITS = {
     },
     [CanvasNodeType.Drawing]: {
         label: "绘图",
-        icon: <Pencil />,
+        icon: <DrawingNodeIcon />,
         minSize: DEFAULT_MIN_SIZE,
         showInCreateMenu: true,
         // 绘图产出的是图像，所以作为素材与输入都按图片计。
@@ -49,7 +52,7 @@ const BUILTIN_NODE_TRAITS = {
     },
     [CanvasNodeType.Script]: {
         label: "分镜脚本",
-        icon: <Clapperboard />,
+        icon: <ScriptNodeIcon />,
         // 分镜脚本的表格布局需要更宽的下限；高度仍由内容动态撑开（见 canvas-node.tsx）。
         minSize: { width: 800, height: DEFAULT_MIN_SIZE.height },
         showInCreateMenu: true,
@@ -78,7 +81,7 @@ const BUILTIN_NODE_TRAITS = {
     },
     [CanvasNodeType.Video]: {
         label: "视频",
-        icon: <Video />,
+        icon: <VideoNodeIcon />,
         minSize: MEDIA_NODE_MIN_SIZE,
         keepAspectRatio: () => true,
         showInCreateMenu: true,
@@ -88,7 +91,7 @@ const BUILTIN_NODE_TRAITS = {
     },
     [CanvasNodeType.Audio]: {
         label: "音频",
-        icon: <Music2 />,
+        icon: <AudioNodeIcon />,
         minSize: DEFAULT_MIN_SIZE,
         showInCreateMenu: true,
         resourceKind: (node: CanvasNodeData) => (node.metadata?.content || node.metadata?.storageKey ? "audio" : null),
@@ -99,7 +102,7 @@ const BUILTIN_NODE_TRAITS = {
         label: "背板",
         // 背板在列表里就叫「背板」，不是「背板节点」——显式钉住，避免被 label 派生改写。
         listLabel: "背板",
-        icon: <PanelTop />,
+        icon: <FrameNodeIcon />,
         minSize: DEFAULT_MIN_SIZE,
         showInCreateMenu: true,
         // 背板只是视觉容器，既不是素材也不参与计数。
@@ -112,15 +115,15 @@ const BUILTIN_NODE_TRAITS = {
         // 查看器：消费上游图片，自身不作为素材被引用，故不设 resourceKind。
         inputKind: "image",
     },
-    [CanvasNodeType.BatchTable]: { label: "批量创作表", icon: <Table2 />, minSize: { width: 1080, height: 420 }, showInCreateMenu: true, acceptsInputKind: "image", inputKind: "text", resourceKind: () => null },
+    [CanvasNodeType.BatchTable]: { label: "批量创作表", icon: <BatchTableNodeIcon />, minSize: { width: 1080, height: 420 }, showInCreateMenu: true, acceptsInputKind: "image", inputKind: "text", resourceKind: () => null },
     [CanvasNodeType.MediaConversion]: {
         label: "转换",
-        icon: <ArrowRightLeft />,
+        icon: <ConversionNodeIcon />,
         minSize: { width: 400, height: 360 },
         showInCreateMenu: true,
         resourceKind: (node: CanvasNodeData) => {
             const c = node.metadata?.mediaConversion;
-            return c?.status === "completed" && c.resultStorageKey ? (c.outputKind === "video" ? "video" : "image") : null;
+            return c?.status === "completed" && c.resultStorageKey ? (c.outputKind === "video" ? "video" : c.outputKind === "file" ? null : "image") : null;
         },
         acceptsInputKind: ["image", "video"],
         maxInputCount: 1,

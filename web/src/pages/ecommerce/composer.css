@@ -1,4 +1,4 @@
-/* 电商创作页（/ecommerce）：左侧创作面板，右侧方案与作品。
+/* 电商创作页（/ecommerce）：左侧创作面板（商品图片 / 商品视频参数），右侧方案与作品。
    与 /toolbox/image 同一套面板规则：面板只有一层表面，区块之间用细分隔线，不套卡片；
    字号只用 --fs-label / --fs-caption / --fs-ui / --fs-body / --fs-heading 五档。
    旧 workspace/studio/agent-theme 仍服务历史弹窗、方向卡片与风格库；这里出现的同名类都在 .ecs-* 作用域内覆盖。 */
@@ -29,6 +29,15 @@
 }
 .ecs-mobile-tabs {
     display: none;
+}
+/* DOM 里作品区在前（移动端先显示），桌面端用网格位置把创作面板放到左侧。 */
+.ecs-shell > .ecs-composer {
+    grid-column: 1;
+    grid-row: 1;
+}
+.ecs-shell > .commerce-output-gallery {
+    grid-column: 2;
+    grid-row: 1;
 }
 .ecs-shell :is(button, a, summary, [role="tab"]):focus-visible {
     outline: var(--focus-ring-width, 2px) solid var(--ring);
@@ -110,6 +119,37 @@
     cursor: not-allowed;
     opacity: 0.42;
 }
+/* 面板右上角的文字按钮（历史项目 / 新建），与商品视频页「历史项目」同一形态。 */
+.ecs-text-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: var(--r-md);
+    background: transparent;
+    color: var(--user-ink-muted);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+        background-color var(--ecs-motion),
+        color var(--ecs-motion);
+}
+.ecs-text-button:hover:not(:disabled) {
+    background: var(--user-surface-muted);
+    color: var(--user-ink);
+}
+.ecs-text-button:focus-visible {
+    outline: 2px solid var(--user-focus, currentColor);
+    outline-offset: 1px;
+}
+.ecs-text-button:disabled {
+    cursor: not-allowed;
+    opacity: 0.42;
+}
 .ecs-project-line {
     display: flex;
     align-items: baseline;
@@ -129,6 +169,10 @@
     flex: none;
     color: var(--user-ink-soft);
     font-size: var(--fs-caption);
+}
+/* 项目名在「当前图片功能」卡片下方、随面板滚动，左右边距由滚动区提供。 */
+.ecs-composer-scroll > .ecs-project-line {
+    padding-inline: 0;
 }
 .ecs-paused {
     margin: var(--space-3) var(--space-4) 0;
@@ -363,6 +407,35 @@
 }
 .ecs-product-slot .commerce-reference-item:is(:hover, :focus-within) .commerce-reference-remove {
     opacity: 1;
+}
+.ecs-product-slot .commerce-reference-role-select {
+    position: absolute;
+    inset: auto 0 0 0;
+    z-index: 1;
+    width: 100%;
+    height: 20px;
+    padding: 0 4px;
+    border: 0;
+    background: rgba(16, 16, 20, 0.72);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 20px;
+    text-align: center;
+    text-align-last: center;
+    cursor: pointer;
+    appearance: none;
+}
+.ecs-product-slot .commerce-reference-role-select:hover:not(:disabled) {
+    background: rgba(16, 16, 20, 0.86);
+}
+.ecs-product-slot .commerce-reference-role-select:focus-visible {
+    outline: 2px solid var(--control-focus-ring);
+    outline-offset: -2px;
+}
+.ecs-product-slot .commerce-reference-role-select option {
+    background: var(--user-surface);
+    color: var(--user-ink);
 }
 .ecs-product-slot :is(.commerce-reference-status, .commerce-reference-error) {
     margin: var(--space-2) 0 0;
@@ -782,7 +855,33 @@
     min-width: 96px;
 }
 
-/* 本轮流程区：已发送需求、方向选择、方案审阅、进度与错误 */
+/* 方向选择和需要处理的状态。 */
+.ecs-composer [data-invalid="true"] {
+    border-radius: var(--r-md);
+    outline: 1px solid color-mix(in srgb, var(--status-error) 52%, transparent);
+    outline-offset: var(--space-1);
+    animation: ecs-required-reveal var(--motion-dur-slow) var(--motion-ease-out);
+}
+.ecs-required-error {
+    margin: var(--space-1) 0 0;
+    color: var(--status-error);
+    font-size: var(--fs-caption);
+}
+@keyframes ecs-required-reveal {
+    from {
+        outline-offset: var(--space-3);
+        outline-color: transparent;
+    }
+    to {
+        outline-offset: var(--space-1);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .ecs-composer [data-invalid="true"] {
+        animation: none;
+    }
+}
+
 .ecs-stage {
     display: grid;
     gap: var(--space-3);
@@ -826,52 +925,6 @@
 .ecs-failure p {
     margin: 2px 0 0;
 }
-.ecs-stage .commerce-direction-choice {
-    justify-self: stretch;
-    max-width: none;
-    padding: var(--space-2) var(--space-3);
-    border: 0;
-    border-radius: var(--r-md);
-    background: var(--user-surface);
-}
-.ecs-stage .commerce-direction-choice strong {
-    color: var(--user-ink);
-    font-size: inherit;
-    font-weight: 600;
-}
-.ecs-progress {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    padding: var(--space-3);
-    border-radius: var(--r-md);
-    background: var(--user-surface);
-    color: var(--user-ink-muted);
-    font-size: var(--fs-caption);
-}
-.ecs-followup {
-    display: inline-flex;
-    align-items: center;
-    justify-self: start;
-    gap: var(--space-2);
-    height: 34px;
-    padding: 0 var(--space-3);
-    border: 0;
-    border-radius: var(--r-md);
-    background: var(--user-surface);
-    color: var(--user-ink);
-    font-size: var(--fs-ui);
-    cursor: pointer;
-}
-.ecs-followup:hover:not(:disabled) {
-    background: var(--user-surface-hover);
-}
-.ecs-stage .commerce-request-message {
-    margin: 0;
-    padding: var(--space-3) var(--space-4);
-    border-radius: var(--r-2xl);
-    background: var(--user-surface);
-}
 .ecs-stage .commerce-direction-message {
     margin: 0;
     padding: var(--space-4);
@@ -881,29 +934,9 @@
 .ecs-stage .flylep-directions-grid {
     grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
 }
-.ecs-review {
-    border-radius: var(--r-2xl);
-    background: var(--user-surface);
-}
-.ecs-review > summary {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-2);
-    padding: var(--space-3) var(--space-4);
-    cursor: pointer;
-}
-.ecs-review > summary strong {
-    font-size: var(--fs-ui);
-    font-weight: 600;
-}
-.ecs-review > summary span {
-    color: var(--user-ink-soft);
-    font-size: var(--fs-caption);
-}
 .ecs-review-body {
     display: grid;
     gap: var(--space-4);
-    padding: 0 var(--space-4) var(--space-4);
     font-size: var(--fs-caption);
     line-height: var(--lh-body);
 }
@@ -926,12 +959,12 @@
     color: var(--user-ink-soft);
     font-size: var(--fs-caption);
 }
-.ecs-review .ecommerce-plan-list {
+.ecs-review-body .ecommerce-plan-list {
     display: grid;
     gap: 0;
     margin: 0;
 }
-.ecs-review .ecommerce-plan-list section {
+.ecs-review-body .ecommerce-plan-list section {
     display: grid;
     gap: var(--space-2);
     padding: var(--space-3) 0;
@@ -940,7 +973,7 @@
     border-radius: 0;
     background: transparent;
 }
-.ecs-review .ecommerce-plan-list section > header {
+.ecs-review-body .ecommerce-plan-list section > header {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -953,7 +986,7 @@
     font-weight: 600;
     font-variant-numeric: tabular-nums;
 }
-.ecs-review .ecommerce-plan-list section > header .ant-select {
+.ecs-review-body .ecommerce-plan-list section > header .ant-select {
     min-width: 140px;
 }
 .ecs-review-actions {
@@ -962,12 +995,12 @@
     gap: 2px;
     margin-left: auto;
 }
-.ecs-review .ecommerce-plan-list label {
+.ecs-review-body .ecommerce-plan-list label {
     display: grid;
     gap: var(--space-1);
     margin: 0;
 }
-.ecs-review .ecommerce-plan-list label > span {
+.ecs-review-body .ecommerce-plan-list label > span {
     color: var(--user-ink-muted);
     font-size: var(--fs-caption);
 }
@@ -992,6 +1025,11 @@
     .ecs-mobile-tabs {
         display: block;
     }
+    .ecs-shell > .ecs-composer,
+    .ecs-shell > .commerce-output-gallery {
+        grid-column: 1;
+        grid-row: 2;
+    }
     .ecs-shell[data-mobile-view="create"] .commerce-output-gallery,
     .ecs-shell[data-mobile-view="works"] .ecs-composer {
         display: none;
@@ -1008,6 +1046,87 @@
     }
 }
 
+:root:not([data-skin="longying-ink"]) .app-workspace-shell.is-spatial .ecs-composer {
+    background: color-mix(in srgb, var(--user-surface) 86%, transparent);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 11%, transparent);
+    backdrop-filter: blur(18px) saturate(120%);
+    -webkit-backdrop-filter: blur(18px) saturate(120%);
+}
+:root:not([data-skin="longying-ink"]) .app-workspace-shell.is-spatial .ecs-block + .ecs-block {
+    border-top-color: color-mix(in srgb, var(--user-border) 48%, transparent);
+}
+:root:not([data-skin="longying-ink"]) .app-workspace-shell.is-spatial .ecs-scene,
+:root:not([data-skin="longying-ink"]) .app-workspace-shell.is-spatial .ecs-select-row {
+    background: color-mix(in srgb, var(--user-surface-muted) 58%, transparent);
+}
+:root:not([data-skin="longying-ink"]) .app-workspace-shell.is-spatial .ecs-scene:hover,
+:root:not([data-skin="longying-ink"]) .app-workspace-shell.is-spatial .ecs-select-row:hover {
+    background: color-mix(in srgb, var(--user-surface-hover) 82%, transparent);
+}
+
 .ecs-composer .ecs-footer-issue {
     margin: 0 var(--space-4) var(--space-2);
+}
+
+/* Studio Aurora material for commerce composition controls. */
+:root:not([data-skin="longying-ink"]) .app-workspace-shell.is-spatial .ecs-shell {
+    background: transparent;
+}
+:root:not([data-skin="longying-ink"]) .app-workspace-shell.is-spatial :is(.ecs-composer, .commerce-output-batch, .commerce-flow, .commerce-delivery, .commerce-output-empty) {
+    border: 1px solid color-mix(in srgb, var(--user-border) 72%, transparent);
+    background: color-mix(in srgb, var(--user-surface) 88%, transparent);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 13%, transparent);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+}
+:root:not([data-skin="longying-ink"]) :is(.ecs-kind-switch button.is-active, .ecs-scene[aria-pressed="true"], .ecs-chip[aria-pressed="true"], .ecs-choice[aria-pressed="true"], .ecs-segment button[aria-pressed="true"]) {
+    border-color: color-mix(in srgb, var(--workspace-accent) 30%, var(--user-border));
+    background: color-mix(in srgb, var(--workspace-accent) 12%, var(--user-surface));
+    color: var(--workspace-accent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--workspace-accent) 18%, transparent);
+}
+html.dark:not([data-skin="longying-ink"]) :is(.ecs-kind-switch button.is-active, .ecs-scene[aria-pressed="true"], .ecs-chip[aria-pressed="true"], .ecs-choice[aria-pressed="true"], .ecs-segment button[aria-pressed="true"]) {
+    border-color: color-mix(in srgb, var(--workspace-accent) 36%, var(--user-border));
+    background: color-mix(in srgb, var(--workspace-accent) 18%, var(--user-surface));
+    color: var(--user-ink);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--workspace-accent) 24%, transparent);
+}
+.ecs-prompt:focus-within {
+    box-shadow:
+        inset 0 0 0 1px color-mix(in srgb, #3b82f6 52%, transparent),
+        0 0 0 3px color-mix(in srgb, #3b82f6 12%, transparent);
+}
+.commerce-flow-step.is-current .commerce-flow-dot {
+    background: color-mix(in srgb, #6366f1 72%, var(--user-surface));
+    box-shadow: none;
+}
+.flylep-direction-card {
+    transition:
+        background var(--user-motion),
+        border-color var(--user-motion),
+        color var(--user-motion);
+}
+.flylep-direction-card:hover,
+.flylep-direction-card.is-chosen {
+    background: color-mix(in srgb, var(--user-surface-muted) 76%, transparent);
+    border-color: color-mix(in srgb, #6366f1 32%, var(--user-border));
+}
+:root:not([data-skin="longying-ink"]) .commerce-direction-message .flylep-direction-card:hover:not(:disabled) {
+    transform: none;
+    background: var(--user-card-hover);
+    border-color: color-mix(in srgb, var(--workspace-accent) 42%, var(--user-border));
+    box-shadow: none;
+}
+:root:not([data-skin="longying-ink"]) .commerce-direction-message .flylep-direction-card.is-chosen,
+:root:not([data-skin="longying-ink"]) .commerce-direction-message .flylep-direction-card.is-chosen:hover:not(:disabled) {
+    transform: none;
+    box-shadow: inset 0 0 0 1px var(--workspace-accent);
+}
+@media (prefers-reduced-motion: reduce) {
+    .ecs-shell *,
+    .ecs-shell *::before,
+    .ecs-shell *::after {
+        transition: none !important;
+        animation: none !important;
+    }
 }

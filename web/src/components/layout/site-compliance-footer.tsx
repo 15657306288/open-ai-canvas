@@ -1,5 +1,6 @@
-import { ExternalLink } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { ExternalLink } from "lucide-react";
+import { Link } from "react-router";
 
 import { cn } from "@/lib/utils";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
@@ -13,6 +14,7 @@ export function SiteComplianceFooter({ className, variant = "default" }: { class
     return (
         <footer className={cn("site-compliance-footer", variant === "auth" && "is-auth", className)} aria-label={t("account.layout.footer.label")}>
             <span>{appearance.footerCopyright}</span>
+            <Link to="/privacy">{t("workspace.footer.privacy")}</Link>
             {appearance.icpFilingEnabled && appearance.icpFilingNumber ? (
                 <a href={MIIT_FILING_URL} target="_blank" rel="noopener noreferrer" aria-label={t("account.layout.footer.icpLink", { number: appearance.icpFilingNumber })}>
                     {appearance.icpFilingNumber}

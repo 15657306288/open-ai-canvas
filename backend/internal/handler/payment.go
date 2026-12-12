@@ -215,6 +215,7 @@ func RegisterPaymentRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"settings": settings})
 	})
 	admin := r.Group("/admin/payments")
+	registerMembershipRoutes(r, admin, svc)
 	registerPaymentExportRoutes(admin, svc)
 	admin.GET("/settings", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
@@ -259,6 +260,19 @@ func RegisterPaymentRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		ok(c, gin.H{"providers": providers})
+	})
+	admin.POST("/providers/wechat-native/diagnose", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		diagnostic, err := svc.DiagnoseWeChatPaymentProvider(c.Request.Context(), user)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"diagnostic": diagnostic})
 	})
 	admin.PUT("/providers/:id/config", func(c *gin.Context) {
 		user, err := currentUser(c, svc)

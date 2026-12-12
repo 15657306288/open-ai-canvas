@@ -1,6 +1,6 @@
 import type { SVGProps } from "react";
 
-/** 全站统一的积分符号：单色四角星，跟随文字颜色（参考即梦“✦ 8/张”），不使用渐变。 */
+/** 全站统一的积分符号：与余额栏一致的单色四角星。 */
 export function CreditStar({ className, ...props }: SVGProps<SVGSVGElement>) {
     return (
         <svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" className={className} aria-hidden="true" {...props}>

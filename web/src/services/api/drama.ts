@@ -1,5 +1,5 @@
 import { hasSkillLibraryAccess } from "@/lib/skill-access";
-import { normalizeDramaSummary, type DramaSummaryResponse } from "@/lib/drama/workflow";
+import { normalizeDramaSummary as normalizeDramaWorkflowSummary, type DramaSummaryResponse } from "@/lib/drama/workflow";
 import { compactApiParams, http } from "@/services/api/request";
 import type { Project } from "@/services/api/projects";
 import type { ThinkingRequest } from "@/lib/text-thinking";
@@ -104,6 +104,13 @@ export type DramaTransition = "cut" | "fadeblack" | "fadewhite";
 export type DramaNovelDialogueMode = "verbatim" | "adapted";
 
 export type DramaSettings = {
+    autoRetryScript?: boolean;
+    mediaRetries?: number;
+    confirmBatch?: boolean;
+    confirmDelete?: boolean;
+    passthrough?: boolean;
+    imageConcurrency?: number;
+    videoConcurrency?: number;
     novelDialogueMode?: DramaNovelDialogueMode;
     aspectRatio: string;
     episodeSeconds: number;
@@ -128,7 +135,7 @@ export type DramaSettings = {
     models: DramaModels;
     /** 各文字阶段独立的思考意图；缺省按对应模型默认值执行。 */
     textThinking?: DramaTextThinking;
-    /** 自动取参考图时每段最多发送的张数，0 为按视频模型上限；手动指定参考图的段只受模型上限约束。 */
+    /** 每段最多随请求发送的图片数，0 为按视频模型上限。 */
     referenceLimit: number;
     /** 小说分集方式：chapter 每 chaptersPerEpisode 章一集，auto 由模型规划；空表示早期作品没有记录。分集完成后不能修改。 */
     episodeMode?: DramaEpisodeMode;
@@ -227,6 +234,7 @@ export type DramaProductionView = {
 export type DramaEpisodeStats = { segments: number; promptReady: number; videoReady: number; videoGenerated: number; failed: number };
 
 export type DramaEpisodeRow = {
+    passthrough?: boolean;
     id: string;
     number: number;
     title: string;
@@ -277,6 +285,8 @@ export type DramaSummary = {
 };
 
 export type DramaShot = {
+    deleteAfter?: string;
+    sourceNumber?: string;
     id: string;
     projectId: string;
     episodeId: string;
@@ -301,6 +311,7 @@ export type DramaShot = {
 };
 
 export type DramaEpisode = {
+    passthrough?: boolean;
     id: string;
     projectId: string;
     number: number;
@@ -325,6 +336,9 @@ export type DramaEpisode = {
 };
 
 export type DramaJob = {
+    autoRetry?: number;
+    retryLimit?: number;
+    nextRetryAt?: string;
     id: string;
     kind: "bible" | "plan" | "cast_image" | "cast_extract" | "script" | "segment_prompt" | "segment_video" | "render" | "compose";
     status: "queued" | "running" | "succeeded" | "failed" | "canceled";
@@ -388,6 +402,7 @@ export type DramaEpisodeDetail = {
     chapters: DramaChapterRef[];
     jobs: DramaJob[];
     scriptJob?: DramaJob;
+    preparationJob?: DramaJob;
     composeJob?: DramaJob;
     /** 原文台词与镜头台词的逐句核对；章节被多集共用或还没有镜头时不提供。 */
     dialogueCheck?: DramaDialogueCheck;
@@ -424,7 +439,8 @@ export type DramaSegment = {
     /** 视频已生成，只是后处理（如抽尾帧）失败；可重新处理已有视频，不重新生成。 */
     videoReprocessable?: boolean;
     videoModel: DramaModelChoice;
-    /** auto 按本段镜头自动取参考图；custom 为手动指定发送顺序。 */
+    hasVideoModelOverride?: boolean;
+    /** auto 按本段镜头自动取参考图；custom 为手动指定（顺序即参考图编号）。 */
     referenceMode: "auto" | "custom";
     audioReferenceMode: "auto" | "custom";
     request: DramaSegmentRequest;
@@ -438,7 +454,17 @@ export type DramaSegment = {
 export type DramaSegmentReference = { castId: string; label: string; kind: DramaCastKind | "image"; name: string; resourceId?: string; sent: boolean };
 
 export type DramaReferenceImage = { resourceId: string; name: string };
-export type DramaSegmentReferencePatch = { referenceCastIds?: string[]; autoReferences?: boolean; referenceImages?: DramaReferenceImage[]; audioCastIds?: string[]; autoAudioReferences?: boolean };
+export type DramaSegmentReferencePatch = {
+    referenceCastIds?: string[];
+    autoReferences?: boolean;
+    referenceImages?: DramaReferenceImage[];
+    audioCastIds?: string[];
+    autoAudioReferences?: boolean;
+    mentionReference?: string;
+    prioritizeReference?: string;
+    expectedRevision?: number;
+    referencePrompt?: string;
+};
 
 /**
  * 生成本段视频时实际发送的内容，与提交同一函数计算。
@@ -470,8 +496,12 @@ export type DramaSegmentRequest = {
     referenceLimited?: boolean;
     header: string;
     warning?: string;
+    blockReason?: string;
     /** 提示词正文里不属于本段的“参考图N”；存在时服务端拒绝生成视频。 */
     unknownReferences?: string[];
+    referenceText?: Record<string, string>;
+    blockedReferences?: string[];
+    unnumberedReferences?: boolean;
     /** 自动或手动选择的角色音色；sent 的作为“参考音频N”随请求发送，否则 note 说明原因。 */
     audioReferences?: DramaSegmentAudioReference[];
     /** 视频模型声明的参考音频上限，0 或缺省表示不支持参考音频。 */
@@ -623,6 +653,67 @@ export function listDramas(params: { page: number; pageSize: number; q?: string;
     return http.get<DramaListPage>("/dramas", { params: compactApiParams(params), signal });
 }
 
+function arrayOrEmpty<T>(value: T[] | null | undefined): T[] {
+    return Array.isArray(value) ? value : [];
+}
+
+const EMPTY_SEGMENT_REQUEST: DramaSegmentRequest = {
+    operation: "",
+    seconds: 0,
+    maxVideoSeconds: 0,
+    aspectRatio: "",
+    generateAudio: false,
+    firstFramePending: false,
+    references: [],
+    referenceCapacity: 0,
+    modelMaxImages: 0,
+    header: "",
+};
+
+function normalizeDramaSegment(segment: DramaSegment): DramaSegment {
+    const request = segment.request || EMPTY_SEGMENT_REQUEST;
+    return {
+        ...segment,
+        shotIds: arrayOrEmpty(segment.shotIds),
+        request: { ...request, references: arrayOrEmpty(request.references) },
+    };
+}
+
+function normalizeDramaJobTask(task?: DramaJobTask): DramaJobTask | undefined {
+    if (!task) return task;
+    return { ...task, params: task.params || {}, resourceIds: arrayOrEmpty(task.resourceIds) };
+}
+
+function normalizeDramaJobDetail(detail: DramaJobDetail): DramaJobDetail {
+    return {
+        ...detail,
+        attempts: arrayOrEmpty(detail.attempts).map((attempt) => ({ ...attempt, task: normalizeDramaJobTask(attempt.task) })),
+    };
+}
+
+/** 历史短剧记录可能把 JSON 数组序列化为 null；制作台所有子面板都依赖数组可迭代。 */
+export function normalizeDramaSummary<T extends DramaSummary | DramaSummaryResponse>(summary: T): T {
+    return { ...summary, episodes: arrayOrEmpty(summary?.episodes), inbox: arrayOrEmpty(summary?.inbox), jobCounts: summary?.jobCounts || {} } as T;
+}
+
+/** 先补齐历史空数组，再按 v1.9 工作流协议校验并补全 workflow / nextAction。 */
+function readDramaSummary(raw: DramaSummaryResponse): DramaSummary {
+    return normalizeDramaWorkflowSummary(normalizeDramaSummary(raw));
+}
+
+export function normalizeDramaEpisodeDetail(detail: DramaEpisodeDetail): DramaEpisodeDetail {
+    return {
+        ...detail,
+        shots: arrayOrEmpty(detail?.shots),
+        segments: arrayOrEmpty(detail?.segments).map(normalizeDramaSegment),
+        chapters: arrayOrEmpty(detail?.chapters),
+        jobs: arrayOrEmpty(detail?.jobs),
+        scriptJob: detail?.scriptJob,
+        preparationJob: detail?.preparationJob,
+        dialogueCheck: detail?.dialogueCheck ? { ...detail.dialogueCheck, missing: arrayOrEmpty(detail.dialogueCheck.missing) } : detail?.dialogueCheck,
+    };
+}
+
 export function getDramaAssetSchemes() {
     return http.get<DramaAssetSchemeCatalog>("/dramas/asset-schemes");
 }
@@ -641,7 +732,7 @@ export function createDrama(input: CreateDramaInput) {
     for (const key of ["bibleSkill", "planSkill", "scriptSkill", "promptSkill"] as const) {
         if (!canUseSkills || Object.hasOwn(input.settings, key)) skillChoices[key] = canUseSkills ? (input.settings[key] ?? null) : null;
     }
-    return http.post<DramaSummaryResponse>("/dramas", { ...input, settings: { ...input.settings, ...skillChoices } }, { timeout: 120_000 }).then(normalizeDramaSummary);
+    return http.post<DramaSummaryResponse>("/dramas", { ...input, settings: { ...input.settings, ...skillChoices } }, { timeout: 120_000 }).then(readDramaSummary);
 }
 
 export function getDramaDraft(projectId: string, signal?: AbortSignal) {
@@ -650,7 +741,7 @@ export function getDramaDraft(projectId: string, signal?: AbortSignal) {
 
 /** 整体替换从未开工的草稿；start=true 时替换后直接开工。 */
 export function saveDramaDraft(projectId: string, input: CreateDramaInput) {
-    return http.put<DramaSummaryResponse>(`${base(projectId)}/draft`, withoutRestrictedSkillRefs(input), { timeout: 120_000 }).then(normalizeDramaSummary);
+    return http.put<DramaSummaryResponse>(`${base(projectId)}/draft`, withoutRestrictedSkillRefs(input), { timeout: 120_000 }).then(readDramaSummary);
 }
 
 export function deleteDrama(projectId: string) {
@@ -658,19 +749,19 @@ export function deleteDrama(projectId: string) {
 }
 
 export function getDrama(projectId: string, signal?: AbortSignal) {
-    return http.get<DramaSummaryResponse>(base(projectId), { signal }).then(normalizeDramaSummary);
+    return http.get<DramaSummaryResponse>(base(projectId), { signal }).then(readDramaSummary);
 }
 
 export function updateDramaSettings(projectId: string, input: { settings?: DramaSettings; budgetMicrocredits?: number; expectedRevision?: number }) {
-    return http.patch<DramaSummaryResponse>(`${base(projectId)}/settings`, withoutRestrictedSkillRefs(input)).then(normalizeDramaSummary);
+    return http.patch<DramaSummaryResponse>(`${base(projectId)}/settings`, withoutRestrictedSkillRefs(input)).then(readDramaSummary);
 }
 
 export function startDrama(projectId: string) {
-    return http.post<DramaSummaryResponse>(`${base(projectId)}/start`).then(normalizeDramaSummary);
+    return http.post<DramaSummaryResponse>(`${base(projectId)}/start`).then(readDramaSummary);
 }
 
 export function pauseDrama(projectId: string) {
-    return http.post<DramaSummaryResponse>(`${base(projectId)}/pause`).then(normalizeDramaSummary);
+    return http.post<DramaSummaryResponse>(`${base(projectId)}/pause`).then(readDramaSummary);
 }
 
 export function retryFailedDrama(projectId: string, scope: DramaRetryScope) {
@@ -679,11 +770,11 @@ export function retryFailedDrama(projectId: string, scope: DramaRetryScope) {
 }
 
 export function listDramaJobs(projectId: string, limit = 60, signal?: AbortSignal) {
-    return http.get<{ jobs: DramaJob[] }>(`${base(projectId)}/jobs`, { params: { limit }, signal });
+    return http.get<{ jobs: DramaJob[] }>(`${base(projectId)}/jobs`, { params: { limit }, signal }).then((result) => ({ ...result, jobs: arrayOrEmpty(result?.jobs) }));
 }
 
 export function getDramaJob(projectId: string, jobId: string, signal?: AbortSignal) {
-    return http.get<DramaJobDetail>(`${base(projectId)}/jobs/${encodeURIComponent(jobId)}`, { signal });
+    return http.get<DramaJobDetail>(`${base(projectId)}/jobs/${encodeURIComponent(jobId)}`, { signal }).then(normalizeDramaJobDetail);
 }
 
 export function cancelDramaJob(projectId: string, jobId: string) {
@@ -695,7 +786,7 @@ export function getDramaChapter(projectId: string, chapterId: string, signal?: A
 }
 
 export function getDramaEpisode(projectId: string, episodeId: string, signal?: AbortSignal) {
-    return http.get<DramaEpisodeDetail>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}`, { signal });
+    return http.get<DramaEpisodeDetail>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}`, { signal }).then(normalizeDramaEpisodeDetail);
 }
 
 export function updateDramaEpisode(projectId: string, episodeId: string, patch: { title?: string; sourceFormat?: DramaSourceFormat }) {
@@ -707,8 +798,8 @@ export function renameDramaEpisode(projectId: string, episodeId: string, title: 
 }
 
 /** 新增一集：原文直接成为新的一集，单集最多 1.2 万字。不传 anchorEpisodeId 时追加到末尾，传了插到那一集之前或之后，后续集号顺延。 */
-export function addDramaEpisode(projectId: string, input: { title: string; text: string; sourceFormat: DramaSourceFormat; anchorEpisodeId?: string; position?: "before" | "after" }) {
-    return http.post<DramaEpisodeDetail>(`${base(projectId)}/episodes`, input, { timeout: 60_000 });
+export function addDramaEpisode(projectId: string, input: { title: string; text: string; sourceFormat: DramaSourceFormat; passthrough?: boolean; anchorEpisodeId?: string; position?: "before" | "after" }) {
+    return http.post<DramaEpisodeDetail>(`${base(projectId)}/episodes`, input, { timeout: 60_000 }).then(normalizeDramaEpisodeDetail);
 }
 
 /**
@@ -735,7 +826,7 @@ export function updateDramaChapter(projectId: string, chapterId: string, patch: 
 }
 
 /** 在镜头前或后插入一个空镜头，归入同一剧情段。 */
-export function insertDramaShot(projectId: string, shotId: string, position: "before" | "after") {
+export function insertDramaShot(projectId: string, shotId: string, position: "before" | "after" | "segment_after") {
     return http.post<{ shot: DramaShot }>(`${base(projectId)}/shots/${encodeURIComponent(shotId)}/insert`, { position });
 }
 
@@ -743,13 +834,25 @@ export function deleteDramaShot(projectId: string, shotId: string) {
     return http.delete<{ deleted: boolean }>(`${base(projectId)}/shots/${encodeURIComponent(shotId)}`);
 }
 
+export function scheduleDramaShotDeletion(projectId: string, shotId: string) {
+    return http.delete<{ deleteAfter: string }>(`${base(projectId)}/shots/${encodeURIComponent(shotId)}?undo=1`);
+}
+
+export function undoDramaShotDeletion(projectId: string, shotId: string) {
+    return http.post(`${base(projectId)}/shots/${encodeURIComponent(shotId)}/undo-delete`);
+}
+
+export function insertFirstDramaShot(projectId: string, episodeId: string) {
+    return http.post<{ shot: DramaShot }>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}/shots`);
+}
+
 export function approveDramaEpisode(projectId: string, episodeId: string, input?: { useExistingPrompts: true; revision: number }) {
     const path = `${base(projectId)}/episodes/${encodeURIComponent(episodeId)}/approve`;
-    return input ? http.post<DramaEpisodeDetail>(path, input) : http.post<DramaEpisodeDetail>(path);
+    return (input ? http.post<DramaEpisodeDetail>(path, input) : http.post<DramaEpisodeDetail>(path)).then(normalizeDramaEpisodeDetail);
 }
 
 export function rescriptDramaEpisode(projectId: string, episodeId: string) {
-    return http.post<DramaEpisodeDetail>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}/rescript`);
+    return http.post<DramaEpisodeDetail>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}/rescript`).then(normalizeDramaEpisodeDetail);
 }
 
 export function rewriteDramaEpisode(projectId: string, episodeId: string, input: RewriteDramaEpisodeInput) {
@@ -768,8 +871,12 @@ export function writeDramaSegmentPrompts(projectId: string, episodeId: string, s
 }
 
 /** 保存整段视频提示词改写；传空串恢复为模型撰写的版本。 */
-export function updateDramaSegment(projectId: string, episodeId: string, index: number, videoPromptOverride: string) {
-    return http.patch<{ saved: boolean }>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}/segments/${index}`, { videoPromptOverride });
+export function updateDramaSegment(projectId: string, episodeId: string, index: number, videoPromptOverride: string, expectedRevision?: number) {
+    return http.patch<{ saved: boolean }>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}/segments/${index}`, { videoPromptOverride, expectedRevision });
+}
+
+export function updateDramaSegmentVideoModel(projectId: string, episodeId: string, index: number, videoModel: DramaModelChoice) {
+    return http.patch<{ saved: boolean }>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}/segments/${index}`, { videoModel });
 }
 
 /** 指定本段参考图（顺序即编号，空数组表示不发参考图）；传 null 恢复按镜头自动取。模型撰写的提示词会标记过期。 */
@@ -866,7 +973,7 @@ export function regenerateDramaCasts(projectId: string, kind: DramaCastKind, res
 
 /** 手动模式下放行生成：assets 只生成参考图，episodes 生成指定集的参考图与段视频，all 全部开始。 */
 export function releaseDramaMedia(projectId: string, target: "assets" | "episodes" | "all", episodeIds?: string[]) {
-    return http.post<DramaSummaryResponse>(`${base(projectId)}/media/release`, { target, ...(episodeIds ? { episodeIds } : {}) }).then(normalizeDramaSummary);
+    return http.post<DramaSummaryResponse>(`${base(projectId)}/media/release`, { target, ...(episodeIds ? { episodeIds } : {}) }).then(readDramaSummary);
 }
 
 // ===== 精修画布 =====

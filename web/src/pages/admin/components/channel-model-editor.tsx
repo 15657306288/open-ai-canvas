@@ -384,7 +384,7 @@ export function ChannelModelEditor({
                                             <Form.Item
                                                 name="channelLabel"
                                                 label="渠道展示名（二级目录）"
-                                                tooltip="默认跟随上游模型 ID；手动名称最多 80 字。"
+                                                tooltip="普通用户只会看到手动设置的展示名；留空或保持默认上游模型 ID 时显示线路编号。手动名称最多 80 字。"
                                                 rules={[
                                                     {
                                                         validator: async (_, value: string | undefined) => {
@@ -543,7 +543,18 @@ export function ChannelModelEditor({
                                             ))
                                         }
                                     />
-                                    {modelCapability === "audio" && <Alert type="info" title="音频模型无需额外配置引用与参数" description="调用协议和积分定价仍需在对应分组中配置。" />}
+                                    {configurationChanged && <Alert type="warning" showIcon title="能力或协议已变更" description="引用与参数已恢复为新协议默认值，旧规格条件已在切换能力时清除。价格与计费方式保留，请在保存前核对。" />}{" "}
+                                    {modelCapability === "audio" && (
+                                        <Alert
+                                            type="info"
+                                            title="音频参数由所选协议提供"
+                                            description={
+                                                modelProtocol === "doubao-streaming-tts"
+                                                    ? "豆包音频生成 1.0 支持纯文本、最多 3 段参考音频或 1 张参考图片；创作端提供音色、格式、采样率、语速、响度、音调、逐词字幕和显式/隐式水印。上游模型 ID 请填 seed-audio-1.0，计费选按秒。"
+                                                    : "请核对音频协议、上游模型 ID 与积分定价。"
+                                            }
+                                        />
+                                    )}
                                 </div>
                             ),
                         },

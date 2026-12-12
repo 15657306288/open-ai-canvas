@@ -93,6 +93,8 @@ async function run(scenario: string) {
         resolveResourceAccessURL: (url: string) => url,
         importResourceFromUrl: () => upload(),
         isResourceUrl: () => false,
+        resourceStorageKeyFromUrl: () => "",
+        saveVideoPoster: async () => undefined,
     }));
     mock.module("../../src/lib/image-utils", () => ({ readImageMeta: async () => ({ width: 1, height: 1, mimeType: "image/png" }) }));
     let capture: (url: string, options?: { signal?: AbortSignal }) => Promise<unknown> = async () => ({});

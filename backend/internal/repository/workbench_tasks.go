@@ -18,7 +18,7 @@ func (r *Repository) WorkbenchTasks(userID, kind string, activeOnly bool, cursor
 	}
 	query := r.db.Model(&model.Task{}).Where("user_id = ? AND workbench_kind = ?", userID, kind)
 	if activeOnly {
-		query = query.Where("status IN ?", []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning})
+		query = query.Where("status IN ?", []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning, model.TaskStatusReconciling})
 	}
 	if cursor != "" {
 		query = query.Where("id < ?", cursor)

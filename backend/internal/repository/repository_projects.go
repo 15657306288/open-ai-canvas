@@ -60,7 +60,7 @@ func (r *Repository) CreateProject(project *model.Project) error {
 
 func (r *Repository) UpdateProject(project *model.Project) error {
 	return r.db.Model(&model.Project{}).Where("id = ? AND user_id = ?", project.ID, project.UserID).Updates(map[string]any{
-		"name": project.Name, "type": project.Type, "aspect_ratio": project.AspectRatio, "source_type": project.SourceType,
+		"name": project.Name, "type": project.Type, "aspect_ratio": project.AspectRatio, "video_resolution": project.VideoResolution, "source_type": project.SourceType,
 		"description": project.Description, "cover_resource_id": project.CoverResourceID,
 		"style_preset_id": project.StylePresetID, "style_profile_json": project.StyleProfileJSON,
 		"default_image_model": project.DefaultImageModel, "default_video_model": project.DefaultVideoModel,

@@ -351,6 +351,48 @@ function configureModels(ambiguous: boolean, thinking?: TextThinkingConfig) {
     useConfigStore.setState({ config });
 }
 
+test("刷新后恢复已完成会话，连接事件生效并可继续发送", async () => {
+    const saved = chat("saved", makeRun("saved-run"));
+    const mounted = await mount(saved, [saved]);
+    try {
+        expect(subscriptions.at(-1)).toMatchObject({ id: "saved-run", after: 4 });
+        expect(composer.submitDisabled).toBe(false);
+        expect(mounted.host.textContent).not.toContain("正在连接并校准运行状态");
+        await act(async () => {
+            composer.onPromptChange("继续制作");
+        });
+        await act(async () => {
+            composer.onSubmit();
+            await settle();
+        });
+        expect(sent).toEqual(["saved-run"]);
+        expect(generated).toBe(0);
+    } finally {
+        await mounted.close();
+    }
+});
+
+test("刷新后恢复运行中的会话，继续处理新事件直至完成", async () => {
+    const saved = chat("saved-running", makeRun("active-run", "running"));
+    const mounted = await mount(saved, [saved]);
+    try {
+        const observation = subscriptions.at(-1)!;
+        expect(observation).toMatchObject({ id: "active-run", after: 4 });
+        await act(async () => {
+            observation.event({ eventId: "active-finished", runId: "active-run", seq: 5, type: "run_status", payload: { status: "completed", revision: 2 }, createdAt: saved.updatedAt });
+        });
+        expect(composer.running).toBe(false);
+        expect(composer.submitDisabled).toBe(false);
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 700));
+        });
+        await persist();
+        expect(local.find((item) => item.id === "saved-running")?.lastEventSeq).toBe(5);
+    } finally {
+        await mounted.close();
+    }
+});
+
 test("普通聊天和窗口聚焦跳过技能查询，输入技能快捷键才读取已装技能", async () => {
     const mounted = await mount(chat("local", null), []);
     try {
@@ -388,6 +430,9 @@ test("手机空缓存接续同画布桌面会话，审批被另一端处理后�
             observation.event({ eventId: "status", runId: "desktop", seq: 6, type: "run_status", payload: { status: "running", revision: 2 }, createdAt: waiting.updatedAt });
         });
         expect(conversationUI.approval).toBeNull();
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 700));
+        });
         await persist();
         expect(local.find((item) => item.id === "server")?.lastEventSeq).toBe(6);
         expect(generated).toBe(0);
@@ -694,8 +739,12 @@ test("同轮历史已追赶到新水位后，延迟的旧 SSE delta 不会再次
         expect(conversationUI.messages.find((item: any) => item.id === "live-answer")?.text).toBe("完整回答");
         await act(async () => {
             observation.event({ eventId: "new-seven", runId: "streaming", seq: 7, type: "assistant_delta", payload: { messageId: "live-answer", text: "新内容" }, createdAt: current.updatedAt });
+            await new Promise((resolve) => setTimeout(resolve, 300));
         });
         expect(conversationUI.messages.find((item: any) => item.id === "live-answer")?.text).toBe("完整回答新内容");
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 700));
+        });
         await persist();
         expect(local.find((item) => item.id === activeId)?.lastEventSeq).toBe(7);
         expect(generated).toBe(0);
@@ -908,6 +957,8 @@ test("思考期间快速切换模型只改变下一轮设置，当前订阅和�
         expect(observation.closed).toBe(false);
         await act(async () => {
             observation.event({ eventId: "thinking:5", runId: "thinking", seq: 5, type: "assistant_delta", payload: { messageId: "thinking-answer", text: "思考中的模型继续回答" }, createdAt: current.updatedAt });
+            // 线上面板把流式 delta 合并约 240ms 后再渲染（与上文「延迟的旧 SSE delta」用例相同的等待）。
+            await new Promise((resolve) => setTimeout(resolve, 300));
         });
         expect(conversationUI.messages.some((item: any) => item.text === "结果-thinking")).toBe(true);
         expect(conversationUI.messages.find((item: any) => item.id === "thinking-answer")?.text).toBe("思考中的模型继续回答");

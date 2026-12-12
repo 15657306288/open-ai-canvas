@@ -1,5 +1,7 @@
-import type { CreationConversation, CreationMessage } from "@/pages/create/creation-types";
+import type { CreationConversation, CreationMessage } from "@/components/creation-shared/creation-types";
 import type { HistoryDetail } from "./api/creation-history";
+
+export class HistoryMediaUnavailableError extends Error {}
 
 const messageFields =
     "id role mode content reasoning createdAt status model resultStorageKeys error generationErrorCode generationOperation attachments references settings taskIds clientOperationId retryOf attemptGroupId generationStage generationEffectKeys errorKind mediaRecoverable syncInterrupted".split(

@@ -31,6 +31,9 @@ func isEcommerceLayoutRole(role string) bool {
 }
 
 func ecommerceUsesVisualReference(draft EcommerceDraft) bool {
+	if ecommerceFreeDetail(draft) {
+		return false
+	}
 	return (draft.ReferenceMode == "detail" || draft.ReferenceMode == "style" || draft.ReferenceMode == "layout") && len(ecommerceLayoutSources(draft)) > 0
 }
 
@@ -59,31 +62,21 @@ func ecommerceLayoutSources(draft EcommerceDraft) []EcommerceReference {
 
 func (s *Service) validateEcommerceReferenceDraft(userID string, draft *EcommerceDraft, hasPlan bool) error {
 	switch draft.ReferenceMode {
-	case "", "product", "style", "detail", "layout":
+	case "", "product", "style", "detail":
 	default:
 		return BadAuthRequest("参考模式无效，请重新选择")
 	}
-	if draft.DetailScreenCount != nil {
-		count := *draft.DetailScreenCount
-		if count < 0 || count > 20 {
-			return BadAuthRequest("长图出图张数须在 0 到 20 之间")
-		}
-	}
-	active := draft.ReferenceMode == "style" || draft.ReferenceMode == "detail" || draft.ReferenceMode == "layout"
+	active := draft.ReferenceMode == "style" || draft.ReferenceMode == "detail"
 	separated := draft.LayoutReferences != nil
 	found := false
 	sourceRole := ""
 	hasPrimary := false
-	productIDs := make(map[string]bool, len(draft.References))
 	for _, reference := range draft.References {
 		if reference.Width < 0 || reference.Height < 0 {
 			return BadAuthRequest("参考图片尺寸无效")
 		}
 		if separated && isEcommerceLayoutRole(reference.Role) {
 			return BadAuthRequest("风格与竞品图片须放入独立借鉴图片列表")
-		}
-		if reference.ResourceID != "" {
-			productIDs[reference.ResourceID] = true
 		}
 		hasPrimary = hasPrimary || reference.Role == "primary"
 		if reference.ResourceID == draft.LayoutReferenceID {
@@ -103,17 +96,6 @@ func (s *Service) validateEcommerceReferenceDraft(userID string, draft *Ecommerc
 		if reference.ResourceID == draft.LayoutReferenceID {
 			found = true
 			sourceRole = reference.Role
-		}
-	}
-	if draft.ReferenceMode == "layout" {
-		sources := ecommerceLayoutSources(*draft)
-		if len(sources) > 10 {
-			return BadAuthRequest("最多可上传 10 张参考图")
-		}
-		for _, source := range sources {
-			if productIDs[source.ResourceID] {
-				return BadAuthRequest("商品图与参考图不能使用同一张图片")
-			}
 		}
 	}
 	if draft.LayoutReferenceID != "" && !found {
@@ -150,22 +132,19 @@ func (s *Service) validateEcommerceReferencePlan(userID string, draft EcommerceD
 func alignEcommerceDetailBoundaries(plan *model.EcommercePlan) {
 	for i, image := range plan.Images {
 		screen := image.ReferenceScreen
-		if screen == nil {
-			continue
-		}
-		if i == 0 || plan.Images[i-1].ReferenceScreen == nil || plan.Images[i-1].ReferenceScreen.SourceResourceID != screen.SourceResourceID {
+		if i == 0 || plan.Images[i-1].ReferenceScreen.SourceResourceID != screen.SourceResourceID {
 			screen.Top = 0
 		} else {
 			screen.Top = plan.Images[i-1].ReferenceScreen.Bottom
 		}
-		if i == len(plan.Images)-1 || plan.Images[i+1].ReferenceScreen == nil || plan.Images[i+1].ReferenceScreen.SourceResourceID != screen.SourceResourceID {
+		if i == len(plan.Images)-1 || plan.Images[i+1].ReferenceScreen.SourceResourceID != screen.SourceResourceID {
 			screen.Bottom = 1
 		}
 	}
 }
 
 func (s *Service) validateEcommerceReferencePlanPrefix(userID string, draft EcommerceDraft, plan *model.EcommercePlan, partial bool) error {
-	active := draft.ReferenceMode == "style" || draft.ReferenceMode == "detail" || draft.ReferenceMode == "layout"
+	active := !ecommerceFreeDetail(draft) && (draft.ReferenceMode == "style" || draft.ReferenceMode == "detail")
 	if len(plan.ReferenceSummary) > 32000 {
 		return BadAuthRequest("参考图分析摘要过长")
 	}
@@ -173,9 +152,6 @@ func (s *Service) validateEcommerceReferencePlanPrefix(userID string, draft Ecom
 		return BadAuthRequest("参考方案缺少借鉴图片分析摘要，请重新策划")
 	}
 	sources := ecommerceLayoutSources(draft)
-	if draft.ReferenceMode == "layout" && len(sources) > 10 {
-		return BadAuthRequest("最多可上传 10 张参考图")
-	}
 	references := make(map[string]int, len(sources))
 	for index, reference := range sources {
 		if _, duplicate := references[reference.ResourceID]; duplicate {
@@ -222,7 +198,7 @@ func (s *Service) validateEcommerceReferencePlanPrefix(userID string, draft Ecom
 			default:
 				return BadAuthRequest(fmt.Sprintf("第 %d 屏的商品出镜方式无效，请重新策划", index+1))
 			}
-			if len(screen.BottomJoin) > 1200 || (draft.DetailScreenCount != nil && index < len(plan.Images)-1 && strings.TrimSpace(screen.BottomJoin) == "") {
+			if draft.DetailScreenCount != nil && (len(screen.BottomJoin) > 1200 || (index < len(plan.Images)-1 && strings.TrimSpace(screen.BottomJoin) == "")) {
 				return BadAuthRequest(fmt.Sprintf("第 %d 屏缺少有效的下边缘衔接方案，请重新策划", index+1))
 			}
 			if position != groupIndex {

@@ -67,6 +67,8 @@ type Policy struct {
 	// 画布对话仍可导航和读取工作区，但不会携带无效的页面控件工具 schema。
 	RequiresWorkspacePageContext bool
 	RequiresWorkspaceAdmin       bool
+	// RequiresWebSearch 只在服务端配置了联网搜索服务时暴露。
+	RequiresWebSearch bool
 	// AlwaysApprove 让写入在 auto 模式下也先审批：写入会改变画布以外的业务对象（如短剧版本）。
 	AlwaysApprove bool
 	// OutsideTransaction performs storage IO before the checkpoint transaction.
@@ -90,6 +92,8 @@ type Scope struct {
 	WorkspaceAdmin       bool
 	// Memory 表示本轮长期记忆处于开启状态（自动生效或需确认），由服务端建 run 时冻结。
 	Memory bool
+	// WebSearch 表示服务端已配置联网搜索服务。
+	WebSearch bool
 }
 
 func (p Policy) Allowed(scope Scope) bool {
@@ -97,6 +101,7 @@ func (p Policy) Allowed(scope Scope) bool {
 		(!p.RequiresCanvas || scope.Canvas) &&
 		(!p.RequiresSkills || scope.Skills) &&
 		(!p.RequiresMemory || scope.Memory) &&
+		(!p.RequiresWebSearch || scope.WebSearch) &&
 		(!p.RequiresDrama || scope.Drama) &&
 		(!p.RequiresDramaPageContext || scope.DramaPageContext) &&
 		p.workspaceAllowed(scope) &&
@@ -144,6 +149,7 @@ const (
 	SkillReadFile          = "skill_read_file"
 	SkillSearch            = "skill_search"
 	SkillMarketSearch      = "skill_market_search"
+	WebSearch              = "web_search"
 	SkillRecommend         = "skill_recommend"
 	TaskGet                = "task_get"
 	CanvasInspectImage     = "canvas_inspect_image"
@@ -224,6 +230,7 @@ func policies() []Policy {
 		{Name: SkillReadFile, Kind: KindRead, Cacheable: true, CacheScope: CacheSkillVersion, OffsetDefaults: offsets, RequiresSkills: true, OutsideTransaction: true},
 		{Name: SkillSearch, Kind: KindRead, RequiresSkills: true, OutsideTransaction: true},
 		{Name: SkillMarketSearch, Kind: KindRead, OutsideTransaction: true},
+		{Name: WebSearch, Kind: KindRead, RequiresWebSearch: true, OutsideTransaction: true},
 		{Name: SkillRecommend, Kind: KindControl},
 		{Name: TaskGet, Kind: KindRead},
 		{Name: CanvasInspectImage, Kind: KindPrepare, Vision: true, RequiresCanvas: true},

@@ -309,7 +309,7 @@
   },
   {
     "function": {
-      "description": "把 skill_market_search 返回的技能推荐给用户安装；界面显示安装卡片由用户决定，每轮一次。",
+      "description": "仅推荐本轮 skill_market_search 候选；用户决定安装，每轮一次。",
       "name": "skill_recommend",
       "parameters": {
         "additionalProperties": false,

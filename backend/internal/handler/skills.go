@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
@@ -16,6 +17,60 @@ import (
 
 func RegisterSkillRoutes(r *gin.RouterGroup, svc *service.Service) {
 	admin := r.Group("", requireSkillAdministration(svc))
+	r.GET("/public/skills/covers/:id", func(c *gin.Context) {
+		delivery, err := svc.PrepareSkillCoverDelivery(c.Param("id"), resourceAccessOptions(c), c.GetHeader("Range"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		serveResourceDelivery(c, delivery, "public, no-cache", "")
+	})
+	admin.POST("/admin/skills/:id/visual/cover", func(c *gin.Context) {
+		actor, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		policy, available := loadRuntimePolicy(c, svc)
+		if !available || !enforceRateLimit(c, "admin-skill-cover-upload:"+actor.ID, policy.Request.ResourceUploadPerMinute, time.Minute) {
+			return
+		}
+		maxBytes, _ := service.AppearanceAssetMaxBytes(service.AppearanceAssetSkillCover)
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes+(1<<20))
+		file, err := c.FormFile("file")
+		if c.Request.MultipartForm != nil {
+			defer c.Request.MultipartForm.RemoveAll()
+		}
+		if err != nil {
+			failService(c, service.BadAuthRequest("请选择 PNG、JPG 或 WebP 图片"))
+			return
+		}
+		item, err := svc.UploadSkillCover(actor, c.Param("id"), file)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"skill": item})
+	})
+	admin.PATCH("/admin/skills/:id/visual", func(c *gin.Context) {
+		actor, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<10)
+		var req service.SkillVisualUpdate
+		if err := c.ShouldBindJSON(&req); err != nil {
+			failService(c, service.BadAuthRequest("技能展示配置格式无效"))
+			return
+		}
+		item, err := svc.UpdateSkillVisual(actor, c.Param("id"), req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"skill": item})
+	})
 	r = r.Group("", requireSkillAccess(svc))
 	registerSkillCurationRoutes(r, admin, svc)
 	admin.POST("/skills/install", func(c *gin.Context) {
@@ -45,13 +100,33 @@ func RegisterSkillRoutes(r *gin.RouterGroup, svc *service.Service) {
 			}
 		}
 		skill, err := svc.InstallSkillUpload(user.ID, sourceType, file, service.SkillInstallRequest{
-			Name: c.PostForm("name"), Description: c.PostForm("description"), Tag: c.PostForm("tag"), IsPrivate: isPrivate,
+			Name: c.PostForm("name"), Description: c.PostForm("description"), Tag: c.PostForm("tag"), PlatformRootID: c.PostForm("platformRootId"), IsPrivate: isPrivate,
 		})
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, gin.H{"skill": skill})
+	})
+
+	admin.POST("/skills/discover/github", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
+		var req service.SkillGitHubDiscoverRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			failService(c, service.BadAuthRequest("GitHub 技能数据格式无效"))
+			return
+		}
+		result, err := svc.DiscoverGitHubSkills(c.Request.Context(), user.ID, req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
 	})
 
 	admin.POST("/skills/install/github", func(c *gin.Context) {

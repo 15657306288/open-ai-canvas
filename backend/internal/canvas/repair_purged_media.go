@@ -244,7 +244,7 @@ func sanitizePurgedCanvasValue(value any, parentKey, path string, stale map[canv
 				continue
 			}
 			if text, ok := child.(string); ok {
-				if id := canvasResourceIDForField(key, text); id != "" {
+				if id := assets.ResourceIDForDocumentField(key, text); id != "" {
 					if _, remove := stale[canvasResourceReferenceKey{path: childPath, id: id}]; remove {
 						continue
 					}
@@ -267,7 +267,7 @@ func sanitizePurgedCanvasValue(value any, parentKey, path string, stale map[canv
 				continue
 			}
 			if text, ok := child.(string); ok {
-				if id := canvasResourceIDForField(parentKey, text); id != "" {
+				if id := assets.ResourceIDForDocumentField(parentKey, text); id != "" {
 					if _, remove := stale[canvasResourceReferenceKey{path: childPath, id: id}]; remove {
 						continue
 					}
@@ -378,17 +378,6 @@ func canvasValueHasPurgedReference(value any, prefix string, stale map[canvasRes
 		}
 	}
 	return false
-}
-
-func canvasResourceIDForField(field, value string) string {
-	switch field {
-	case "storageKey", "content", "previewContent", "drawingPreviewStorageKey", "drawingPreviewUrl", "url", "dataUrl", "coverUrl", "imageUrl", "videoUrl", "audioUrl", "referenceUrl", "referenceUrls", "artifactRef", "providerArtifactRef":
-		return assets.ResourceID(value)
-	case "resourceId", "resourceIds", "sampleResourceId", "referenceResourceId", "referenceResourceIds":
-		return assets.ValidID(value)
-	default:
-		return ""
-	}
 }
 
 func joinCanvasReferencePath(parent, child string) string {

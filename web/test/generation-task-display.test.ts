@@ -23,13 +23,15 @@ describe("作品保存阶段", () => {
     });
     test("恢复中不显示虚假生成进度", () => {
         expect(generationTaskStatusLabel({ status: "running", mediaStage: "upload" })).toBe("保存中");
+        expect(generationTaskStageLabel({ status: "running", mediaStage: "download", stage: "作品已生成，正在保存" })).toBe("已生成，正在下载作品");
+        expect(generationTaskStageLabel({ status: "running", mediaStage: "upload", stage: "作品已生成，正在保存" })).toBe("已生成，正在上传作品");
         expect(generationTaskShowsProgress({ status: "running", mediaStage: "upload" })).toBe(false);
         expect(generationTaskStatusLabel({ status: "failed", mediaStage: "download" })).toBe("保存未完成");
     });
     test("状态标签与阶段说明不再重复同一句“作品已生成，正在保存”", () => {
         const saving = { status: "running" as const, stage: "作品已生成，正在保存", mediaStage: "upload" as const };
         expect(generationTaskStatusLabel(saving)).toBe("保存中");
-        expect(generationTaskStageLabel(saving)).toBe("已生成，正在存入素材库");
+        expect(generationTaskStageLabel(saving)).toBe("已生成，正在上传作品");
         expect(generationTaskStageLabel({ ...saving, status: "failed" })).toBe("作品已生成，保存未完成");
     });
     test("保存失败后的自动重试与等待保存不能显示成正常保存", () => {

@@ -44,21 +44,3 @@ export function preloadableLazy<P extends object>(factory: () => Promise<{ defau
     }
     return Object.assign(PreloadableEntry, { preload: () => load(false) });
 }
-
-/** 浏览器空闲时逐个预取，避免一次并发大量请求拖慢当前页面；失败的页面在真正打开时再按需加载。 */
-export function preloadWhenIdle(loaders: Array<() => Promise<unknown>>) {
-    if (typeof window === "undefined") return;
-    const queue = [...loaders];
-    const idle = (callback: () => void) => {
-        if ("requestIdleCallback" in window) window.requestIdleCallback(callback, { timeout: 2000 });
-        else globalThis.setTimeout(callback, 50);
-    };
-    const next = () => {
-        const load = queue.shift();
-        if (!load) return;
-        void load()
-            .catch(() => undefined)
-            .finally(() => idle(next));
-    };
-    idle(next);
-}

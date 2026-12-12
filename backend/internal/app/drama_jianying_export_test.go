@@ -72,7 +72,7 @@ func jianyingExportFixture(t *testing.T) (*Service, *gorm.DB) {
 
 func TestDramaJianyingPreviewAndStreamMatchReviewedMedia(t *testing.T) {
 	svc, _ := jianyingExportFixture(t)
-	req := DramaJianyingDraftRequest{DraftRoot: `C:/Users/导演/Drafts`, Captions: true}
+	req := DramaJianyingDraftRequest{DraftRoot: `C:/Users/example-user/Drafts`, Captions: true}
 	preview, err := svc.PreviewDramaJianyingDraft("owner", "project", "episode", req)
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +80,7 @@ func TestDramaJianyingPreviewAndStreamMatchReviewedMedia(t *testing.T) {
 	if preview.TotalSegments != 4 || preview.AvailableSegments != 3 || preview.MissingSegments != 1 || preview.StaleSegments != 1 || preview.DurationMs != 12000 || preview.MediaBytes != 21 || preview.CaptionCount != 4 {
 		t.Fatalf("preview: %+v", preview)
 	}
-	if preview.DraftRoot != `C:\Users\导演\Drafts` || !preview.Segments[3].DurationEstimated || len(preview.Warnings) != 4 {
+	if preview.DraftRoot != `C:\Users\example-user\Drafts` || !preview.Segments[3].DurationEstimated || len(preview.Warnings) != 4 {
 		t.Fatalf("preview missing warnings: %+v", preview)
 	}
 	req.Revision = preview.Revision

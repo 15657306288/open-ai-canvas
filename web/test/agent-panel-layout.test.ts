@@ -78,7 +78,7 @@ describe("Agent submission sync preflight contract", () => {
         expect(source).toContain('composerSubmitMode === "send"\n            ? (otherAgentRunning && !pendingNow?.request)');
         expect(source).toContain("submitDisabled={composerSubmitDisabled}");
         expect(source).toContain("重新读取记录");
-        expect(source).toContain("requestSent = true;\n            const result = submission.parentRunId ? await sendAgentMessage");
+        expect(source).toMatch(/requestSent = true;\s+const result = submission\.parentRunId \? await sendAgentMessage/);
         expect(source).toContain("agentSubmissionErrorTitle(cause, accepted, requestSent)");
     });
 
@@ -87,9 +87,10 @@ describe("Agent submission sync preflight contract", () => {
         expect(agentSubmissionErrorTitle(new TypeError("network failed"), false, true)).toBe("未收到服务端确认；重试将核对原请求，不重复创建");
     });
 
-    it("syncs project assets without syncing any canvas", () => {
+    it("scopes project asset synchronization to its active canvas", () => {
         const source = readFileSync(resolve(import.meta.dir, "../src/services/project-asset-sync.ts"), "utf8");
-        expect(source).toContain("await saveRemoteUserDataNow([]);");
+        expect(source).toContain("await saveRemoteUserDataNow(options.canvasId);");
+        expect(source).toContain("await saveRemoteUserDataNow(canvasId);");
         expect(source).not.toContain("await saveRemoteUserDataNow();");
     });
 });

@@ -1,3 +1,4 @@
+import { useNativeDropState } from "@/hooks/use-native-drop-state";
 import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ClipboardEvent, DragEvent, KeyboardEvent, TextareaHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
@@ -64,7 +65,7 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "onChange" | "onS
     references: CanvasResourceReference[];
     /** 页面外部入口（如参考图货架）按当前光标/选区插入文本。 */
     actionsRef?: { current: CanvasResourceMentionTextareaActions | null };
-    onSelectReference?: (reference: CanvasResourceReference) => CanvasResourceReference | undefined;
+    onSelectReference?: (reference: CanvasResourceReference, isCurrent?: () => boolean) => CanvasResourceReference | undefined | Promise<CanvasResourceReference | undefined>;
     onChange: (value: string) => boolean | void;
     /** modifier：本次是 ⌘/Ctrl+Enter 触发（调用方可据此区分主次动作，例如 Agent 运行中的排队与插话）。 */
     onSubmit?: (event: { modifier: boolean }) => void;
@@ -77,7 +78,8 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "onChange" | "onS
     activeDropReferenceId?: string | null;
     onReferenceFilesDrop?: (reference: CanvasResourceReference, files: File[]) => void;
     autoLinkEnabled?: boolean;
-    mentionMenuLabels?: { connected?: string; search?: string };
+    mentionMenuLabels?: { connected?: string; unconnected?: string; search?: string };
+    showUnconnectedReferences?: boolean;
 };
 
 // 回车提交语义由调用方决定：false 只在 ⌘/Ctrl+Enter 提交，"both" 两种都提交；Shift+Enter 始终换行。
@@ -109,6 +111,7 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         onReferenceFilesDrop,
         autoLinkEnabled = false,
         mentionMenuLabels,
+        showUnconnectedReferences = false,
         actionsRef,
         ...props
     },
@@ -122,6 +125,17 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
     const editorRef = useRef<HTMLDivElement | null>(null);
     const readOnly = Boolean(props.disabled || props.readOnly);
+    const selectionPendingRef = useRef<number | null>(null);
+    const mentionSessionRef = useRef(0);
+    const latestEditorStateRef = useRef({ value, readOnly });
+    latestEditorStateRef.current = { value, readOnly };
+    useEffect(
+        () => () => {
+            mentionSessionRef.current += 1;
+            latestEditorStateRef.current = { value: "", readOnly: true };
+        },
+        [],
+    );
     const composingRef = useRef(false);
     const compositionBaseRef = useRef("");
     const [compositionValue, setCompositionValue] = useState<string | null>(null);
@@ -130,16 +144,20 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
     const pendingSelectionRef = useRef<number | null>(null);
     const pendingScrollTopRef = useRef<number | null>(null);
     const lastRenderedValueRef = useRef("");
-    const [mention, setMention] = useState<MentionState | null>(null);
+    const [mention, setMentionState] = useState<MentionState | null>(null);
+    const setMention = (next: MentionState | null) => {
+        mentionSessionRef.current += 1;
+        setMentionState(next);
+    };
     const mentionKeyboardRef = useRef<MentionMenuKeyboard | null>(null);
     const [autoLinkCursor, setAutoLinkCursor] = useState<number | null>(null);
     const autoLinkSuggestionRef = useRef<HTMLButtonElement | null>(null);
     const [autoLinkPosition, setAutoLinkPosition] = useState<{ left: number; top: number } | null>(null);
-    const [nativeDropReferenceId, setNativeDropReferenceId] = useState<string | null>(null);
+    const [nativeDropReferenceId, setNativeDropReferenceId] = useNativeDropState<string | null>(undefined, null);
     const [previewReference, setPreviewReference] = useState<CanvasResourceReference | null>(null);
-    const canvasReferences = useResolvedCanvasResourceReferences(references);
+    const canvasReferences = useResolvedCanvasResourceReferences(references, { resolvePreviews: highlightLabels });
     const rawAssetReferences = useMemo(() => (includeAssetLibrary ? buildAssetMentionReferences(assets) : []), [assets, includeAssetLibrary]);
-    const assetReferences = useResolvedCanvasResourceReferences(rawAssetReferences);
+    const assetReferences = useResolvedCanvasResourceReferences(rawAssetReferences, { resolvePreviews: highlightLabels });
     const activeCanvasReferences = useMemo(() => canvasReferences.filter((item) => item.active), [canvasReferences]);
     // 工具标签只能经九宫格等面板入口插入，@ 引用菜单不再重复展示。
     const mentionCanvasReferences = useMemo(() => canvasReferences.filter((item) => item.kind !== "tool"), [canvasReferences]);
@@ -153,9 +171,15 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
     );
     const activeReferences = useMemo(() => {
         if (!highlightLabels) return [];
-        return [...activeCanvasReferences, ...assetReferences.filter((item) => value.includes(canvasResourceMentionToken(item)))];
+        // The canvas can contain hundreds of references, but the draft usually
+        // mentions only a few. Keep the picker list intact and give the rich
+        // editor only the tokens it actually needs to render on each keystroke.
+        return [
+            ...activeCanvasReferences.filter((item) => value.includes(canvasResourceMentionToken(item)) || value.includes(`@${item.label}`) || (item.nodeId && !item.assetId && value.includes(`@[node:${item.nodeId}]`))),
+            ...assetReferences.filter((item) => value.includes(canvasResourceMentionToken(item))),
+        ];
     }, [activeCanvasReferences, assetReferences, highlightLabels, value]);
-    const useRichEditor = Boolean(activeReferences.length);
+    const useRichEditor = Boolean((highlightLabels && activeCanvasReferences.length) || activeReferences.length);
     const showRichPlaceholder = useRichEditor && compositionValue === null && splitMentionText(value, activeReferences).every((part) => part.type === "mention" || !part.text.trim());
     useLayoutEffect(() => {
         const container = containerRef.current;
@@ -201,7 +225,6 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
             const staleParts = staleEditableMentionParts(editor, value, activeReferences, selection && selection.start === selection.end ? selection.start : null);
             if (staleParts) redrawEditableParts(editor, staleParts, selection);
             else syncInlineMentionPreviews(editor, activeReferences);
-            if (staleParts) reportContentSize(editor);
             return;
         }
         const currentSelection = isFocused ? (getEditableSelection(editor)?.start ?? null) : null;
@@ -211,10 +234,13 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         lastRenderedValueRef.current = value;
         if (isFocused && selection !== null) setEditableSelection(editor, selection);
         pendingSelectionRef.current = null;
-        reportContentSize(editor);
         if (scrollTop !== null) editor.scrollTop = scrollTop;
         pendingScrollTopRef.current = null;
-    }, [activeReferences, reportContentSize, useRichEditor, value]);
+    }, [activeReferences, useRichEditor, value]);
+
+    useLayoutEffect(() => {
+        reportContentSize(useRichEditor ? editorRef.current : textareaRef.current);
+    }, [reportContentSize, style?.fontSize, style?.lineHeight, useRichEditor, value, activeReferences]);
 
     useLayoutEffect(() => {
         const editor = textareaRef.current,
@@ -269,7 +295,6 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         const element = useRichEditor ? editorRef.current : textareaRef.current;
         const container = containerRef.current;
         if (!element || !container || !onContentSizeChange) return;
-        reportContentSize(element);
         let width = container.clientWidth;
         const observer = new ResizeObserver(() => {
             const nextWidth = container.clientWidth;
@@ -279,7 +304,7 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         });
         observer.observe(container);
         return () => observer.disconnect();
-    }, [onContentSizeChange, reportContentSize, style?.fontSize, style?.lineHeight, useRichEditor, value]);
+    }, [onContentSizeChange, reportContentSize, useRichEditor]);
 
     const focusEditor = (selectionStart?: number) => {
         requestAnimationFrame(() => {
@@ -374,9 +399,20 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         if (!isSameMention) setMention(nextMention);
     };
 
-    const insertReference = (reference: CanvasResourceReference) => {
-        if (readOnly || !mention) return;
-        const selected = onSelectReference ? onSelectReference(reference) : reference;
+    const insertReference = async (reference: CanvasResourceReference) => {
+        const session = mentionSessionRef.current;
+        if (readOnly || !mention || selectionPendingRef.current === session) return;
+        const isCurrent = () => mentionSessionRef.current === session && !latestEditorStateRef.current.readOnly && latestEditorStateRef.current.value === value;
+        let selected: CanvasResourceReference | undefined;
+        selectionPendingRef.current = session;
+        try {
+            const result = onSelectReference ? onSelectReference(reference, isCurrent) : reference;
+            selected = result instanceof Promise ? await result : result;
+        } finally {
+            if (selectionPendingRef.current === session) selectionPendingRef.current = null;
+        }
+        // 关闭、重开或切换引用位置都会结束旧菜单会话，旧请求不能写回或抢回焦点。
+        if (!isCurrent()) return;
         if (!selected) return;
         if (mention.fromShelf) {
             const result = insertPromptReferenceAtSelection(value, mention, canvasResourceMentionToken(selected));
@@ -444,8 +480,8 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         if (!editor) return;
         repairEditableMentionBoundaries(editor);
         const next = serializeEditableValue(editor);
-        const cursor = getEditableSelection(editor)?.start ?? next.length;
         const selection = getEditableSelection(editor);
+        const cursor = selection?.start ?? next.length;
         if (selection) lastSelectionRef.current = { value: next, start: selection.start, end: selection.end };
         if (onChange(next) === false) {
             renderEditableContent(editor, value, activeReferences);
@@ -456,7 +492,6 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         pendingSelectionRef.current = cursor;
         lastRenderedValueRef.current = next;
         syncMention(next, cursor);
-        reportContentSize(editor);
     };
 
     const syncEditableMentionFromSelection = () => {
@@ -495,13 +530,16 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
                 key={mention.start}
                 anchor={menuAnchor}
                 connectedReferences={activeMentionCanvasReferences}
+                unconnectedReferences={showUnconnectedReferences && onSelectReference ? mentionCanvasReferences.filter((item) => !item.active) : undefined}
                 assetReferences={assetReferences}
                 filteredReferences={filteredReferences}
                 query={mention.query}
                 cursorOffset={mention.end}
                 preferredWidth={mentionMenuWidth}
                 keyboardRef={mentionKeyboardRef}
-                onQueryChange={(query) => setMention((current) => (current ? { ...current, query } : current))}
+                onQueryChange={(query) => {
+                    if (mention) setMention({ ...mention, query });
+                }}
                 onClose={closeMention}
                 onSelect={insertReference}
                 labels={mentionMenuLabels}
@@ -524,12 +562,12 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
                     suppressContentEditableWarning
                     spellCheck={props.spellCheck}
                     tabIndex={props.tabIndex}
-                    className={`${className || ""} relative z-10 cursor-text select-text whitespace-pre-wrap break-words after:pointer-events-none after:select-none after:opacity-40 after:content-[attr(data-placeholder)]`}
+                    className={`${className || ""} canvas-resource-mention-editor relative z-10 cursor-text select-text whitespace-pre-wrap break-words after:pointer-events-none after:select-none after:opacity-40 after:content-[attr(data-placeholder)]`}
                     style={{
                         ...mergedStyle,
                         color: style?.color || theme.node.text,
                         height: "100%",
-                        minHeight: 0,
+                        minHeight: props.rows ? `${props.rows}lh` : 0,
                         maxHeight: "100%",
                         overflowY: "auto",
                         overflowX: "hidden",
@@ -710,7 +748,6 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
                         return;
                     }
                     syncMention(next, event.target.selectionStart);
-                    reportContentSize(event.currentTarget);
                 }}
                 onCompositionStart={(event) => {
                     composingRef.current = true;

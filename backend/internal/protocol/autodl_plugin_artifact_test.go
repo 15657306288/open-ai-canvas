@@ -41,7 +41,7 @@ func TestAutoDLPluginArtifact(t *testing.T) {
 		t.Fatal("AutoDL provider must request public reference media URLs")
 	}
 
-	create, err := adapter.BuildCreate(context.Background(), RequestContext{BaseURL: "https://autodl.art", Request: GenerationRequest{
+	create, err := adapter.BuildCreate(context.Background(), RequestContext{BaseURL: "https://autodl-art.relay.example.invalid", Request: GenerationRequest{
 		Model: "minimax_h3_lightx2v_no_pic", Prompt: "a cinematic test", Duration: 3, Resolution: "768P竖", Images: []MediaReference{{URL: "https://cdn.example/reference.png"}},
 	}})
 	if err != nil {
@@ -61,7 +61,7 @@ func TestAutoDLPluginArtifact(t *testing.T) {
 		t.Fatalf("no_pic workflow must not send first_frame: %#v", body)
 	}
 
-	createV5, err := adapter.BuildCreate(context.Background(), RequestContext{BaseURL: "https://autodl.art", Request: GenerationRequest{
+	createV5, err := adapter.BuildCreate(context.Background(), RequestContext{BaseURL: "https://autodl-art.relay.example.invalid", Request: GenerationRequest{
 		Model: "minimax_h3_lightx2v_v5_15s", Prompt: "a cinematic test", Duration: 15, Resolution: "768p竖", Images: []MediaReference{{URL: "https://cdn.example/ref0.png"}, {URL: "https://cdn.example/ref1.png"}},
 	}})
 	if err != nil {
@@ -75,7 +75,7 @@ func TestAutoDLPluginArtifact(t *testing.T) {
 		t.Fatalf("v5 workflow must not send first_frame: %#v", bodyV5)
 	}
 
-	createLightX2V, err := adapter.BuildCreate(context.Background(), RequestContext{BaseURL: "https://autodl.art", Request: GenerationRequest{
+	createLightX2V, err := adapter.BuildCreate(context.Background(), RequestContext{BaseURL: "https://autodl-art.relay.example.invalid", Request: GenerationRequest{
 		Model: "minimax_h3_lightx2v", Prompt: "a cinematic test", Duration: 5, Resolution: "768p竖", Images: []MediaReference{{URL: "https://cdn.example/first.png"}, {URL: "https://cdn.example/last.png"}},
 	}})
 	if err != nil {
@@ -89,7 +89,7 @@ func TestAutoDLPluginArtifact(t *testing.T) {
 		t.Fatalf("lightx2v must not send ref_image_0: %#v", bodyLightX2V)
 	}
 
-	createImageAudio, err := adapter.BuildCreate(context.Background(), RequestContext{BaseURL: "https://autodl.art", Request: GenerationRequest{
+	createImageAudio, err := adapter.BuildCreate(context.Background(), RequestContext{BaseURL: "https://autodl-art.relay.example.invalid", Request: GenerationRequest{
 		Model: "minimax_h3_image_audio_to_video", Prompt: "should be omitted", Duration: 5, Resolution: "768p横",
 		Images: []MediaReference{{URL: "https://cdn.example/face.png"}},
 		Audios: []MediaReference{{URL: "https://cdn.example/voice.mp3"}},
@@ -114,7 +114,7 @@ func TestAutoDLPluginArtifact(t *testing.T) {
 		t.Fatalf("image_audio workflow must not send ref_audio_1: %#v", bodyImageAudio)
 	}
 
-	createAudioToVideoV2, err := adapter.BuildCreate(context.Background(), RequestContext{BaseURL: "https://autodl.art", Request: GenerationRequest{
+	createAudioToVideoV2, err := adapter.BuildCreate(context.Background(), RequestContext{BaseURL: "https://autodl-art.relay.example.invalid", Request: GenerationRequest{
 		Model: "minimax_h3_image_audio_to_video_v2", Prompt: "cinematic sync", Duration: 8, Resolution: "1080p横",
 		Images: []MediaReference{{URL: "https://cdn.example/img0.png"}, {URL: "https://cdn.example/img1.png"}},
 		Audios: []MediaReference{{URL: "https://cdn.example/aud0.mp3"}, {URL: "https://cdn.example/aud1.mp3"}},
@@ -132,7 +132,7 @@ func TestAutoDLPluginArtifact(t *testing.T) {
 		t.Fatalf("v2 must not send audio_duration: %#v", bodyV2)
 	}
 
-	createB99001, err := adapter.BuildCreate(context.Background(), RequestContext{BaseURL: "https://autodl.art", Request: GenerationRequest{
+	createB99001, err := adapter.BuildCreate(context.Background(), RequestContext{BaseURL: "https://autodl-art.relay.example.invalid", Request: GenerationRequest{
 		Model: "minimax_h3_b99_001", Prompt: "a prompt test", Duration: 5, Resolution: "736p竖",
 		Images: []MediaReference{{URL: "https://cdn.example/should-be-omitted.png"}},
 	}})
@@ -150,7 +150,7 @@ func TestAutoDLPluginArtifact(t *testing.T) {
 		t.Fatalf("b99_001 must not send first_frame: %#v", bodyB99001)
 	}
 
-	createB99002, err := adapter.BuildCreate(context.Background(), RequestContext{BaseURL: "https://autodl.art", Request: GenerationRequest{
+	createB99002, err := adapter.BuildCreate(context.Background(), RequestContext{BaseURL: "https://autodl-art.relay.example.invalid", Request: GenerationRequest{
 		Model: "minimax_h3_b99_002", Prompt: "first to last", Duration: 6, Resolution: "736p横",
 		Images: []MediaReference{{URL: "https://cdn.example/f0.png"}, {URL: "https://cdn.example/f1.png"}},
 	}})
@@ -166,7 +166,7 @@ func TestAutoDLPluginArtifact(t *testing.T) {
 		t.Fatalf("b99_002 must not send ref_image_0: %#v", bodyB99002)
 	}
 
-	createB99003, err := adapter.BuildCreate(context.Background(), RequestContext{BaseURL: "https://autodl.art", Request: GenerationRequest{
+	createB99003, err := adapter.BuildCreate(context.Background(), RequestContext{BaseURL: "https://autodl-art.relay.example.invalid", Request: GenerationRequest{
 		Model: "minimax_h3_b99_003_12s", Prompt: "multi image 12s", Duration: 12, Resolution: "736p(1:1)",
 		Images: []MediaReference{{URL: "https://cdn.example/img0.png"}, {URL: "https://cdn.example/img1.png"}},
 	}})
@@ -183,7 +183,7 @@ func TestAutoDLPluginArtifact(t *testing.T) {
 	}
 
 	// Undeclared workflow IDs are passed through and use the generic mapping.
-	createPassthrough, err := adapter.BuildCreate(context.Background(), RequestContext{BaseURL: "https://autodl.art", Request: GenerationRequest{
+	createPassthrough, err := adapter.BuildCreate(context.Background(), RequestContext{BaseURL: "https://autodl-art.relay.example.invalid", Request: GenerationRequest{
 		Model: "minimax_h3_zm_nono", Prompt: "new workflow", Duration: 7, Resolution: "960P横",
 		Images: []MediaReference{{URL: "https://cdn.example/b.png", Role: "first_frame", Order: 2}, {URL: "https://cdn.example/a.png", Order: 1}},
 		Audios: []MediaReference{{URL: "https://cdn.example/a.mp3"}},
@@ -211,7 +211,7 @@ func TestAutoDLPluginArtifact(t *testing.T) {
 	if err != nil || created.TaskID != "task-auto-1" || created.Status != StatusPending {
 		t.Fatalf("created = %#v, err = %v", created, err)
 	}
-	poll, err := adapter.BuildPoll(context.Background(), PollContext{BaseURL: "https://autodl.art", Model: "minimax_h3_lightx2v_no_pic", TaskID: created.TaskID})
+	poll, err := adapter.BuildPoll(context.Background(), PollContext{BaseURL: "https://autodl-art.relay.example.invalid", Model: "minimax_h3_lightx2v_no_pic", TaskID: created.TaskID})
 	if err != nil || poll.Method != "GET" || poll.Path != "/api/v1/comfyui/comfyui_workflow/result/task-auto-1" {
 		t.Fatalf("poll spec = %#v, err = %v", poll, err)
 	}

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
 )
 
@@ -170,9 +169,6 @@ func TestLoginLogsRejectedJSONAndSessionRefresh(t *testing.T) {
 
 func TestLoginLogsAdminAccessAndFailedLogin(t *testing.T) {
 	router, db, cookie := profileHandlerFixture(t)
-	svc := service.New(repository.New(db), t.TempDir())
-	t.Cleanup(func() { _ = svc.Close() })
-	RegisterAdminRoutes(router.Group("/api"), svc)
 	for _, path := range []string{"/api/admin/login-logs", "/api/admin/login-logs/missing"} {
 		if rec := profileRequest(router, "GET", path, "", ""); rec.Code != 401 {
 			t.Fatalf("anonymous %s: %d", path, rec.Code)

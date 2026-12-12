@@ -117,6 +117,7 @@ type cloudAgentApproval struct {
 }
 
 type cloudAgentRuntime struct {
+	OmniPaused     bool                     `json:"omniPaused,omitempty"`
 	RuntimeRunID   string                   `json:"-"`
 	Request        CloudAgentRequest        `json:"request"`
 	Policy         cloudAgentPolicySnapshot `json:"policy"`
@@ -143,6 +144,7 @@ type cloudAgentRuntime struct {
 	MediaBatch   *cloudAgentMediaBatch           `json:"mediaBatch,omitempty"`
 	TaskIDs      []string                        `json:"taskIds"`
 	Step         int                             `json:"step"`
+	WebSearches  int                             `json:"webSearches,omitempty"`
 	Generations  int                             `json:"generations"`
 	VideoSeconds int                             `json:"videoSeconds"`
 	Calls        []cloudAgentCall                `json:"calls"`
@@ -276,7 +278,14 @@ func (s *Service) ensureCloudAgentExecution(task *model.Task, initial cloudAgent
 		state.ActiveTaskID = task.ID
 		state.Step = 1
 	}
-	if len(initial.Skills) > 0 {
+	if initial.Request.PermissionMode == cloudAgentOmniMode {
+		state.event(task.ID, "omni_authorized", map[string]any{"authorization": initial.Request.OmniAuthorization, "quote": initial.OmniQuote, "text": "已确认本项目预算及画布创作范围"})
+		for _, skill := range initial.Skills {
+			state.event(task.ID, "tool_completed", map[string]any{"toolName": "skill_read_file", "skillId": skill.ID, "skillName": skill.Name, "path": cloudAgentSkillEntryPath, "version": skill.Version, "hash": skill.Hash, "text": "已自动匹配并读取技能入口，规则已加入本轮执行上下文"})
+		}
+	}
+	if len(initial.SkillVersions) > 0 || len(initial.Skills) > 0 {
+		// skillIds 只列用户固定的技能，便于使用统计归因；availableCount 是本轮可自动发现的技能总数。
 		skillIDs := make([]string, 0, len(initial.Skills))
 		for _, skill := range initial.Skills {
 			skillIDs = append(skillIDs, skill.ID)

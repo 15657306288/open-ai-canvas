@@ -24,10 +24,10 @@ test("dragging hides static beams while preserving the connection hit target", (
     expect(markup).toContain('stroke-width="16"');
 });
 
-test("both themes use neutral gray droplets with zoom-compensated widths", () => {
+test("both themes use brand-tinted droplets with zoom-compensated widths", () => {
     for (const theme of [canvasThemes.light, canvasThemes.dark]) {
-        const rgb = theme.connection.beam.match(/[a-f0-9]{2}/gi)!;
-        expect(new Set(rgb).size).toBe(1);
+        // 统一风格后连线光点使用首页品牌蓝，而不是中性灰；这里只约束为一个确定的 6 位色值。
+        expect(theme.connection.beam).toMatch(/^#[0-9a-f]{6}$/i);
         const markup = renderToStaticMarkup(<CanvasConnectionBeam pathD="M 0 0 C 100 0 100 200 200 200" color={theme.connection.beam} />);
         expect(markup).toContain(`stroke="${theme.connection.beam}"`);
         expect(markup).toContain(`stroke-width="${CANVAS_CONNECTION_STROKE_WIDTH}"`);

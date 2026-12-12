@@ -49,11 +49,11 @@ func TestOfficialDolaPoolVideoProfile(t *testing.T) {
 	if poll.Method != "GET" || poll.Path != "/v1/videos/video-task-1" {
 		t.Fatalf("Dola-pool poll = %#v", poll)
 	}
-	state, err := adapter.ParsePoll(context.Background(), PollContext{TaskID: created.TaskID}, []byte(`{"id":"video-task-1","status":"completed","video_url":"https://dolasd.xyz/videos/result.mp4"}`))
+	state, err := adapter.ParsePoll(context.Background(), PollContext{TaskID: created.TaskID}, []byte(`{"id":"video-task-1","status":"completed","video_url":"https://dolasd-xyz.relay.example.invalid/videos/result.mp4"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.Status != StatusSucceeded || state.Result == nil || len(state.Result.Videos) != 1 || state.Result.Videos[0].URL != "https://dolasd.xyz/videos/result.mp4" {
+	if state.Status != StatusSucceeded || state.Result == nil || len(state.Result.Videos) != 1 || state.Result.Videos[0].URL != "https://dolasd-xyz.relay.example.invalid/videos/result.mp4" {
 		t.Fatalf("Dola-pool poll result = %#v", state)
 	}
 

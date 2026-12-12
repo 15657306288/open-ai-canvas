@@ -19,6 +19,7 @@
   "skill_read_file",
   "skill_search",
   "skill_market_search",
+  "web_search",
   "skill_recommend",
   "task_get",
   "canvas_inspect_image",

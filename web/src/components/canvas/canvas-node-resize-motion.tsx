@@ -2,7 +2,7 @@ import { animate } from "motion";
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { createCanvasNodeResizeMotion, type CanvasNodeResizeMotion } from "@/lib/canvas/canvas-node-resize-motion";
-import type { CanvasNodeData, Position } from "@/types/canvas";
+import { CanvasNodeType, type CanvasNodeData, type Position } from "@/types/canvas";
 
 // 比例过渡沿用 BeUI AspectRatio 的弹簧手感，直接插值几何以保留画布坐标与媒体比例。
 const RESIZE_SPRING = { type: "spring", stiffness: 360, damping: 32, mass: 0.6, restDelta: 0.0005, restSpeed: 0.005 } as const;
@@ -58,8 +58,8 @@ export function useCanvasNodeResizeStyle(ref: RefObject<HTMLDivElement | null>, 
             if (!element) return;
             const visual = motion.resolveNode(node);
             element.style.transform = `translate(${visual.position.x + (dragOffset?.x || 0)}px, ${visual.position.y + (dragOffset?.y || 0)}px)`;
-            element.style.width = `${visual.width}px`;
-            element.style.height = `${visual.height}px`;
+            element.style.width = node.type === CanvasNodeType.Frame ? `var(--canvas-frame-drag-width, ${visual.width}px)` : `${visual.width}px`;
+            element.style.height = node.type === CanvasNodeType.Frame ? `var(--canvas-frame-drag-height, ${visual.height}px)` : `${visual.height}px`;
         };
         update();
         return motion.subscribeNode(node.id, update);

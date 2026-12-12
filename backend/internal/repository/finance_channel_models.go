@@ -309,17 +309,21 @@ func (r *Repository) DeleteChannelModels(channelID string, ids []string, now tim
 			return gorm.ErrRecordNotFound
 		}
 		var activeReferences int64
-		if err := tx.Table("logical_model_routes AS route").
+		activeRoutes := tx.Table("logical_model_routes AS route").
 			Joins("JOIN logical_models AS logical_model ON logical_model.active_revision_id = route.logical_model_revision_id").
-			Where("route.channel_model_id IN ?", ids).
-			Count(&activeReferences).Error; err != nil {
+			Where("route.channel_model_id IN ? AND logical_model.archived_at IS NULL", ids)
+		if tx.Migrator().HasTable(&model.SmartRoutePolicy{}) {
+			activeRoutes = activeRoutes.Joins("LEFT JOIN smart_route_policies AS policy ON policy.logical_model_id = logical_model.id").
+				Where("policy.archived_at IS NULL")
+		}
+		if err := activeRoutes.Count(&activeReferences).Error; err != nil {
 			return err
 		}
 		if activeReferences > 0 {
 			return ErrChannelModelInUse
 		}
 		if err := tx.Model(&model.Task{}).
-			Where("channel_model_id IN ? AND status IN ?", ids, []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning}).
+			Where("channel_model_id IN ? AND status IN ?", ids, []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning, model.TaskStatusReconciling}).
 			Count(&activeReferences).Error; err != nil {
 			return err
 		}

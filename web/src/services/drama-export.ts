@@ -101,7 +101,7 @@ export function saveJianyingDraftRoot(value: string) {
 
 /** 剪映专业版默认草稿目录模板；用户名无法从浏览器读取，需要用户替换。 */
 export function defaultJianyingDraftRoot(platform: "windows" | "macos" = /windows/i.test(navigator.userAgent) ? "windows" : "macos") {
-    return platform === "windows" ? "C:\\Users\\你的用户名\\AppData\\Local\\JianyingPro\\User Data\\Projects\\com.lveditor.draft" : "/Users/你的用户名/Movies/JianyingPro/User Data/Projects/com.lveditor.draft";
+    return platform === "windows" ? "C:\\Users\\example-user\\AppData\\Local\\JianyingPro\\User Data\\Projects\\com.lveditor.draft" : "/Users/你的用户名/Movies/JianyingPro/User Data/Projects/com.lveditor.draft";
 }
 
 /** 即时提示与后端规则同步；服务端仍会重做权威校验。 */
@@ -112,7 +112,7 @@ export function jianyingDraftRootProblem(value: string) {
     if ([...root].length > 400 || /[\p{Cc}"]/u.test(root)) return "剪映草稿目录包含无效字符";
     const windows = /^[A-Za-z]:[\\/]/.test(root);
     const unc = root.startsWith("\\\\") || root.startsWith("//");
-    if (!windows && !unc && !root.startsWith("/")) return "需要绝对路径，例如 /Users/name/Movies/… 或 C:\\Users\\name\\…";
+    if (!windows && !unc && !root.startsWith("/")) return "需要绝对路径，例如 /Users/name/Movies/… 或 C:\\Users\\example-user\\…";
     const canonical = windows || unc ? root.replaceAll("\\", "/") : root;
     if (windows || unc) {
         const body = windows ? canonical.slice(3) : canonical.slice(2);

@@ -54,41 +54,41 @@ func TestOnlyResumableNewAPIChannel2VideoDeadlinesStayRunning(t *testing.T) {
 	}
 	startedAt := time.Now()
 	base := model.Task{ID: "task-1", Type: "canvas_video", ProviderRequestID: "provider-task-1", StartedAt: &startedAt}
-	if !svc.shouldDeferVideoProviderTask(base, string(input), context.DeadlineExceeded) {
+	if !svc.shouldDeferMediaProviderTask(base, string(input), context.DeadlineExceeded) {
 		t.Fatal("resumable NewAPI Channel 2 deadline should remain running")
 	}
 	pendingErr := providerStatePendingError{TaskID: base.ProviderRequestID, Cause: providerHTTPError{StatusCode: 400, Body: `{"code":"task_not_exist"}`}}
-	if !svc.shouldDeferVideoProviderTask(base, string(input), pendingErr) {
+	if !svc.shouldDeferMediaProviderTask(base, string(input), pendingErr) {
 		t.Fatal("resumable NewAPI Channel 2 provider sync delay should remain running")
 	}
 	expiredStartedAt := startedAt.Add(-newAPIChannel2TaskSyncMaxAge - time.Second)
 	expiredTask := model.Task{ID: base.ID, Type: base.Type, ProviderRequestID: base.ProviderRequestID, StartedAt: &expiredStartedAt}
-	if svc.shouldDeferVideoProviderTask(expiredTask, string(input), pendingErr) {
+	if svc.shouldDeferMediaProviderTask(expiredTask, string(input), pendingErr) {
 		t.Fatal("provider sync delay must stop after the bounded synchronization window")
 	}
-	if !svc.shouldDeferVideoProviderTask(expiredTask, string(input), context.DeadlineExceeded) {
+	if !svc.shouldDeferMediaProviderTask(expiredTask, string(input), context.DeadlineExceeded) {
 		t.Fatal("a normal long-running provider task must remain resumable after the synchronization window")
 	}
-	if svc.shouldDeferVideoProviderTask(model.Task{ID: base.ID, Type: base.Type, ProviderRequestID: base.ProviderRequestID}, string(input), pendingErr) {
+	if svc.shouldDeferMediaProviderTask(model.Task{ID: base.ID, Type: base.Type, ProviderRequestID: base.ProviderRequestID}, string(input), pendingErr) {
 		t.Fatal("provider sync delay without a persisted start time must fail closed")
 	}
-	if svc.shouldDeferVideoProviderTask(model.Task{ID: "task-2", Type: "canvas_video"}, string(input), context.DeadlineExceeded) {
+	if svc.shouldDeferMediaProviderTask(model.Task{ID: "task-2", Type: "canvas_video"}, string(input), context.DeadlineExceeded) {
 		t.Fatal("missing provider task id must not be deferred")
 	}
-	if svc.shouldDeferVideoProviderTask(model.Task{ID: "task-2", Type: "canvas_video"}, string(input), pendingErr) {
+	if svc.shouldDeferMediaProviderTask(model.Task{ID: "task-2", Type: "canvas_video"}, string(input), pendingErr) {
 		t.Fatal("provider sync delay without persisted provider task id must not be deferred")
 	}
-	if svc.shouldDeferVideoProviderTask(base, string(input), context.Canceled) {
+	if svc.shouldDeferMediaProviderTask(base, string(input), context.Canceled) {
 		t.Fatal("explicit cancellation must not be deferred")
 	}
-	if svc.shouldDeferVideoProviderTask(base, string(input), providerHTTPError{StatusCode: 400, Body: `{"code":"task_not_exist"}`}) {
+	if svc.shouldDeferMediaProviderTask(base, string(input), providerHTTPError{StatusCode: 400, Body: `{"code":"task_not_exist"}`}) {
 		t.Fatal("untyped provider error must not be deferred")
 	}
 	other, err := json.Marshal(canvasGenerationInput{Mode: "video", Config: providerConfig{BaseURL: "https://93.184.216.34", InterfaceType: "legacy-unregistered-video"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if svc.shouldDeferVideoProviderTask(base, string(other), context.DeadlineExceeded) {
+	if svc.shouldDeferMediaProviderTask(base, string(other), context.DeadlineExceeded) {
 		t.Fatal("providers without a verified query-only resume contract must fail closed")
 	}
 }
@@ -178,8 +178,26 @@ func TestResumableVideoDeadlineUsesResolvedSystemChannelProtocol(t *testing.T) {
 	}
 	svc := New(repository.New(db), t.TempDir())
 	task := model.Task{ID: "task-system", Type: "canvas_video", ProviderRequestID: "provider-task-1"}
-	if !svc.shouldDeferVideoProviderTask(task, string(input), context.DeadlineExceeded) {
+	if !svc.shouldDeferMediaProviderTask(task, string(input), context.DeadlineExceeded) {
 		t.Fatal("system-channel task must use the resolved model protocol when deciding query-only recovery")
+	}
+}
+
+func TestResumableAPIMartImageDeadlineKeepsOriginalTask(t *testing.T) {
+	t.Setenv("CANVAS_APIMART_HOSTS", "127.0.0.1")
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	svc := &Service{}
+	input, err := json.Marshal(canvasGenerationInput{Mode: "image", Config: providerConfig{BaseURL: "http://127.0.0.1:9000/v1", InterfaceType: string(model.ChannelInterfaceOpenAIImage), Model: "gpt-image-2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := model.Task{ID: "image-task", Type: "canvas_image", ProviderRequestID: "task-upstream"}
+	if !svc.shouldDeferMediaProviderTask(task, string(input), context.DeadlineExceeded) {
+		t.Fatal("accepted asynchronous image task must resume polling its original provider ID")
+	}
+	task.ProviderRequestID = ""
+	if svc.shouldDeferMediaProviderTask(task, string(input), context.DeadlineExceeded) {
+		t.Fatal("image task without a provider ID must not be submitted again")
 	}
 }
 
@@ -279,5 +297,17 @@ func TestRuntimePolicyBackfillsRecycleBinRetentionForLegacyJSON(t *testing.T) {
 	}
 	if policy.Resource.RecycleBinRetentionDays != 30 {
 		t.Fatalf("legacy recycle bin retention = %d, want 30", policy.Resource.RecycleBinRetentionDays)
+	}
+}
+func TestBriaUnknownStatusHasShortSynchronizationWindow(t *testing.T) {
+	startedAt := time.Now().Add(-briaUnknownTaskSyncMaxAge - time.Second)
+	task := model.Task{ProviderRequestID: "bria-job-1", StartedAt: &startedAt}
+	unknown := providerStatePendingError{TaskID: task.ProviderRequestID, Cause: providerHTTPError{StatusCode: 404, Status: "Bria status UNKNOWN"}}
+	if !newAPIChannel2TaskSyncExpired(task, unknown, time.Now()) {
+		t.Fatal("Bria UNKNOWN must stop after its bounded registration window")
+	}
+	other := providerStatePendingError{TaskID: task.ProviderRequestID, Cause: providerHTTPError{StatusCode: 404, Status: "another provider"}}
+	if newAPIChannel2TaskSyncExpired(task, other, time.Now()) {
+		t.Fatal("other providers retain their existing synchronization window")
 	}
 }

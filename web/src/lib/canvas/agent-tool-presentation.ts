@@ -57,6 +57,7 @@ export const AGENT_TOOL_NAMES = [
     "model_list",
     "plan_update",
     "skill_market_search",
+    "web_search",
     "skill_read_file",
     "skill_recommend",
     "skill_search",
@@ -177,12 +178,23 @@ export const AGENT_TOOL_METADATA: Record<string, AgentToolMetadataEntry> = {
         failureMessage: "技能市场查找失败",
     },
     skill_recommend: { summary: ({ pending }) => (pending ? "准备推荐安装技能" : "已推荐安装技能，由你决定是否安装"), failureMessage: "技能推荐未显示" },
+    // 联网搜索：结果是外部网页数据，只展示关键词与条数。
+    web_search: {
+        summary: ({ pending, detail }) => {
+            const query = toolArguments(detail).query;
+            const keyword = typeof query === "string" && query.trim() ? `「${query.trim().slice(0, 30)}」` : "";
+            if (pending) return `正在联网搜索${keyword}`;
+            const count = field(field(detail, "result"), "count");
+            return typeof count === "number" ? `已搜索${keyword}，找到 ${count} 条结果` : `已联网搜索${keyword}`;
+        },
+        failureMessage: "联网搜索失败",
+    },
 };
 
 /** 画布上"读到清单"的只读工具：无像素，chip 必须是存在式。 */
 const AGENT_CANVAS_READ_TOOLS = new Set(["canvas_get_state", "canvas_list_node_types", "canvas_read_storyboard", "canvas_read_batch_table"]);
 /** 非画布信息的只读工具（模型、任务、技能、偏好）。`skills_load` 是历史事件名，保留兼容。 */
-const AGENT_INFO_READ_TOOLS = new Set(["model_list", "task_get", "skill_search", "skill_market_search", "skill_read_file", "skills_load", "agent_profile_read", "drama_get_context", "canvas_preflight", "memory_search", "mcp_list_tools"]);
+const AGENT_INFO_READ_TOOLS = new Set(["model_list", "task_get", "skill_search", "skill_market_search", "skill_read_file", "skills_load", "marketing_workflow", "agent_profile_read", "drama_get_context", "canvas_preflight", "memory_search", "mcp_list_tools", "web_search"]);
 const AGENT_VISION_TOOLS = new Set(["canvas_inspect_image"]);
 const AGENT_CREATE_TOOLS = new Set(["generate_media", "generate_media_batch", "canvas_build_board", "canvas_create_storyboard", "canvas_create_character", "image_annotation_render"]);
 const AGENT_OPERATE_TOOLS = new Set(["canvas_apply_ops", "canvas_arrange_nodes", "canvas_edit_storyboard", "canvas_edit_batch_table", "image_layer_split", "image_text_detect", "media_batch_control"]);
@@ -238,6 +250,7 @@ export function isAgentCanvasReadTool(toolName: string): boolean {
 }
 
 export function agentToolCategoryLabel(toolName: string, category: AgentToolCategory): string {
+    if (toolName === "web_search") return "联网搜索";
     if (toolName === "workspace_open") return "打开页面";
     if (toolName === "workspace_page_control" || toolName === "workspace_form_action") return "操作页面";
     if (toolName === "workspace_canvas_create") return "新建画布";
@@ -352,6 +365,8 @@ export function friendlyAgentToolSummary(toolName: string, text: string, detail?
         if (result.writebackReason || result.status === "succeeded") return "生成成功，画布回写未完成";
         return "任务已提交，但生成结果未完成";
     }
+    if (toolName === "marketing_workflow") return "技能准备 · 已载入营销流程与商品核对规则";
+    if (toolName === "marketing_reference_images") return text;
     if (toolName === "skills_load") {
         if (failed) return "Skills 技能加载失败";
         // 新事件：availableCount 是本轮可自动发现的已安装技能数，skillIds 只列用户固定的技能。

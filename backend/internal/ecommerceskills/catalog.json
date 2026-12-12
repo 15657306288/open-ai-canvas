@@ -12,7 +12,7 @@
       "output": "一条白底主图提示词和轮廓、颜色、件数、商标四项核对表。",
       "imageRule": "让商品完整入框，四周留白、光源统一、阴影接触地面。保留原有印字，不加营销文字和非售卖配件。",
       "review": "按输入照片逐项核对外轮廓、色差、标识和套装数量，无法从参考图确认的细节留空。",
-      "source": "photos", "sourcePath": "skills/amazon-white-background/SKILL.md", "sourceSha256": "e48de25e0d72a42a68af7a06c86c96cde470233a3b9a9a16aa6bde8427359c62", "sections": ["Step 1 · Product identity lock (always first)"],
+      "source": "photos", "sourcePath": "skills/amazon-white-background/SKILL.md", "sourceSha256": "51d099567ce4fcd3e3aa48fdd3f90cffd67014574f7737d62ed4358e667a100a", "sections": ["Step 1 · Product identity lock (always first)"],
       "types": ["white", "main"], "platforms": ["amazon"], "pureProduct": true, "priority": 18
     },
     {
@@ -45,7 +45,7 @@
       "output": "逐张列出的机位、可见特征、共用灯光与该张图的提示词。",
       "imageRule": "全套保持商品朝向基准、光源方向、背景、标识位置和色温。三视图仅展示商品，按本轮实际张数取舍角度。",
       "review": "并排对照轮廓、尺寸关系、缝线和标识位置，避免重复视角或把镜像当作另一面。",
-      "source": "photos", "sourcePath": "skills/multi-angle-set/SKILL.md", "sourceSha256": "8988794d73e6ffa62972bfe661d5167518ff37f50dde4287c72f75788583dbad", "sections": ["Shot list (default 6)", "Set lock (prepend to every shot)"],
+      "source": "photos", "sourcePath": "skills/multi-angle-set/SKILL.md", "sourceSha256": "c92e3353732bbe0664058c7485194885c16ccc37988b7dfee920aa49e50abca2", "sections": ["Shot list (default 6)", "Set lock (prepend to every shot)"],
       "types": ["set", "sku", "three-view"], "pureProduct": true, "priority": 16
     },
     {
@@ -56,7 +56,7 @@
       "output": "版型观察点、模特与服装参考分工、主视角和局部展示提示词。",
       "imageRule": "保留面料纹理、穿着比例与品牌标识，让手和头发避开关键剪裁位置。人物、露肤和裁切服从本轮配置。",
       "review": "检查肩线、褶皱、扣位、花纹连续性与实拍相符，人物参考有权使用。",
-      "source": "photos", "sourcePath": "skills/model-try-on/SKILL.md", "sourceSha256": "9401170b3393d1717f05a886fa5a217113f391bd0e4ffa3e70a7b01c912a66e9", "sections": ["Inputs"],
+      "source": "photos", "sourcePath": "skills/model-try-on/SKILL.md", "sourceSha256": "4af4da48001fffb4111550e77b3ec618792e97d9e17f008bfd491f99e533ead7", "sections": ["Inputs"],
       "categories": ["apparel"], "needsPeople": true, "priority": 16
     },
     {
@@ -78,7 +78,7 @@
       "output": "模块名、信息职责、已确认标题、视觉规范及独立图片提示词。",
       "imageRule": "按本轮画幅和张数分配模块。标题与图片留白一致，举例的模块尺寸和数量以用户当前要求为准。",
       "review": "逐模块复核品牌用色、型号、规格以及跨模块一致性，检查移动端阅读顺序。",
-      "source": "photos", "sourcePath": "skills/amazon-a-plus/SKILL.md", "sourceSha256": "50577f871d4da42d2af1ebaa7aeb0d860ebd249a7d6a4542309d90c15f3ab94b", "sections": ["Step B · Campaign style lock (paste into every module prompt)"],
+      "source": "photos", "sourcePath": "skills/amazon-a-plus/SKILL.md", "sourceSha256": "62d2e48220781f6b8ad78ddeb475dbe2d1d315a868a7438520ec9d6d6f3ce99c", "sections": ["Step B · Campaign style lock (paste into every module prompt)"],
       "types": ["amazon-a-plus"], "platforms": ["amazon"], "priority": 18
     }
   ]

@@ -135,7 +135,7 @@ func TestTaskBillingCoordinatorTruncatesFailureText(t *testing.T) {
 func TestTaskBillingCoordinatorHidesUpstreamAddressInReason(t *testing.T) {
 	repo := &taskBillingRepositoryStub{}
 	billing := newTaskBillingCoordinator(repo)
-	reason := `Post "https://www.kccai.ai/v1/images/generations": http2: server sent GOAWAY and closed the connection`
+	reason := `Post "https://www.kccai-ai.relay.example.invalid/v1/images/generations": http2: server sent GOAWAY and closed the connection`
 
 	if err := billing.RefundBilling("order-1", reason); err != nil {
 		t.Fatalf("RefundBilling() error = %v", err)
@@ -144,7 +144,7 @@ func TestTaskBillingCoordinatorHidesUpstreamAddressInReason(t *testing.T) {
 		t.Fatalf("MarkBillingUncertain() error = %v", err)
 	}
 	for name, got := range map[string]string{"refund": repo.refundCalls[0], "uncertain": repo.uncertainCalls[0]} {
-		if strings.Contains(got, "kccai.ai") {
+		if strings.Contains(got, "kccai-ai.relay.example.invalid") {
 			t.Fatalf("%s reason leaked upstream host: %q", name, got)
 		}
 		if !strings.Contains(got, upstreamAddressLinkPlaceholder) {

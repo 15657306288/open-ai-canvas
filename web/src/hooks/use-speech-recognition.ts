@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 type Recognition = {
@@ -66,7 +67,7 @@ export function useSpeechRecognition({ lang = "zh-CN" }: { lang?: string } = {})
         cancel();
         const Constructor = getRecognition();
         if (!Constructor) {
-            setError({ code: "unsupported", message: "当前浏览器不支持语音识别，请使用 Chrome 或 Edge" });
+            setError({ code: "unsupported", message: translate("home.voice.unsupported") });
             return;
         }
         const recognition = new Constructor();
@@ -93,12 +94,12 @@ export function useSpeechRecognition({ lang = "zh-CN" }: { lang?: string } = {})
             if (active.current !== recognition) return;
             const message =
                 code === "not-allowed" || code === "service-not-allowed"
-                    ? "麦克风权限被拒绝，请在浏览器设置中允许访问麦克风"
+                    ? translate("home.voice.micDenied")
                     : code === "no-speech"
-                      ? "未检测到语音，请重试"
+                      ? translate("home.voice.noSpeech")
                       : code === "network"
-                        ? "语音识别服务不可用，请检查网络后重试"
-                        : `语音识别失败（${code}）`;
+                        ? translate("home.voice.network")
+                        : translate("home.voice.failed", { code });
             setError({ code, message });
             finish(recognition, true);
         };

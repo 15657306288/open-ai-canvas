@@ -12,6 +12,11 @@ describe("OSS settings helpers", () => {
         expect(changesRequireOSSRetest({ endpoint: "https://s3.example.com" })).toBe(true);
         expect(changesRequireOSSRetest({ enabled: true })).toBe(false);
         expect(changesRequireOSSRetest({ allowUserS3: true })).toBe(false);
+        // CDN 鉴权参数变化后，服务端会要求重新连接测试，界面也应提示重测。
+        expect(changesRequireOSSRetest({ cdnAuthMode: "volcengine_a" })).toBe(true);
+        expect(changesRequireOSSRetest({ cdnAuthAlgorithm: "md5" })).toBe(true);
+        expect(changesRequireOSSRetest({ cdnSignParam: "auth_key" })).toBe(true);
+        expect(changesRequireOSSRetest({ cdnBackupKey: "backup-key" })).toBe(true);
     });
 
     test("uses the product path prefix by default", () => {

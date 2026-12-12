@@ -4,13 +4,15 @@ import { App } from "antd";
 import { nanoid } from "nanoid";
 
 import { generationBatchStatus, isGenerationCostUncertainError } from "@/lib/canvas/canvas-generation-batch";
+import { activeCanvasBatchTargets, canvasSelectionGenerationMetadata, canvasSelectionVideoReadiness } from "@/lib/canvas/canvas-selection-generation";
+import { isCommerceNode } from "@/lib/canvas/commerce-workflow";
 import { createCanvasBatchInputSnapshot } from "@/lib/canvas/canvas-batch-input-snapshot";
 import { batchOutputResultPending } from "@/lib/canvas/canvas-batch-references";
 import { buildGenerationConfig, createGenerationRetryContext, generationTaskMetadata, resetGenerationTaskMetadata } from "@/lib/canvas/canvas-project-generation";
 import { unchangedModeratedPrompt } from "@/lib/generation-error";
 import { nodeGenerationPrompt } from "@/lib/canvas/generation-contract";
 import { listGenerationTasks } from "@/services/api/task-center";
-import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import type { Asset } from "@/stores/use-asset-store";
 import type { CanvasConnection, CanvasGenerationBatch, CanvasGenerationBatchItem, CanvasGenerationBatchMode, CanvasNodeData } from "@/types/canvas";
@@ -63,7 +65,7 @@ export function useCanvasGenerationBatches({ projectId, projectLoaded, nodes, no
     );
 
     const enqueueGenerationBatch = useCallback(
-        (sourceNodeId: string, mode: CanvasGenerationBatchMode, targets: BatchTarget[], options?: { concurrency?: number }) => {
+        (sourceNodeId: string, mode: CanvasGenerationBatchMode, targets: BatchTarget[], options?: { concurrency?: number; selectionConfig?: AiConfig }) => {
             const sourceNode = nodesRef.current.find((node) => node.id === sourceNodeId);
             if (!sourceNode || !targets.length) return;
             const activeNodeIds = new Set((sourceNode.metadata?.generationBatches || []).flatMap((batch) => batch.items.filter((item) => ["waiting", "submitting", "queued", "running"].includes(item.status)).map((item) => item.nodeId)));
@@ -73,12 +75,15 @@ export function useCanvasGenerationBatches({ projectId, projectLoaded, nodes, no
                 return;
             }
             const now = new Date().toISOString();
+            const concurrency = isCommerceNode(sourceNode) && mode === "batch_image" ? undefined : options?.concurrency;
             const nodeById = new Map(nodesRef.current.map((node) => [node.id, node]));
+            const settingsByNodeId = new Map<string, CanvasNodeData["metadata"]>();
             let items: CanvasGenerationBatchItem[];
             try {
                 items = availableTargets.map((target) => {
                     const node = nodeById.get(target.nodeId);
                     if (!node) throw new Error(translate("canvasPage.batches.targetMissingRegenerate"));
+                    if (options?.selectionConfig) settingsByNodeId.set(node.id, canvasSelectionGenerationMetadata(node, options.selectionConfig));
                     return {
                         id: nanoid(), ...target, status: "waiting" as const, retryCount: 0,
                         inputSnapshot: mode === "batch_image" ? target.inputSnapshot ?? createCanvasBatchInputSnapshot(node, nodesRef.current, connectionsRef.current, assets) : undefined,
@@ -95,22 +100,19 @@ export function useCanvasGenerationBatches({ projectId, projectLoaded, nodes, no
                 mode,
                 status: "queued",
                 items,
-                concurrency: options?.concurrency ? Math.max(1, Math.min(10, Math.floor(options.concurrency))) : undefined,
+                concurrency: concurrency ? Math.max(1, Math.min(10, Math.floor(concurrency))) : undefined,
                 createdAt: now,
                 updatedAt: now,
             };
             setNodes((current) =>
-                current.map((node) =>
-                    node.id === sourceNodeId
-                        ? {
-                              ...node,
-                              metadata: {
-                                  ...node.metadata,
-                                  generationBatches: [...(node.metadata?.generationBatches || []), batch].slice(-MAX_BATCH_HISTORY),
-                              },
-                          }
-                        : node,
-                ),
+                current.map((node) => {
+                    const settings = settingsByNodeId.get(node.id);
+                    if (node.id !== sourceNodeId) return settings ? { ...node, metadata: { ...node.metadata, ...settings } } : node;
+                    return {
+                        ...node,
+                        metadata: { ...node.metadata, ...settings, generationBatches: [...(node.metadata?.generationBatches || []), batch].slice(-MAX_BATCH_HISTORY) },
+                    };
+                }),
             );
             return batch.id;
         },
@@ -189,6 +191,7 @@ export function useCanvasGenerationBatches({ projectId, projectLoaded, nodes, no
             if (!tasks) return;
             const activeTaskCount = tasks.filter((task) => task.status === "queued" || task.status === "running").length;
             const nodeById = new Map(currentNodes.map((node) => [node.id, node]));
+            const activeTargets = activeCanvasBatchTargets(currentNodes);
             const pendingReservations = [...controllersRef.current.keys()].filter((key) => {
                 const [, itemId] = key.split(":");
                 const item = currentNodes
@@ -204,15 +207,28 @@ export function useCanvasGenerationBatches({ projectId, projectLoaded, nodes, no
             for (const sourceNode of currentNodes) {
                 for (const batch of sourceNode.metadata?.generationBatches || []) {
                     if (batch.projectId !== projectId || batch.status === "completed" || batch.status === "cancelled") continue;
-                    let batchAvailableSlots = batch.concurrency
-                        ? Math.max(0, batch.concurrency - batch.items.filter((item) => ["submitting", "queued", "running"].includes(item.status)).length)
+                    const concurrency = isCommerceNode(sourceNode) && batch.mode === "batch_image" ? undefined : batch.concurrency;
+                    let batchAvailableSlots = concurrency
+                        ? Math.max(0, concurrency - batch.items.filter((item) => ["submitting", "queued", "running"].includes(item.status)).length)
                         : Number.POSITIVE_INFINITY;
                     for (const item of batch.items) {
                         if (item.status !== "waiting" || availableSlots <= 0 || batchAvailableSlots <= 0) continue;
                         const node = nodeById.get(item.nodeId);
                         if (!node) continue;
                         // 已绑定任务或已有成品的节点交给恢复/对账链路处理，绝不重复提交。
-                        if (node.metadata?.taskId || (node.metadata?.status === "success" && node.metadata.content && !batchOutputResultPending(node.metadata))) continue;
+                        if (item.taskId || node.metadata?.taskId || node.metadata?.status === "loading") continue;
+                        if (isCommerceNode(sourceNode) && (node.metadata?.content || node.metadata?.storageKey)) continue;
+                        if (!isCommerceNode(sourceNode) && node.metadata?.status === "success" && node.metadata.content && !batchOutputResultPending(node.metadata)) continue;
+                        if (batch.mode === "selection_video") {
+                            const readiness = canvasSelectionVideoReadiness(node, nodeById, activeTargets);
+                            if (readiness === "waiting") continue;
+                            if (readiness === "missing") {
+                                const errorDetails = "首帧或尾帧尚未生成。完成参考图后，重新框选视频节点生成。";
+                                updateBatch(batch.sourceNodeId, batch.id, (current) => withUpdatedItem(current, item.id, { status: "failed", errorDetails }));
+                                message.warning(`${node.title}：${errorDetails}`);
+                                continue;
+                            }
+                        }
                         candidates.push({ batch, item, node });
                         availableSlots -= 1;
                         batchAvailableSlots -= 1;
@@ -223,10 +239,15 @@ export function useCanvasGenerationBatches({ projectId, projectLoaded, nodes, no
             for (const { batch, item, node } of candidates) {
                 const key = batchItemKey(batch.id, item.id);
                 if (controllersRef.current.has(key)) continue;
-                const generationMode: CanvasNodeGenerationMode = batch.mode === "storyboard_video" ? "video" : "image";
-                const generationConfig = buildGenerationConfig(effectiveConfig, node, generationMode);
-                if (!isAiConfigReady(generationConfig, generationConfig.model)) {
-                    updateBatch(batch.sourceNodeId, batch.id, (current) => withUpdatedItem(current, item.id, { status: "failed", errorDetails: translate("canvasPage.batches.modelNotConfigured") }));
+                const generationMode: CanvasNodeGenerationMode = batch.mode === "storyboard_video" || batch.mode === "selection_video" ? "video" : "image";
+                try {
+                    const generationConfig = buildGenerationConfig(effectiveConfig, node, generationMode);
+                    if (!isAiConfigReady(generationConfig, generationConfig.model)) throw new Error(translate("canvasPage.batches.modelNotConfigured"));
+                } catch (error) {
+                    updateBatch(batch.sourceNodeId, batch.id, (current) => withUpdatedItem(current, item.id, {
+                        status: "failed",
+                        errorDetails: error instanceof Error ? error.message : translate("canvasPage.batches.modelNotConfigured"),
+                    }));
                     continue;
                 }
                 const prompt = item.inputSnapshot?.prompt ?? nodeGenerationPrompt(node).trim();
@@ -254,7 +275,7 @@ export function useCanvasGenerationBatches({ projectId, projectLoaded, nodes, no
         } finally {
             schedulingRef.current = false;
         }
-    }, [activeTaskLimit, effectiveConfig, handleGenerateNode, isAiConfigReady, nodesRef, projectId, projectLoaded, reconcileBatches, updateBatch]);
+    }, [activeTaskLimit, effectiveConfig, handleGenerateNode, isAiConfigReady, message, nodesRef, projectId, projectLoaded, reconcileBatches, updateBatch]);
 
     const retryFailedBatchItems = useCallback(
         (sourceNodeId: string, batchId: string, itemId?: string) => {

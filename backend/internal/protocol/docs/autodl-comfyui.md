@@ -2,7 +2,7 @@
 
 ## 接口
 
-AutoDL.Art 将 ComfyUI 工作流包装为异步任务接口。创建任务使用 `POST /api/v1/comfyui/comfyui_workflow/{workflow_id}`，宿主运行时模板为 `/api/v1/comfyui/comfyui_workflow/{model}`；查询结果使用 `GET /api/v1/comfyui/comfyui_workflow/result/{task_id}`，宿主运行时模板为 `/api/v1/comfyui/comfyui_workflow/result/{task_id}`。`workflow_id` 由模型字段传入，不能把它写死在渠道地址中。创建接口只返回任务标识，宿主负责按照统一任务生命周期轮询。
+autodl-art.relay.example.invalid 将 ComfyUI 工作流包装为异步任务接口。创建任务使用 `POST /api/v1/comfyui/comfyui_workflow/{workflow_id}`，宿主运行时模板为 `/api/v1/comfyui/comfyui_workflow/{model}`；查询结果使用 `GET /api/v1/comfyui/comfyui_workflow/result/{task_id}`，宿主运行时模板为 `/api/v1/comfyui/comfyui_workflow/result/{task_id}`。`workflow_id` 由模型字段传入，不能把它写死在渠道地址中。创建接口只返回任务标识，宿主负责按照统一任务生命周期轮询。
 
 ## 模型
 
@@ -24,7 +24,7 @@ AutoDL 的模型选择对应 ComfyUI 工作流 ID。不同工作流可以声明�
 
 ## 官方
 
-- [AutoDL ComfyUI API](https://autodl.art/docs/comfyui_api/)
-- [AutoDL Token 管理](https://autodl.art/large-model/tokens)
+- [AutoDL ComfyUI API](https://autodl-art.relay.example.invalid/docs/comfyui_api/)
+- [AutoDL Token 管理](https://autodl-art.relay.example.invalid/large-model/tokens)
 
 {{CONTRACT}}

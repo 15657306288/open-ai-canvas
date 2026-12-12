@@ -1,23 +1,41 @@
-import type { ComponentType } from "react";
-import { preloadableLazy, preloadWhenIdle } from "@/lib/preloadable-lazy";
+import { isValidElement, type ComponentType } from "react";
+import { matchRoutes, type RouteObject } from "react-router";
+import { preloadableLazy, type PreloadableComponent } from "@/lib/preloadable-lazy";
 
-// 后台页面按需拆包；进入后台后空闲时预取全部页面代码，已加载的页面直接同步渲染，不再经过 Suspense。
-
-const preloaders: Array<() => Promise<unknown>> = [];
+let adminRoutes: RouteObject[] = [];
 
 // 后台路由页面都不接收 props。
 type AdminPageModule = { default: ComponentType };
 
 export function lazyAdminPage(factory: () => Promise<AdminPageModule>) {
-    const page = preloadableLazy(factory);
-    preloaders.push(page.preload);
-    return page;
+    return preloadableLazy(factory);
 }
 
-let preloadStarted = false;
+/** Use the actual route table so dynamic admin paths share the same cached component. */
+export function registerAdminPageRoutes(routes: RouteObject[]) {
+    for (const route of routes) {
+        if (route.path === "/admin") {
+            adminRoutes = route.children || [];
+            return;
+        }
+        if (route.children) registerAdminPageRoutes(route.children);
+    }
+}
 
-export function preloadAdminPages() {
-    if (preloadStarted) return;
-    preloadStarted = true;
-    preloadWhenIdle(preloaders);
+export function preloadAdminPage(path: string) {
+    if (path !== "/admin" && !path.startsWith("/admin/")) return;
+    const matches = matchRoutes(adminRoutes, path, "/admin");
+    for (const match of matches || []) {
+        const element = match.route.element;
+        if (!isValidElement(element) || typeof element.type !== "function") continue;
+        const page = element.type as PreloadableComponent<object>;
+        // Prefetch only navigation intent, never the entire admin application.
+        void page.preload?.().catch(() => undefined);
+    }
+}
+
+export function preloadAdminLink(target: EventTarget | null) {
+    if (!(target instanceof Element)) return;
+    const link = target.closest<HTMLAnchorElement>("a[href]");
+    if (link && link.origin === window.location.origin) preloadAdminPage(link.pathname);
 }

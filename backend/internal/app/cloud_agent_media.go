@@ -38,19 +38,19 @@ func (s *Service) cloudAgentModelList(userID string, intent *ModelRequestIntent)
 			if !cloudAgentVideoCatalogMatches(intent, m.CapabilitySpec.Operations, "") {
 				continue
 			}
-			items = append(items, map[string]any{"name": m.Name, "capability": m.Capability, "selection": map[string]any{"logicalModelId": m.ID}, "priceLabel": m.PriceLabel, "priceTiers": m.PriceTiers, "options": m.CapabilitySpec, "profiles": m.CapabilityProfiles, "defaults": m.DefaultOptions})
+			items = append(items, map[string]any{"name": m.Name, "capability": m.Capability, "selection": map[string]any{"logicalModelId": m.ID}, "priceLabel": m.PriceLabel, "priceTiers": cloudAgentPriceTiersWithCredits(m.PriceTiers), "options": m.CapabilitySpec, "profiles": m.CapabilityProfiles, "defaults": m.DefaultOptions})
 		}
 	}
 	for _, channel := range catalog.Channels {
 		for _, m := range channel.Models {
-			if m.Available && cloudAgentGenerationModeSupported(normalizeCapability(m.Capability)) {
+			if m.Available && !m.ManagedNodeOnly && cloudAgentGenerationModeSupported(normalizeCapability(m.Capability)) {
 				if intent != nil && intent.Capability == "video" {
 					video, _ := m.CapabilityConfig["video"].(map[string]any)
 					if !cloudAgentVideoCatalogMatches(intent, stringSlice(video["operations"]), stringValue(video["defaultOperation"])) {
 						continue
 					}
 				}
-				items = append(items, map[string]any{"name": m.DisplayName, "capability": m.Capability, "selection": map[string]any{"channelId": channel.ID, "channelModelKey": m.ModelKey}, "priceLabel": m.PriceLabel, "priceTiers": m.PriceTiers, "options": m.CapabilityConfig, "defaults": m.DefaultOptions})
+				items = append(items, map[string]any{"name": m.DisplayName, "capability": m.Capability, "selection": map[string]any{"channelId": channel.ID, "channelModelKey": m.ModelKey}, "priceLabel": m.PriceLabel, "priceTiers": cloudAgentChannelPriceTiersWithCredits(m.PriceTiers), "options": m.CapabilityConfig, "defaults": m.DefaultOptions})
 			}
 		}
 	}
@@ -64,8 +64,37 @@ func (s *Service) cloudAgentModelList(userID string, intent *ModelRequestIntent)
 	}
 	return map[string]any{
 		"source": catalog.Source, "models": items, "intent": intent,
+		"pricingUnit":        "credits",
+		"pricingScale":       CreditScale,
+		"pricingGuidance":    "所有价格字段 unitPriceMicrocredits 和 Token 单价均为微积分；1 积分 = 1,000,000 微积分。优先使用每个价格档的 priceCredits，不要自行猜测或移动小数点。报价、预算和用户回复统一使用 priceCredits / 积分。",
 		"generationGuidance": "复制 generationArguments，补 prompt 和 referenceNodeIds 即可；续用草稿传 nodeId，新节点 ID/标题/连线交执行器。规格默认省略；用户本轮要求改变时传支持值与 configurationChange，其他已有配置继承。不要传 parameters、binding、count 或 image_to_image。",
 	}, nil
+}
+
+func cloudAgentPriceTiersWithCredits(tiers []PublicLogicalModelPriceTier) []PublicLogicalModelPriceTier {
+	result := make([]PublicLogicalModelPriceTier, len(tiers))
+	copy(result, tiers)
+	for i := range result {
+		result[i].UnitPriceCredits = formatCreditAmount(result[i].UnitPriceMicrocredits)
+		result[i].InputTokenPriceCredits = formatCreditAmount(result[i].InputTokenPriceMicrocredits)
+		result[i].OutputTokenPriceCredits = formatCreditAmount(result[i].OutputTokenPriceMicrocredits)
+		result[i].CachedTokenPriceCredits = formatCreditAmount(result[i].CachedTokenPriceMicrocredits)
+		result[i].CacheWriteTokenPriceCredits = formatCreditAmount(result[i].CacheWriteTokenPriceMicrocredits)
+	}
+	return result
+}
+
+func cloudAgentChannelPriceTiersWithCredits(tiers []PublicChannelModelPriceTier) []PublicChannelModelPriceTier {
+	result := make([]PublicChannelModelPriceTier, len(tiers))
+	copy(result, tiers)
+	for i := range result {
+		result[i].UnitPriceCredits = formatCreditAmount(result[i].UnitPriceMicrocredits)
+		result[i].InputTokenPriceCredits = formatCreditAmount(result[i].InputTokenPriceMicrocredits)
+		result[i].OutputTokenPriceCredits = formatCreditAmount(result[i].OutputTokenPriceMicrocredits)
+		result[i].CachedTokenPriceCredits = formatCreditAmount(result[i].CachedTokenPriceMicrocredits)
+		result[i].CacheWriteTokenPriceCredits = formatCreditAmount(result[i].CacheWriteTokenPriceMicrocredits)
+	}
+	return result
 }
 
 // Resolve actual canvas resources before filtering the shared catalog. Counts
@@ -156,6 +185,7 @@ type cloudAgentMediaArgs struct {
 	ImageResolution            string                              `json:"imageResolution"`
 	ImageParameters            string                              `json:"imageParameters,omitempty"`
 	Quality                    string                              `json:"quality"`
+	AudioSpeed                 string                              `json:"audioSpeed,omitempty"`
 	VideoGenerateAudio         *bool                               `json:"videoGenerateAudio"`
 	VideoWatermark             *bool                               `json:"videoWatermark"`
 	VideoArkPrivateAssetUpload *bool                               `json:"videoArkPrivateAssetUpload"`
@@ -334,7 +364,7 @@ func (s *Service) cloudAgentMediaModelName(a cloudAgentMediaArgs) (string, error
 			continue
 		}
 		for _, m := range channel.Models {
-			if m.ModelKey == a.ChannelModelKey && m.Available && normalizeCapability(m.Capability) == normalizeCapability(a.Mode) {
+			if m.ModelKey == a.ChannelModelKey && m.Available && !m.ManagedNodeOnly && normalizeCapability(m.Capability) == normalizeCapability(a.Mode) {
 				return m.DisplayName, nil
 			}
 		}
@@ -668,6 +698,15 @@ func validateCloudAgentMediaShape(a cloudAgentMediaArgs, state *cloudAgentRuntim
 	if a.Duration < 0 {
 		return cloudAgentFieldError("durationSeconds", "invalid_value", "生成时长不能为负数，请传入非负整数")
 	}
+	if a.AudioSpeed != "" {
+		if mode != "audio" {
+			return cloudAgentFieldError("audioSpeed", "invalid_value", "语速仅适用于音频生成")
+		}
+		speed, err := strconv.ParseFloat(a.AudioSpeed, 64)
+		if err != nil || !(speed >= 0.5 && speed <= 2) {
+			return cloudAgentFieldError("audioSpeed", "invalid_value", "语速必须在 0.5 到 2 之间")
+		}
+	}
 	switch mode {
 	case "video":
 		// 0 means omitted. The selected model's capability defaults are resolved
@@ -697,6 +736,14 @@ func validateCloudAgentMediaShape(a cloudAgentMediaArgs, state *cloudAgentRuntim
 }
 
 func validateCloudAgentMediaBudget(a cloudAgentMediaArgs, state *cloudAgentRuntime) error {
+	if state.Request.PermissionMode == cloudAgentOmniMode {
+		if state.Generations >= state.Request.Budget.MaxGenerationTasks {
+			return BadAuthRequest("已达到项目媒体任务授权上限")
+		}
+		if a.Mode == "video" && state.VideoSeconds > state.Request.Budget.MaxVideoSeconds-a.Duration {
+			return BadAuthRequest("已达到项目视频时长授权上限")
+		}
+	}
 	if state.Request.Budget.MaxGenerationTasks > 0 && state.Generations >= state.Request.Budget.MaxGenerationTasks {
 		return BadAuthRequest("已达到本轮媒体生成次数上限")
 	}
@@ -858,6 +905,8 @@ func (s *Service) prepareCloudAgentMedia(run *model.CloudAgentExecution, state *
 		}
 	}
 	// Validate materialized values as well as the original tool shape.
+	// The approval UI can explicitly edit these defaults. Its saved request,
+	// including any user changes, is already materialized.
 	if err := validateCloudAgentMediaShape(a, state); err != nil {
 		return CreateTaskRequest{}, nil, err
 	}
@@ -1215,8 +1264,8 @@ func createCloudAgentMediaNode(repo *repository.Repository, userID, canvasID str
 		return BadAuthRequest("生成模式当前不受 Agent 支持")
 	}
 	node := creationAddedNode(CreationCanvasOp{Type: "add_node", ID: a.NodeID, NodeType: descriptor.Type, Title: a.Title, X: &x, Y: &y, Metadata: meta})
-	if a.Size == "9:16" {
-		node["width"], node["height"] = float64(360), float64(640)
+	if width, height, sizeErr := cloudAgentDraftSize(descriptor.Type, a.Size, descriptor.DefaultWidth, descriptor.DefaultHeight); sizeErr == nil && width != nil {
+		node["width"], node["height"] = *width, *height
 	}
 	replaced := false
 	for _, existing := range nodes {
@@ -1315,14 +1364,11 @@ func completeCloudAgentMediaNode(repo *repository.Repository, userID, canvasID, 
 				return stringValue(node["id"]), &cloudAgentMediaWritebackError{error: BadAuthRequest("生成结果没有可用的账号资源，未写入媒体地址"), reason: "result_resource_unavailable"}
 			}
 			meta["content"], meta["storageKey"], meta["status"] = resourceFileURL(id), "resource:"+id, "success"
-			// 完成交易已登记的首个产物，与 Agent 回写的首个资源共用身份。
-			assetID := generationMediaAssetID(task.ID, 0)
-			delete(meta, "assetId")
-			if _, err := repo.AssetForUser(userID, assetID); err == nil {
-				meta["assetId"] = assetID
-			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			assetID, err := registerTaskMediaAsset(repo, *task, resource, 0, 1, stringValue(node["type"]), canvas.ProjectID, policy)
+			if err != nil {
 				return "", err
 			}
+			meta["assetId"] = assetID
 			meta["naturalWidth"], meta["naturalHeight"] = resource.Width, resource.Height
 			if resource.Width > 0 && resource.Height > 0 {
 				if width, ok := node["width"].(float64); ok && width > 0 {

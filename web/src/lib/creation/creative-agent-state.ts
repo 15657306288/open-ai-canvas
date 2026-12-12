@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import type { CanvasOperation, CanvasSnapshot } from "@/lib/canvas/canvas-operation-contract";
 import { buildCanvasWorkflowOps } from "@/lib/canvas/canvas-workflow-builder";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
@@ -26,7 +27,7 @@ export type CreativeAgentState = {
 };
 export const initialCreativeState = (): CreativeAgentState => ({ schemaVersion: 1, scene: "general", brief: {}, messages: [], references: [], selectedSkillIds: [], media: [], modelCalls: 0 });
 export function readCreativeState(value: Record<string, unknown>): CreativeAgentState {
-    if (value.schemaVersion !== 1 || !Array.isArray(value.messages) || !Array.isArray(value.media) || !Object.hasOwn(CREATIVE_SCENARIOS, String(value.scene))) throw new Error("创作会话版本或内容无效，不能自动恢复");
+    if (value.schemaVersion !== 1 || !Array.isArray(value.messages) || !Array.isArray(value.media) || !Object.hasOwn(CREATIVE_SCENARIOS, String(value.scene))) throw new Error(translate("home.agentState.invalidSession"));
     return value as unknown as CreativeAgentState;
 }
 
@@ -141,7 +142,7 @@ export function creativeProposalOps(runId: string, proposal: CreativeProposal, s
     const columns = new Map<string, number>();
     const visiting = new Set<string>();
     const column = (ref: string): number => {
-        if (visiting.has(ref)) throw new Error("工作流连线存在循环，不能自动编排");
+        if (visiting.has(ref)) throw new Error(translate("home.agentState.workflowCycle"));
         if (columns.has(ref)) return columns.get(ref)!;
         visiting.add(ref);
         const parents = [...(proposal.workflow.edges || []).filter((edge) => edge.to === ref).map((edge) => edge.from), ...(proposal.workflow.nodes.find((node) => node.ref === ref)?.referenceRefs || [])];
@@ -176,16 +177,16 @@ export function assertCreativeBriefSpecifications(proposal: CreativeProposal, br
 export const creativeNodeId = (runId: string, version: number, ref: string) => `creation:${runId}:v${version}:node:${encodeURIComponent(ref)}`;
 export function creativeVideoSpecificationError(item: CreativeGenerationItem | undefined, output: { durationMs?: number; width?: number; height?: number }): string | undefined {
     if (item?.mode !== "video") return;
-    if (item.seconds && output.durationMs && Math.abs(output.durationMs - item.seconds * 1000) > 250) return `实际视频为 ${(output.durationMs / 1000).toFixed(2)} 秒，与方案 ${item.seconds} 秒不符。已保留产物，请核对后选择是否重做。`;
+    if (item.seconds && output.durationMs && Math.abs(output.durationMs - item.seconds * 1000) > 250) return translate("home.agentState.videoDurationMismatch", { actual: (output.durationMs / 1000).toFixed(2), expected: item.seconds });
     const ratio = item.size?.match(/^(\d+):(\d+)$/);
-    if (ratio && output.width && output.height && Math.abs(output.width / output.height / (Number(ratio[1]) / Number(ratio[2])) - 1) > 0.02) return `实际视频为 ${output.width}×${output.height}，与方案 ${item.size} 比例不符。已保留产物，请核对后选择是否重做。`;
+    if (ratio && output.width && output.height && Math.abs(output.width / output.height / (Number(ratio[1]) / Number(ratio[2])) - 1) > 0.02) return translate("home.agentState.videoRatioMismatch", { width: output.width, height: output.height, ratio: item.size });
 }
 export function creativePlan(state: CreativeAgentState): CreativePlan | undefined {
     if (state.dynamicPlan) return dynamicCreativePlan(state);
     if (!state.proposal && !state.questions) return undefined;
     return { id: state.proposal?.id ?? state.questions!.interactionId, steps: [
-        { id: "brief", title: "了解需求", status: state.questions?.status === "pending" ? "waiting" : "completed" },
-        { id: "proposal", title: "确认创意方案", status: state.canvasApplied ? "completed" : state.proposal ? "waiting" : "pending" },
+        { id: "brief", title: translate("home.agentState.stepBrief"), status: state.questions?.status === "pending" ? "waiting" : "completed" },
+        { id: "proposal", title: translate("home.agentState.stepProposal"), status: state.canvasApplied ? "completed" : state.proposal ? "waiting" : "pending" },
         ...state.media.map((item) => ({ id: item.ref, title: state.proposal?.workflow.nodes.find((node) => node.ref === item.ref)?.title || item.ref, status: item.status === "ready" ? "completed" as const : item.status === "failed" || item.status === "write_failed" ? "failed" as const : item.status === "running" || item.status === "queued" ? "running" as const : item.submissionId ? "waiting" as const : "pending" as const, nodeIds: [item.nodeId], detail: item.error ? generationErrorMessage(item.error) : undefined })),
     ] };
 }

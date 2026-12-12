@@ -1,4 +1,4 @@
-import { unzipSync as unpack, zipSync as pack } from "fflate";
+import { unzipSync as unpack, zip as pack } from "fflate";
 
 type ZipSource = BlobPart;
 
@@ -12,8 +12,8 @@ export async function createZip(files: Array<{ name: string; data: ZipSource }>)
     for (const file of files) {
         entries[file.name] = await toBytes(file.data);
     }
-    const archive = pack(entries, { level: 0 });
-    return new Blob([archive], { type: "application/zip" });
+    const archive = await new Promise<Uint8Array>((resolve, reject) => pack(entries, { level: 0 }, (error, data) => error ? reject(error) : resolve(data)));
+    return new Blob([new Uint8Array(archive)], { type: "application/zip" });
 }
 
 export async function readZip(file: Blob): Promise<Map<string, Blob>> {

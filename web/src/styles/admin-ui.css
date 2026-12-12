@@ -1735,7 +1735,7 @@
 
 .admin-mobile-navigation-menu-link {
     display: flex;
-    min-height: 34px;
+    min-height: 44px;
     align-items: center;
     gap: 8px;
 }
@@ -11216,21 +11216,62 @@ html[data-magicui-theme-vt="active"] .admin-shell * {
     text-align: center;
 }
 
-/* 通知类型选择：卡片直接铺出该类型的真实底色，比文字描述颜色更直观。 */
+.admin-banner-editor-toolbar > * {
+    flex: none;
+}
+
+.admin-banner-preview {
+    display: grid;
+    gap: 10px;
+    margin-bottom: 24px;
+    padding: 12px;
+    border-radius: 10px;
+    background: var(--admin-layer-2);
+}
+
+.admin-banner-preview-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.admin-banner-preview-heading h3 {
+    color: var(--admin-text-primary);
+    font-size: var(--fs-body-sm);
+    font-weight: 600;
+}
+
+.admin-banner-preview-theme {
+    color: var(--admin-text-secondary);
+    font-size: var(--fs-label);
+}
+
+.admin-banner-preview-bar {
+    overflow: hidden;
+    border-radius: 8px;
+}
+
 .admin-banner-type-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 8px;
+}
+
+@media (max-width: 720px) {
+    .admin-banner-type-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
 }
 
 .admin-banner-type-card {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 6px;
     border: 1px solid var(--admin-card-border);
     border-radius: 8px;
     background: var(--admin-layer-1);
-    padding: 8px 8px 8px;
+    padding: 9px;
     text-align: left;
     cursor: pointer;
     transition:
@@ -11256,8 +11297,8 @@ html[data-magicui-theme-vt="active"] .admin-shell * {
     display: flex;
     align-items: center;
     gap: 8px;
-    color: var(--foreground);
-    font-size: var(--fs-label);
+    color: var(--admin-text-primary);
+    font-size: var(--fs-body-sm);
     font-weight: 600;
 }
 
@@ -11267,38 +11308,23 @@ html[data-magicui-theme-vt="active"] .admin-shell * {
 }
 
 .admin-banner-type-card-hint {
-    color: color-mix(in srgb, var(--foreground) 45%, transparent);
-    font-size: var(--fs-micro);
+    color: var(--admin-text-secondary);
+    font-size: var(--fs-label);
     line-height: 1.5;
 }
 
-/* 类型卡片上的真实底色条；颜色由卡片的 data-banner-type 选中对应 token。 */
-.admin-banner-type-card-preview {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-top: 8px;
-    border-radius: 4px;
-    padding: 4px 8px;
-    color: #ffffff;
-    font-size: var(--fs-micro);
-    line-height: 1.4;
+.admin-banner-type-icon {
+    display: grid;
+    flex: 0 0 28px;
+    height: 28px;
+    place-items: center;
+    border-radius: 7px;
+    color: white;
 }
 
-.admin-banner-type-card[data-banner-type="notice"] .admin-banner-type-card-preview {
-    background: var(--notice-banner-surface-notice);
-}
-
-.admin-banner-type-card[data-banner-type="activity"] .admin-banner-type-card-preview {
-    background: var(--notice-banner-surface-activity);
-}
-
-.admin-banner-type-card[data-banner-type="update"] .admin-banner-type-card-preview {
-    background: var(--notice-banner-surface-update);
-}
-
-.admin-banner-type-card[data-banner-type="warning"] .admin-banner-type-card-preview {
-    background: var(--notice-banner-surface-warning);
+.admin-banner-type-icon svg {
+    width: 15px;
+    height: 15px;
 }
 
 /* 模型定价编辑器：弹窗内只保留一个滚动区域。 */

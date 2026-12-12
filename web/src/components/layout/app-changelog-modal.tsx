@@ -24,7 +24,7 @@ export function AppChangelogButton({ className, style, showVersion = false, show
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
     const updates = useAppearanceStore((state) => state.appearance.updates);
-    const title = updates?.enabled ? t("account.layout.changelog.announcements") : t("account.layout.changelog.log");
+    const title = t("workspace.changelog.title");
 
     return (
         <>

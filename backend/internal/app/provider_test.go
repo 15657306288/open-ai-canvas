@@ -45,6 +45,39 @@ func officialVideoCreateBody(t *testing.T, input canvasGenerationInput) map[stri
 	return body
 }
 
+func TestNewAPIVideoOmitsGenerateAudioWhenModelDoesNotSupportIt(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		supported bool
+		requested string
+		want      any
+	}{
+		{name: "AI-U unsupported true", supported: false, requested: "true"},
+		{name: "AI-U unsupported false", supported: false, requested: "false"},
+		{name: "supported audio on", supported: true, requested: "true", want: true},
+		{name: "supported audio off", supported: true, requested: "false", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profile := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceNewAPIChannel2), "ai-u-video").Video
+			profile.GenerateAudio.Supported = tc.supported
+			input := canvasGenerationInput{Mode: "video", Prompt: "a short clip", VideoCapability: profile, Config: providerConfig{
+				Model: "ai-u-video", InterfaceType: string(model.ChannelInterfaceNewAPIChannel2), VideoSeconds: "6", VideoGenerateAudio: tc.requested,
+			}}
+			body := officialVideoCreateBody(t, input)
+			value, present := body["generate_audio"]
+			if !tc.supported {
+				if present {
+					t.Fatalf("unsupported model sent generate_audio=%#v", value)
+				}
+				return
+			}
+			if !present || value != tc.want {
+				t.Fatalf("generate_audio=%#v present=%v, want %#v", value, present, tc.want)
+			}
+		})
+	}
+}
+
 func TestProviderMediaHydrationPolicyPrefersObjectURLs(t *testing.T) {
 	prefer := providerMediaHydrationPolicyFor(context.Background(), canvasGenerationInput{Config: providerConfig{InterfaceType: string(model.ChannelInterfaceGrokImage)}})
 	if prefer.requireURL || !prefer.preferURL {
@@ -121,7 +154,7 @@ func TestChannelAPIURLNormalizesConfiguredVersionPrefix(t *testing.T) {
 		{name: "ark v3 chat", base: "https://ark.example.com/api/v3", path: "/chat/completions", want: "https://ark.example.com/api/v3/chat/completions"},
 		{name: "ark v3 responses", base: "https://ark.example.com/api/v3", path: "/responses", want: "https://ark.example.com/api/v3/responses"},
 		{name: "path carries ark v3", base: "https://ark.example.com", path: "/api/v3/images/generations", want: "https://ark.example.com/api/v3/images/generations"},
-		{name: "path carries autodl api v1", base: "https://autodl.art", path: "/api/v1/comfyui/comfyui_workflow/workflow-1", want: "https://autodl.art/api/v1/comfyui/comfyui_workflow/workflow-1"},
+		{name: "path carries autodl api v1", base: "https://autodl-art.relay.example.invalid", path: "/api/v1/comfyui/comfyui_workflow/workflow-1", want: "https://autodl-art.relay.example.invalid/api/v1/comfyui/comfyui_workflow/workflow-1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

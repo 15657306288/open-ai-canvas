@@ -1,0 +1,90 @@
+.app-user-workspace .is-mode-shell > .app-workspace-topbar {
+    z-index: var(--z-toolbar);
+}
+
+.app-user-workspace .is-mode-shell > .app-workspace-main-row {
+    position: relative;
+    isolation: isolate;
+}
+
+.workspace-mode-entry {
+    position: relative;
+    flex: none;
+    margin-inline-end: auto;
+}
+
+.creation-mode-trigger {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--r-md);
+    color: var(--user-ink);
+    font-size: var(--fs-ui);
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.creation-mode-trigger:hover,
+.creation-mode-trigger[data-open] {
+    background: var(--user-surface-hover);
+}
+
+.creation-mode-logo {
+    display: grid;
+    place-items: center;
+}
+
+.creation-mode-commerce-glyph {
+    color: var(--ms-accent-strong);
+}
+
+.creation-mode-hint {
+    position: absolute;
+    inset-block-start: calc(100% + var(--space-3));
+    inset-inline-start: 0;
+    z-index: var(--z-popover);
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    width: max-content;
+    max-width: min(296px, calc(100dvw - var(--space-8)));
+    padding: var(--space-3) var(--space-2) var(--space-3) var(--space-3);
+    border: var(--stroke-1) solid var(--user-border);
+    border-radius: var(--r-lg);
+    background: var(--user-surface);
+    color: var(--user-ink);
+    box-shadow: var(--elevation-overlay);
+}
+
+.creation-mode-hint::before {
+    position: absolute;
+    inset-block-start: calc(var(--space-1) * -1);
+    inset-inline-start: var(--space-6);
+    width: var(--space-2);
+    height: var(--space-2);
+    border-block-start: var(--stroke-1) solid var(--user-border);
+    border-inline-start: var(--stroke-1) solid var(--user-border);
+    background: inherit;
+    transform: rotate(45deg);
+    content: "";
+}
+
+.creation-mode-hint strong {
+    font-size: var(--fs-ui);
+    font-weight: 600;
+}
+
+.creation-mode-hint p {
+    margin-block-start: var(--space-1);
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+}
+
+@media (max-width: 560px) {
+    .creation-mode-trigger {
+        gap: var(--space-1);
+        padding-inline: var(--space-1);
+    }
+}

@@ -96,6 +96,15 @@
     color: var(--admin-status-error);
 }
 
+/* 生产内容视图：提示词列需要换行显示多行摘要，不跟随表格单行规则。 */
+[data-admin-root] .admin-request-logs .ant-table-cell.admin-log-prompt-cell {
+    white-space: normal;
+}
+
+[data-admin-root] .admin-log-prompt {
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
 .admin-request-logs .admin-log-thumbnail {
     position: relative;
     display: grid;
@@ -360,6 +369,156 @@
     flex: none;
     margin-inline-start: var(--space-2);
     color: var(--admin-text-muted);
+}
+
+.api-log-content-body {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 12px 16px 16px;
+}
+
+.api-log-content-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 24px;
+    margin-bottom: 6px;
+    color: var(--admin-text);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.api-log-content-label .ant-typography {
+    color: var(--admin-text-muted);
+    font-size: 11px;
+    font-weight: 400;
+}
+
+.api-log-prompt {
+    max-height: min(30vh, 280px);
+    margin: 0;
+    overflow: auto;
+    padding: 10px 12px;
+    border: 1px solid var(--admin-border);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--admin-canvas) 84%, var(--admin-text) 4%);
+    color: var(--admin-text);
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.api-log-content-empty {
+    color: var(--admin-text-muted);
+    font-size: 12px;
+}
+
+.api-log-media-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    gap: 8px;
+}
+
+.api-log-media-tile {
+    position: relative;
+    aspect-ratio: 1;
+    overflow: hidden;
+    padding: 0;
+    border: 1px solid var(--admin-border);
+    border-radius: 8px;
+    background: rgb(0 0 0 / 0.9);
+    cursor: zoom-in;
+}
+
+.api-log-media-tile:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--admin-text) 35%, var(--admin-border));
+}
+
+.api-log-media-tile:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--admin-text) 55%, transparent);
+    outline-offset: 2px;
+}
+
+.api-log-media-tile:disabled {
+    cursor: not-allowed;
+}
+
+.api-log-media-tile-index {
+    position: absolute;
+    bottom: 4px;
+    left: 4px;
+    min-width: 18px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: rgb(0 0 0 / 0.65);
+    color: #fff;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    line-height: 18px;
+    text-align: center;
+}
+
+.api-log-ref-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0 2px;
+    padding: 1px 6px 1px 2px;
+    border: 1px solid color-mix(in srgb, #3b82f6 45%, var(--admin-border));
+    border-radius: 6px;
+    background: color-mix(in srgb, #3b82f6 12%, transparent);
+    color: var(--admin-text);
+    font: inherit;
+    font-size: 12px;
+    line-height: 20px;
+    vertical-align: middle;
+    cursor: zoom-in;
+}
+
+.api-log-ref-chip img,
+.api-log-ref-chip-icon {
+    display: inline-grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    background: rgb(0 0 0 / 0.75);
+    color: #fff;
+    object-fit: cover;
+}
+
+.api-log-ref-chip[data-missing] {
+    padding-left: 6px;
+    border-color: color-mix(in srgb, #ef4444 55%, var(--admin-border));
+    background: color-mix(in srgb, #ef4444 12%, transparent);
+    color: #ef4444;
+    cursor: help;
+}
+
+.api-log-ref-caption {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 14px 6px 5px;
+    background: linear-gradient(to top, rgb(0 0 0 / 0.82), transparent);
+    color: #fff;
+    font-size: 11px;
+    line-height: 1.35;
+    text-align: left;
+}
+
+.api-log-ref-caption span {
+    overflow: hidden;
+    color: rgb(255 255 255 / 0.8);
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .api-log-recovery-body {
@@ -628,5 +787,15 @@
 
     .api-log-payload-section .ant-tabs-tab + .ant-tabs-tab {
         margin-inline-start: var(--space-3);
+    }
+}
+
+@media (max-width: 680px) {
+    .api-log-content-body {
+        padding-inline: 12px;
+    }
+
+    .api-log-media-grid {
+        grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
     }
 }

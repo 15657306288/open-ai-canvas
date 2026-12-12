@@ -11,6 +11,7 @@ type FormValues = {
     title: string;
     description?: string;
     image: string;
+    videoUrl?: string;
     mode: CreationInspiration["mode"];
     category?: string;
     tags?: string;
@@ -24,6 +25,7 @@ function toFormValues(item: CreationInspiration | null): FormValues {
         title: item?.title ?? "",
         description: item?.description ?? "",
         image: item?.image ?? "",
+        videoUrl: item?.videoUrl ?? "",
         mode: item?.mode ?? "image",
         category: item?.category ?? "",
         tags: item?.tags?.join("，") ?? "",
@@ -60,6 +62,7 @@ export function InspirationEditorModal({
             title: values.title,
             description: values.description ?? "",
             image: values.image,
+            videoUrl: values.videoUrl,
             mode: values.mode,
             prompt: values.prompt,
             promptZh: values.promptZh,
@@ -111,6 +114,9 @@ export function InspirationEditorModal({
                     </Form.Item>
                     <Form.Item name="image" label="封面地址" rules={[{ required: true, message: "请填写封面图片地址" }]}>
                         <Input placeholder="https:// 开头的图片地址，或 /public 下的本地路径" />
+                    </Form.Item>
+                    <Form.Item name="videoUrl" label="视频地址（视频条目可选）">
+                        <Input placeholder="https:// 开头的 MP4 地址，或 /public 下的本地路径" />
                     </Form.Item>
                     <div className="grid gap-x-4 sm:grid-cols-3">
                         <Form.Item name="mode" label="创作类型" rules={[{ required: true }]}>

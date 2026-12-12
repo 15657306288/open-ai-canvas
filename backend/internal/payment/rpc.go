@@ -152,14 +152,7 @@ func (p *RPCProvider) call(ctx context.Context, request rpcRequest, output any) 
 			message = "支付插件返回失败"
 		}
 		providerErr := &ProviderError{Code: response.Code, Message: message}
-		switch response.Code {
-		case paymentsdk.RPCCodeOrderNotFound:
-			providerErr.Cause = ErrOrderNotFound
-		case paymentsdk.RPCCodeOrderNotPaid:
-			providerErr.Cause = ErrOrderNotPaid
-		case paymentsdk.RPCCodeTradeBillNotFound:
-			providerErr.Cause = ErrTradeBillNotFound
-		}
+		providerErr.Cause = paymentRPCSentinel(response.Code, message)
 		return providerErr
 	}
 	if output == nil || len(response.Data) == 0 {
@@ -167,6 +160,18 @@ func (p *RPCProvider) call(ctx context.Context, request rpcRequest, output any) 
 	}
 	if err := json.Unmarshal(response.Data, output); err != nil {
 		return fmt.Errorf("解析支付插件数据失败：%w", err)
+	}
+	return nil
+}
+
+func paymentRPCSentinel(code, message string) error {
+	switch code {
+	case paymentsdk.RPCCodeOrderNotFound:
+		return ErrOrderNotFound
+	case paymentsdk.RPCCodeOrderNotPaid:
+		return ErrOrderNotPaid
+	case paymentsdk.RPCCodeTradeBillNotFound:
+		return ErrTradeBillNotFound
 	}
 	return nil
 }

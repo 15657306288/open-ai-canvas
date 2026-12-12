@@ -1,5 +1,5 @@
-plugin-packages/*.sh text eol=lf
-deploy/yingce-state/** text eol=lf
-deploy/yingce-state/sql/*.gz binary
-plugin-packages/*.yingce-plugin binary
-deploy/faceguard/** text eol=lf
+*.sh text eol=lf
+
+# The embedded third-party snapshots are verified against source byte hashes.
+backend/internal/ecommerceskills/licenses/*.txt -text
+backend/internal/ecommerceskills/packages/*/SKILL.md -text

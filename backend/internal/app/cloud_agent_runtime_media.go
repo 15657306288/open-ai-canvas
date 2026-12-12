@@ -48,7 +48,11 @@ func (s *Service) enqueueCloudAgentTask(run *model.CloudAgentExecution, state *c
 	}
 	remaining := int64(math.Floor(state.Request.Budget.MaxCredits * float64(CreditScale)))
 	for _, order := range orders {
-		remaining -= order.AmountMicrocredits
+		if state.Request.PermissionMode == cloudAgentOmniMode {
+			remaining -= omniCommittedBudget(order)
+		} else {
+			remaining -= order.AmountMicrocredits
+		}
 	}
 	if remaining < 0 {
 		return s.failCloudAgent(run, state, "Agent 累计预算已耗尽")
@@ -368,7 +372,7 @@ func (s *Service) advanceCloudAgentMedia(run *model.CloudAgentExecution, state *
 			// A billed generation failure is a tool result, not a dead run: the
 			// model must still be able to tell the user what happened. Only a
 			// canvas write that cannot land is terminal for the whole turn.
-			if writeErr != nil {
+			if writeErr != nil || (state.Request.PermissionMode == cloudAgentOmniMode && task.Status != model.TaskStatusSucceeded) {
 				if current.Status != "cancelled" {
 					current.Status = "failed"
 				}

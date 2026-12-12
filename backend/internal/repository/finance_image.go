@@ -55,6 +55,18 @@ func settleImageBillingOrder(tx *gorm.DB, order model.BillingOrder, providerRequ
 	if actual > reserved || (billingChargeLimitApplies(order) && actual > order.ChargeLimitMicrocredits) || int64(len(order.ImageUsage.Outputs)) > order.ImageMaxOutputImages || order.ImageUsage.InputImages > order.ImageInputImages {
 		return errors.New("图片实际费用或用量超过本次预留上限，需人工核对")
 	}
+	if order.DeductedUpfront {
+		refund := reserved - actual
+		if err := directBillingAdjustment(tx, &order, refund, "图片实际费用低于预扣，差额退回"); err != nil {
+			return err
+		}
+		now := time.Now()
+		updates := map[string]any{"status": model.BillingStatusSettled, "quantity": len(order.ImageUsage.Outputs), "actual_amount_microcredits": actual, "uncapped_amount_microcredits": actual, "refunded_amount_microcredits": refund, "settled_at": &now, "updated_at": now}
+		if providerRequestID != "" {
+			updates["provider_request_id"] = providerRequestID
+		}
+		return updateBillingOrderState(tx, order, updates)
+	}
 	settlement, err := settleOrderPools(tx, order, reserved, actual, false, "预留积分不足以完成图片结算", "预留积分不足以完成图片结算")
 	if err != nil {
 		return err

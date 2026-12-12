@@ -7,8 +7,17 @@ const viewport = () => ({ width: window.innerWidth, height: window.innerHeight }
  * 入口的拖拽、点击与键盘移动。指针处理器（onPointer*）可以挂在入口按钮上，也可以挂在按钮内的身体热区上
  * （大形象外框不接收指针）；指针捕获落在挂处理器的元素上，因此该元素必须能被命中。
  */
-export function useAgentLauncherPosition(onOpen: () => void, width = 76, height = 76, inCanvasEditor = true, minRight = 0) {
+/**
+ * minRight 只影响显示与新手势起点（例如避开页面右侧滚动条），不改写已保存的位置；
+ * minimumBottom 保证入口不压住底部导航等固定控件。
+ */
+export function useAgentLauncherPosition(onOpen: () => void, width = 76, height = 76, inCanvasEditor = true, minRight = 0, minimumBottom = 20) {
     const size = { width, height };
+    const clampPosition = (candidate: AgentLauncherPosition) => {
+        const bounds = viewport();
+        const position = clampAgentLauncherPosition(candidate, bounds, size);
+        return { ...position, bottom: Math.min(Math.max(position.bottom, minimumBottom), Math.max(20, bounds.height - height - 20)) };
+    };
     const preference = useRef<string | null>(null);
     const [position, setPosition] = useState(() => {
         try {
@@ -18,7 +27,7 @@ export function useAgentLauncherPosition(onOpen: () => void, width = 76, height 
         }
         return restoreAgentLauncherPosition(preference.current, viewport(), size, inCanvasEditor);
     });
-    const shown = position.right < minRight ? clampAgentLauncherPosition({ ...position, right: minRight }, viewport(), size) : position;
+    const shown = position.right < minRight ? clampPosition({ ...position, right: minRight }) : position;
     const [dragging, setDragging] = useState(false);
     const gestureRef = useRef<(AgentLauncherGesture & { pointerId: number }) | null>(null);
     const suppressClick = useRef(false);
@@ -33,11 +42,11 @@ export function useAgentLauncherPosition(onOpen: () => void, width = 76, height 
     };
 
     useEffect(() => {
-        const resize = () => setPosition((current) => (gestureRef.current ? clampAgentLauncherPosition(current, viewport(), size) : restoreAgentLauncherPosition(preference.current, viewport(), size, inCanvasEditor)));
+        const resize = () => setPosition((current) => clampPosition(gestureRef.current ? clampAgentLauncherPosition(current, viewport(), size) : restoreAgentLauncherPosition(preference.current, viewport(), size, inCanvasEditor)));
         resize();
         window.addEventListener("resize", resize);
         return () => window.removeEventListener("resize", resize);
-    }, [width, height, inCanvasEditor]);
+    }, [width, height, inCanvasEditor, minimumBottom]);
 
     const onPointerDown = (event: PointerEvent<HTMLElement>) => {
         event.stopPropagation();
@@ -56,14 +65,15 @@ export function useAgentLauncherPosition(onOpen: () => void, width = 76, height 
         event.preventDefault();
         suppressClick.current = true;
         setDragging(true);
-        setPosition(next.position);
+        setPosition(clampPosition(next.position));
     };
     const finish = (event: PointerEvent<HTMLElement>, cancelled: boolean) => {
         event.stopPropagation();
         const gesture = gestureRef.current;
         if (!gesture || gesture.pointerId !== event.pointerId) return;
         gestureRef.current = null;
-        const next = cancelled ? { dragged: gesture.dragged, position: clampAgentLauncherPosition(position, viewport(), size) } : moveAgentLauncher(gesture, event.clientX, event.clientY, viewport(), size);
+        const next = cancelled ? { dragged: gesture.dragged, position: clampPosition(position) } : moveAgentLauncher(gesture, event.clientX, event.clientY, viewport(), size);
+        next.position = clampPosition(next.position);
         suppressClick.current = cancelled || next.dragged;
         setDragging(false);
         if (next.dragged || cancelled) setPosition(next.position);
@@ -86,7 +96,7 @@ export function useAgentLauncherPosition(onOpen: () => void, width = 76, height 
         const offset = offsets[event.key];
         if (!offset) return;
         event.preventDefault();
-        const next = clampAgentLauncherPosition({ right: shown.right + offset[0], bottom: shown.bottom + offset[1] }, viewport(), size);
+        const next = clampPosition({ right: shown.right + offset[0], bottom: shown.bottom + offset[1] });
         setPosition(next);
         save(next);
     };

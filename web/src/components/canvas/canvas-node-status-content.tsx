@@ -13,7 +13,7 @@ import {
     type GenerationPhase,
 } from "@/lib/generation-task-display";
 import { AlertCircle, AlertTriangle, AudioLines, CloudOff, FileText, Film, Image as ImageIcon, RefreshCw, RotateCcw, ShieldAlert, Type, type LucideIcon } from "lucide-react";
-import { type CSSProperties, type MouseEvent } from "react";
+import { useLayoutEffect, useRef, type CSSProperties, type MouseEvent } from "react";
 import { useTaskElapsed } from "@/hooks/use-task-elapsed";
 import { canvasNodeCanResyncTask } from "@/lib/canvas/canvas-task-state";
 import { CONTENT_MODERATION_ERROR_CODE, generationErrorMessage, isContentModerationError } from "@/lib/generation-error";
@@ -48,6 +48,26 @@ function stopCanvasPointer(event: MouseEvent) {
     event.stopPropagation();
 }
 
+function useGenerationStateSize() {
+    const ref = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        const element = ref.current;
+        if (!element) return;
+        // Chromium 会在尺寸查询容器里的秒表文字更新时重启动画。只在实测尺寸跨档时切换布局。
+        const observer = new ResizeObserver(([entry]) => {
+            if (!entry) return;
+            const { width, height } = entry.contentRect;
+            const density = height <= 92 ? "minimal" : height <= 140 ? "compact" : height <= 190 ? "short" : height <= 230 ? "medium" : "full";
+            const narrow = width <= 160 ? "true" : "false";
+            if (element.dataset.density !== density) element.dataset.density = density;
+            if (element.dataset.narrow !== narrow) element.dataset.narrow = narrow;
+        });
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, []);
+    return ref;
+}
+
 function TaskDetailButton({ node, onOpenTaskDetails }: Pick<CanvasNodeContentProps, "node" | "onOpenTaskDetails">) {
     const taskId = node.metadata?.taskId;
     if (!taskId || !onOpenTaskDetails) return null;
@@ -70,6 +90,7 @@ function TaskDetailButton({ node, onOpenTaskDetails }: Pick<CanvasNodeContentPro
 }
 
 export function LoadingContent({ node, theme, onOpenTaskDetails }: Pick<CanvasNodeContentProps, "node" | "theme" | "onOpenTaskDetails">) {
+    const stateRef = useGenerationStateSize();
     const metadata = node.metadata;
     const taskId = metadata?.taskId;
     const displayTask = {
@@ -93,7 +114,7 @@ export function LoadingContent({ node, theme, onOpenTaskDetails }: Pick<CanvasNo
     const hint = workflow ? "" : generationPhaseHint(phase, kind, metadata?.taskStage);
     const meta = uncertain ? "" : [progress !== null ? `${progress}%` : "", startedAt ? `已用时 ${elapsed}` : ""].filter(Boolean).join(" · ");
     return (
-        <div className="canvas-gen-state" data-phase={phase} data-saving={phase === "saving" ? generationTaskSavingState(metadata?.taskStage) : undefined} style={canvasGenerationStateStyle(theme)}>
+        <div ref={stateRef} className="canvas-gen-state" data-phase={phase} data-saving={phase === "saving" ? generationTaskSavingState(metadata?.taskStage) : undefined} style={canvasGenerationStateStyle(theme)}>
             <span className="canvas-gen-indicator" aria-hidden="true">
                 {uncertain ? (
                     <AlertTriangle />
@@ -118,7 +139,8 @@ export function LoadingContent({ node, theme, onOpenTaskDetails }: Pick<CanvasNo
                     <span className="canvas-gen-hint">{hint}</span>
                 ) : null}
             </span>
-            {!uncertain && !workflow ? <GenerationPhaseSteps className="canvas-gen-steps" step={generationPhaseStep(phase)} progress={progress} /> : null}
+            {/* 百分比在上方如实显示；阶段条持续流动，避免上游暂未更新数值时看起来已停住。 */}
+            {!uncertain && !workflow ? <GenerationPhaseSteps className="canvas-gen-steps" step={generationPhaseStep(phase)} /> : null}
             <TaskDetailButton node={node} onOpenTaskDetails={onOpenTaskDetails} />
         </div>
     );
@@ -155,6 +177,7 @@ function canvasFailureView(node: CanvasNodeData): CanvasFailureView {
 }
 
 export function ErrorContent({ node, theme, onRetry, onReloadResource, onOpenTaskDetails }: Pick<CanvasNodeContentProps, "node" | "theme" | "onRetry" | "onReloadResource" | "onOpenTaskDetails">) {
+    const stateRef = useGenerationStateSize();
     const view = canvasFailureView(node);
     const Icon = view.icon;
     const runAction = (action?: (node: CanvasNodeData) => void) => (event: MouseEvent) => {
@@ -163,7 +186,7 @@ export function ErrorContent({ node, theme, onRetry, onReloadResource, onOpenTas
     };
     const actionProps = { type: "button" as const, onMouseDown: stopCanvasPointer, onPointerDown: stopCanvasPointer };
     return (
-        <div className="canvas-gen-state is-failure" data-tone={view.tone} style={canvasGenerationStateStyle(theme)}>
+        <div ref={stateRef} className="canvas-gen-state is-failure" data-tone={view.tone} style={canvasGenerationStateStyle(theme)}>
             <span className="canvas-gen-indicator" aria-hidden="true">
                 <Icon />
             </span>
@@ -185,10 +208,6 @@ export function ErrorContent({ node, theme, onRetry, onReloadResource, onOpenTas
                             <button {...actionProps} className="canvas-gen-action is-primary" onClick={runAction(onReloadResource)}>
                                 <RefreshCw aria-hidden="true" />
                                 重新获取
-                            </button>
-                            <button {...actionProps} className="canvas-gen-action" onClick={runAction(onRetry)}>
-                                <RotateCcw aria-hidden="true" />
-                                重新生成
                             </button>
                         </>
                     ) : (

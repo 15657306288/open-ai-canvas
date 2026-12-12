@@ -11,7 +11,6 @@ export function commerceLayoutReference(draft: EcommerceDraft): EcommerceReferen
 
 export function commerceOutputLayoutReference(draft: EcommerceDraft, index: number): EcommerceReference | undefined {
     const sources = commerceLayoutReferences(draft);
-    if (!sources.length) return undefined;
     return sources[index % sources.length];
 }
 
@@ -49,12 +48,13 @@ export function commerceReferenceInstruction(draft: EcommerceDraft): string {
     if (draft.detailScreenCount !== undefined) {
         const count = draft.detailScreenCount;
         const output = count > 0 ? `沿内容边界规划恰好 ${count} 张，记录实际识别到的原始屏数。` : "按语义识别到的实际屏数出图，最多 20 张。超过时沿内容边界合并相邻屏。";
-        return `${shared}逐图从上到下识别独立信息模块和原始屏数，局部放大阅读窗只供查阅。按上传顺序完整覆盖每张原图。${output}每张附 referenceScreen，注明原图 ID、全套屏序、起止坐标、内容、版式、视觉、商品出镜方式 productView（whole/detail/supporting/none），以及与下一张衔接的 bottomJoin。中段屏延续上一张的底部背景、纹理和装饰，保证拼接时的连续性。`;
+        return `${shared}逐图从上到下识别独立信息模块和原始屏数，局部放大阅读窗只供查阅。按上传顺序完整覆盖每张原图。${output}每张附 referenceScreen，注明原图 ID、全套屏序、起止坐标、内容、版式和视觉，以及与下一张衔接的 bottomJoin。中段屏延续上一张的底部背景、纹理和装饰，保证拼接时的连续性。`;
     }
-    return `${shared}\n本轮是长图详情页逐屏参考。必须按上传顺序逐张从上到下看完整长图，按照标题、背景转换、内容主题与版式分区识别真实屏幕，不能按均匀高度机械分屏。附加的局部放大阅读图仅帮助看清原图，阅读图数量不等于屏数。每个原图内容屏对应 images 中一项，依原顺序逐屏生成，不能漏屏、合并屏、重复屏，不能硬凑用户旧的 count。所有借鉴图合计最多30屏；如超过30屏或图片无法看清，返回明确错误而不是猜测。每项必须有 referenceScreen：{sourceResourceId:"对应借鉴图的资源ID",screenIndex:跨所有来源从1连续递增的整数,top:该原长图中起点比例0到1,bottom:终点比例0到1,content:"该屏讲述什么",layout:"原屏的主体/文字位置、比例、留白和信息层级",visual:"原屏图片内容、景别、背景、光影与配色",productView:"原屏商品出镜方式，取whole/detail/supporting/none之一",sourceCopy:"识别到的原文，模糊处说明看不清，不能补造",bottomJoin:"非末屏下边缘与下一屏的色彩、渐变或背景轮廓衔接方案"}。每张来源的首屏top=0、末屏bottom=1、同一来源相邻屏边界相接；完整处理一张后再处理下一张，不能交错或遗漏来源。坐标始终相对该原长图，不是局部阅读图。referenceScreen仅记录原图观察，当前商品文案写入copy，最终画面指令写入prompt。逐屏保持对应主题、版式与画面表达，并延续整体风格，不强制换机位或套固定九屏顺序。每项是单独一屏的成品，不输出整条长图拼接或多屏缩略图。`;
+    return `${shared}\n本轮是长图详情页逐屏参考。必须按上传顺序逐张从上到下看完整长图，按照标题、背景转换、内容主题与版式分区识别真实屏幕，不能按均匀高度机械分屏。附加的局部放大阅读图仅帮助看清原图，阅读图数量不等于屏数。每个原图内容屏对应 images 中一项，依原顺序逐屏生成，不能漏屏、合并屏、重复屏，不能硬凑用户旧的 count。所有借鉴图合计最多30屏；如超过30屏或图片无法看清，返回明确错误而不是猜测。每项必须有 referenceScreen：{sourceResourceId:"对应借鉴图的资源ID",screenIndex:跨所有来源从1连续递增的整数,top:该原长图中起点比例0到1,bottom:终点比例0到1,content:"该屏讲述什么",layout:"原屏的主体/文字位置、比例、留白和信息层级",visual:"原屏图片内容、景别、背景、光影与配色",sourceCopy:"识别到的原文，模糊处说明看不清，不能补造"}。每张来源的首屏top=0、末屏bottom=1、同一来源相邻屏边界相接；完整处理一张后再处理下一张，不能交错或遗漏来源。坐标始终相对该原长图，不是局部阅读图。referenceScreen仅记录原图观察，当前商品文案写入copy，最终画面指令写入prompt。逐屏保持对应主题、版式与画面表达，并延续整体风格，不强制换机位或套固定九屏顺序。每项是单独一屏的成品，不输出整条长图拼接或多屏缩略图。`;
 }
 
 export function validateCommerceReferencePlan(plan: EcommercePlan, draft: EcommerceDraft) {
+    if (draft.imageType === "detail" && draft.detailCreationMode === "free") return;
     if (!draft.referenceMode || draft.referenceMode === "product") return;
     const sources = commerceLayoutReferences(draft);
     if (!sources.length || new Set(sources.map((source) => source.resourceId)).size !== sources.length || typeof plan.referenceSummary !== "string" || !plan.referenceSummary.trim()) throw new Error("参考图分析不完整，请重新策划");
@@ -95,7 +95,6 @@ export function validateCommerceReferencePlan(plan: EcommercePlan, draft: Ecomme
             screen.bottom <= bottom ||
             [screen.content, screen.layout, screen.visual].some((value) => typeof value !== "string" || !value.trim()) ||
             (count !== undefined && index < plan.images.length - 1 && (typeof screen.bottomJoin !== "string" || !screen.bottomJoin.trim())) ||
-            (screen.bottomJoin != null && typeof screen.bottomJoin !== "string") ||
             (screen.sourceCopy != null && typeof screen.sourceCopy !== "string")
         )
             throw new Error(`第${index + 1}屏的参考范围或内容识别不完整，请重新策划`);

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"strconv"
 	"strings"
 	"time"
 
@@ -348,9 +347,7 @@ func cloudAgentMediaBatchResourceIDs(input map[string]any) []string {
 }
 
 func cloudAgentCreditsLabel(micro int64) string {
-	value := float64(micro) / float64(CreditScale)
-	text := strconv.FormatFloat(math.Round(value*100)/100, 'f', -1, 64)
-	return text + " 积分"
+	return formatCreditAmount(micro) + " 积分"
 }
 
 // cloudAgentMediaBatchItemAdmissionError 只把"去掉这一条就能继续"的问题交回模型修正；
@@ -680,7 +677,7 @@ func (s *Service) startCloudAgentMediaBatch(run *model.CloudAgentExecution, stat
 }
 
 func (s *Service) startCloudAgentMediaBatchRunner(userID, runID string) {
-	if s == nil || runID == "" {
+	if s == nil || runID == "" || agentHandoffGateClosed() {
 		return
 	}
 	key := "batch:" + runID

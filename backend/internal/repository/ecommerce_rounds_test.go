@@ -22,6 +22,11 @@ func ecommerceRoundsTestDB(t *testing.T) *gorm.DB {
 	if err := db.AutoMigrate(&model.EcommerceProject{}, &model.EcommerceRound{}); err != nil {
 		t.Fatal(err)
 	}
+	conn, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
 	return db
 }
 

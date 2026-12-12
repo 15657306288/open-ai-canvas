@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import { Button, Spin } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Mic, Square, X } from "lucide-react";
@@ -32,7 +33,7 @@ export function VoiceRecordingInline({ onTranscribed, onCancel }: VoiceRecording
         wasListening.current = false;
         if (text) callbacks.current.onTranscribed(text);
         else {
-            setEmptyError("未识别到语音内容，请重试");
+            setEmptyError(translate("home.voice.noSpeechContent"));
             stopping.current = false;
         }
     }, [stop]);
@@ -73,7 +74,7 @@ export function VoiceRecordingInline({ onTranscribed, onCancel }: VoiceRecording
         setTranscribing(false);
         start();
     };
-    const displayError = !supported ? "当前浏览器不支持语音识别，请使用 Chrome 或 Edge" : error?.message || emptyError;
+    const displayError = !supported ? translate("home.voice.unsupportedBrowser") : error?.message || emptyError;
     return (
         <div className="voice-recording-inline flex min-w-0 flex-1 items-center gap-2 rounded-lg border px-2 py-2" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }}>
             {displayError ? (

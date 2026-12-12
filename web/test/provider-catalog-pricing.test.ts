@@ -3,6 +3,10 @@ import { describe, expect, test } from "bun:test";
 import { applyMarkup, matchesProvider, tierPriceLines, tierSpecLabel, validMarkup } from "../src/pages/admin/channels/provider-catalog-pricing";
 
 describe("provider catalog pricing", () => {
+    test("keeps the configured Kling sale price independent of unknown upstream cost", () => {
+        const tier = { billingMode: "per_second" as const, costUnitMicrocredits: 0, costInputMicrocredits: 0, costOutputMicrocredits: 0, costCachedMicrocredits: 0, fixedSaleMicrocredits: 50_000_000, costUnknown: true };
+        expect(tierPriceLines("video", tier, 30)[0].sale).toBe(50_000_000);
+    });
     test("applies markup with ceil like the backend", () => {
         expect(applyMarkup(1_200_000, 30)).toBe(1_560_000);
         expect(applyMarkup(1, 30)).toBe(2);

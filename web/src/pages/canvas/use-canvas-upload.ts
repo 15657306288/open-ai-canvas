@@ -1,3 +1,4 @@
+import { useNativeDropState } from "@/hooks/use-native-drop-state";
 import { translate } from "@/i18n";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type Dispatch, type DragEvent, type SetStateAction } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -105,7 +106,7 @@ export function useCanvasUpload({ canvasId, domainProjectId, nodesRef, selectedN
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
     const [uploadModalOpen, setUploadModalOpen] = useState(false);
     const [uploadStatus, setUploadStatus] = useState<CanvasUploadStatus | null>(null);
-    const [fileDropActive, setFileDropActive] = useState(false);
+    const [fileDropActive, setFileDropActive] = useNativeDropState(() => { fileDragDepthRef.current = 0; });
 
     const uploadSessionRef = useRef({ active: true });
     useEffect(() => {

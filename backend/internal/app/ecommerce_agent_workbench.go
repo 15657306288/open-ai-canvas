@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -507,11 +508,15 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 		return prompt, nil
 	}
 	stage := stringValue(metadata["stage"])
+	if stage == ecommercePackageRecognitionStage {
+		return s.prepareEcommercePackageRecognition(userID, input, metadata)
+	}
 	// The workbench sends directions as a one-line request and reads back
 	// {recommendationId, directions}; only this adapter writes that contract.
 	// The task runs on its own routed model and charge, so AI_MODE (the
 	// standalone Agent provider switch) must not turn it off.
-	if !ecommerceWorkbenchEnabled() && stage != "creative-directions" {
+	progressive, _ := metadata["ecommerceProgressive"].(bool)
+	if !ecommerceWorkbenchEnabled() && stage != "creative-directions" && !(progressive && stage == "planning") {
 		if stage != "planning" {
 			return prompt, nil
 		}
@@ -577,6 +582,33 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 	var draft EcommerceDraft
 	if err := json.Unmarshal([]byte(project.DraftJSON), &draft); err != nil {
 		return "", BadAuthRequest("商品草稿数据损坏")
+	}
+	resumeAfter := intValue(metadata["ecommerceResumeAfter"])
+	var savedPlan model.EcommercePlan
+	if resumeAfter != 0 {
+		if stage != "planning" || !progressive || draft.Execution == nil || draft.Execution.Status != "queued" ||
+			json.Unmarshal([]byte(project.PlanJSON), &savedPlan) != nil || resumeAfter <= 0 || resumeAfter >= draft.Count ||
+			resumeAfter != ecommerceSubmittedPrefix(draft, savedPlan) {
+			return "", BadAuthRequest("续做的策划进度已变化，请刷新后重试")
+		}
+	}
+	// Execution is a server control record, not product evidence. In particular
+	// its original prompt must not recursively re-enter the model snapshot.
+	draft.Execution = nil
+	if stage == "planning" && draft.AutoPackage != nil && draft.AutoPackage.ReferenceTaskID != "" && resumeAfter == 0 {
+		return s.prepareReferenceDetailPackage(draft, input, metadata)
+	}
+	if stage == "planning" && ecommerceFreeDetail(draft) && resumeAfter == 0 {
+		draft, err = s.freeDetailPlanningDraft(userID, draft)
+		if err != nil {
+			return "", err
+		}
+		if draft.AutoPackage != nil {
+			return s.prepareFreeDetailPackage(userID, project.ID, draft, input, metadata)
+		}
+		// Replace the client planner text as well: it can contain a serialized
+		// copy of the auto-recognized outline that was just unlocked above.
+		prompt = "按服务端商品快照与补充要求完成本轮原创详情页；完整输出合同见下文。"
 	}
 	evidence := ecommerceImageLedEvidence(draft)
 	if stage == "creative-directions" {
@@ -664,6 +696,10 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 		// text task. The final JSON schema remains the existing workbench schema.
 		shotMethod := ecommerceagent.WorkbenchShotMethod
 		visualContract := "商品图只锁定商品身份，每张都要在新场景中重新拍摄商品（新机位、新布光、干净完整），不沿用商品照片的背景、光线、裁切、手部或内容物状态。详情页按【头部品牌详情页成品版式】为每屏选择骨架并写清标题、卖点条、图标气泡/放大窗与虚线引线的位置。visualStrategy 必须逐项继承选中 visualSystem 的配色、字体、场景、版式与图形；每张 prompt 重述这些固定约束并执行各自页面的变化，禁止退回默认冷灰棚拍。"
+		if ecommerceFreeDetail(draft) {
+			shotMethod = ecommerceFreeDetailMethod
+			visualContract = "商品参考仅锁定实物身份和可见结构；按照本轮完整购买叙事选择场景、机位与图文网格。用户明确风格优先，不继承系统自动大纲或通用台座模板。"
+		}
 		if ecommerceUsesVisualReference(draft) {
 			shotMethod = ecommerceagent.ReferencePlanningMethod
 			visualContract = "独立借鉴图约束构图、场景、光线、配色、字体与人物比例，商品图约束商品身份，两者不可混淆。visualStrategy 来自实际借鉴图；原屏已经规定的视觉关系优先于选中方向与品类示例。"
@@ -672,7 +708,7 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 		if !ecommerceUsesVisualReference(draft) {
 			prompt += "\n" + ecommerceagent.ProductPlanningKnowledge(knowledgeRequest.Category)
 		}
-		if !ecommerceUsesVisualReference(draft) && draft.DetailScreenCount == nil && draft.ImageType == "detail" {
+		if !ecommerceFreeDetail(draft) && !ecommerceUsesVisualReference(draft) && draft.DetailScreenCount == nil && (draft.ImageType == "detail" || (draft.AutoPackage != nil && slices.ContainsFunc(draft.AutoPackage.Slots, func(slot ecommercePackageSlot) bool { return slot.Kind == "detail" }))) {
 			prompt += "\n\n" + ecommerceagent.DetailPlanningKnowledge(draft.Platform, draft.Count) + "\n" + ecommerceagent.MarketingKnowledge(draft.Category+" "+draft.ProductName) + "\n" + ecommerceagent.WorkbenchDetailPlanningMethod + "\n" + ecommerceagent.ProductPlanningKnowledge(knowledgeRequest.Category)
 		}
 		if skillBlock != "" && !ecommerceUsesVisualReference(draft) {
@@ -681,7 +717,7 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 			metadata["ecommerceSelectedDirectionId"] = draft.CreativeDirectionID
 			metadata["ecommerceSkillTrace"] = skillTrace
 		}
-		if draft.ImageType == "detail" && !ecommerceUsesVisualReference(draft) {
+		if draft.ImageType == "detail" && !ecommerceFreeDetail(draft) && !ecommerceUsesVisualReference(draft) {
 			// Last blocks: take precedence over the earlier evidence-only copy rules.
 			category := strings.Join([]string{draft.Category, draft.ProductName, draft.Description, draft.Instruction}, " ")
 			if brief, ok := strategy["brief"].(map[string]any); ok {
@@ -693,7 +729,7 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 		// and persona outrank the fixed examples above, so planning the same
 		// style twice yields two different sets. Reference layouts (style and
 		// long-image modes) keep the user's own layout instead.
-		if !ecommerceUsesVisualReference(draft) {
+		if !ecommerceFreeDetail(draft) && !ecommerceUsesVisualReference(draft) {
 			variation := ecommerceDesignVariationFor(userID, project.ID, draft, ecommerceProductCategory(knowledgeRequest), ecommerceDirectionStyle(strategy, draft), ecommerceDirectionLabel(strategy, draft))
 			prompt += "\n\n" + variation.PromptBlock(draft.ImageType)
 			metadata["ecommerceDesignVariation"] = variation
@@ -721,19 +757,39 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 		if draft.ReferenceMode == "detail" {
 			metadata["requireDetailProductView"] = true
 		}
-		if !ecommerceUsesVisualReference(draft) && draft.ReferenceMode != "detail" && draft.ReferenceMode != "layout" && len(draft.CloneOptions) == 0 {
+		if draft.AutoPackage == nil && draft.ReferenceMode != "detail" && draft.ReferenceMode != "layout" && len(draft.CloneOptions) == 0 {
 			assignments := ecommerceagent.ShotAssignments(draft.Count, draft.ImageType, draft.Category+" "+draft.ProductName+" "+draft.Description+" "+draft.Instruction)
 			metadata["ecommerceShotAssignments"] = assignments
 			prompt += "\n【逐屏拍摄与购买叙事·必须执行】按实际张数建立完整叙事，每屏回答不同购买问题、使用独立机位，不可循环同一机位；每页 copy 必须独立创作，禁止重复完整标题或正文。下列机位优先于前面的随机版式示例，视觉风格仍继承已选方向。\n" + strings.Join(assignments, "\n")
 		}
-		prompt += "\n" + ecommerceConversationMemory(project, draft)
+		if !ecommerceFreeDetail(draft) {
+			prompt += "\n" + ecommerceConversationMemory(project, draft)
+		}
 		prompt += "\n\n" + ecommerceagent.LayoutSafetyRule
 	}
 	prompt += "\n" + ecommerceagent.PlatformKnowledgePrompt(draft.Platform, draft.Region, draft.ImageType, draft.TypeOptions["purpose"])
 	if stage == "planning" {
 		prompt += "\n【逐图文案交付检查】画面描述为空时也要主动写文案。按平台和出图设置逐张判断：仅明确禁止文字的图将 images[].copy 设为空字符串。其他图用指定语言写标题与适合本页的短句，按行合并到 images[].copy 字符串；不要只写在 prompt 或 headline 等其他字段。缺乏证据的规格、功效和认证从文案中省略，仍需围绕可见设计或使用场景写出本页文案。"
+		if progressive {
+			prompt += "\n【自动逐张生成】先完整输出商品摘要、视觉策略、事实列表、参考分析和质检列表，最后按页序输出 images；每项必须是完整且可独立生成的方案。保留原创场景、画面设计和文案，未经证实的商品参数、材质、功能或功效全部省略，不套用品类常见配置，不写进摘要、视觉策略或任何图片字段。"
+		}
+		if draft.AutoPackage != nil {
+			prompt += ecommercePackagePlanningPrompt(draft)
+			metadata["ecommerceAutoPackage"] = true
+		}
+		if resumeAfter > 0 {
+			prompt += ecommerceResumePlanningPrompt(resumeAfter, draft, savedPlan)
+		}
 		if ecommerceUsesVisualReference(draft) {
 			prompt += "\n\n" + ecommerceagent.ReferencePlanningMethod
+		}
+		if ecommerceFreeDetail(draft) && resumeAfter == 0 {
+			quality, err := s.freeDetailQualityContext(userID, project.ID, draft, metadata)
+			if err != nil {
+				return "", err
+			}
+			metadata["ecommerceDraft"] = draft
+			prompt += "\n" + quality
 		}
 	}
 	input["prompt"] = prompt
@@ -741,13 +797,24 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 }
 
 func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGenerationInput, result map[string]any) error {
+	return s.validateEcommerceWorkbenchPlan(userID, input, result, false)
+}
+
+func (s *Service) validateEcommerceWorkbenchPlan(userID string, input canvasGenerationInput, result map[string]any, partial bool) error {
 	if stringValue(input.Metadata["ecommerceAgentAdapter"]) != "workbench-v1" {
 		return nil
 	}
+	progressive, _ := input.Metadata["ecommerceProgressive"].(bool)
 	var draft EcommerceDraft
 	raw, _ := json.Marshal(input.Metadata["ecommerceDraft"])
 	if err := json.Unmarshal(raw, &draft); err != nil {
 		return err
+	}
+	if stringValue(input.Metadata["stage"]) == ecommercePackageRecognitionStage {
+		if ecommerceReferenceDetail(draft) && intValue(input.Metadata["ecommerceReferenceAnalysisVersion"]) == 1 {
+			return s.validateReferenceRecognition(draft, result)
+		}
+		return validateEcommercePackageRecognition(draft, result)
 	}
 	if stringValue(input.Metadata["stage"]) == "creative-directions" {
 		var analysis ecommerceagent.Analysis
@@ -802,8 +869,19 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 	if err := ecommerceParseJSON(stringValue(result["text"]), &plan); err != nil {
 		return err
 	}
-	if draft.ReferenceMode != "detail" && len(plan.Images) != draft.Count {
+	if draft.AutoPackage != nil && draft.AutoPackage.ReferenceTaskID != "" {
+		plan.ReferenceSummary = draft.AutoPackage.ReferenceSummary
+		plan.VisualStrategy = draft.AutoPackage.ReferenceSummary
+	}
+	resumeAfter := intValue(input.Metadata["ecommerceResumeAfter"])
+	if resumeAfter != 0 && (resumeAfter < 0 || resumeAfter >= draft.Count) {
+		return BadAuthRequest("续做的策划进度无效")
+	}
+	if draft.ReferenceMode != "detail" && !partial && len(plan.Images) != draft.Count-resumeAfter {
 		return BadAuthRequest("策划图片数量与本轮请求不一致")
+	}
+	if draft.AutoPackage != nil && !(draft.DetailScreenCount != nil && *draft.DetailScreenCount == 0) && len(plan.Images) > len(draft.AutoPackage.Slots)-resumeAfter {
+		return BadAuthRequest("策划图片数量超出自动套餐的设置")
 	}
 	if plan.ConfirmedFacts == nil || plan.UncertainFacts == nil || plan.QualityChecks == nil {
 		return BadAuthRequest("策划结果缺少事实或质检列表")
@@ -811,6 +889,28 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 	inferred := []string{}
 	for i := range plan.Images {
 		image := &plan.Images[i]
+		image.Ratio, image.Resolution = draft.Ratio, draft.Resolution
+		applyEcommercePackageSlot(draft, image, resumeAfter+i)
+		if err := applyFreeDetailCopySlots(draft, input.Metadata, image, resumeAfter+i); err != nil {
+			return err
+		}
+		if ecommerceReferenceDetail(draft) {
+			clearReferenceProductMarks(image)
+			if err := validateReferenceCopy(draft, *image, resumeAfter+i); err != nil {
+				return err
+			}
+			var lines []string
+			for _, copy := range image.ReferenceCopy {
+				if copy.Text != "" {
+					lines = append(lines, copy.Text)
+				}
+			}
+			image.Copy = strings.Join(lines, "\n")
+		}
+		if draft.AutoPackage != nil && draft.AutoPackage.ReferenceTaskID != "" {
+			image.Goal = defaultString(image.Goal, image.PerformanceAngle)
+			image.Fidelity = defaultString(image.Fidelity, ecommerceProductAnchor)
+		}
 		validType := false
 		for _, kind := range []string{"main", "secondary", "sku", "white", "detail", "scene", "selling", "feature", "size", "three-view", "material", "package", "poster", "amazon-a-plus", "social", "single", "marketing"} {
 			if image.ImageType == kind {
@@ -821,6 +921,9 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 			return BadAuthRequest("策划图片类型或提示词无效")
 		}
 		image.TaskID, image.ManualPrompt = "", false
+		if err := validateEcommerceFreeDetailPage(draft, *image, resumeAfter+i); err != nil {
+			return err
+		}
 		if image.ReferenceScreen != nil {
 			image.ReferenceScreen.ResourceID = ""
 			if required, _ := input.Metadata["requireDetailProductView"].(bool); required && draft.ReferenceMode == "detail" && image.ReferenceScreen.ProductView == "" {
@@ -834,19 +937,20 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 			return BadAuthRequest("策划图片类型与本轮请求不一致")
 		}
 		image.Platform, image.Language, image.ImageModel = draft.Platform, draft.Language, draft.ImageModel
-		image.Ratio, image.Resolution = draft.Ratio, draft.Resolution
-		if draft.ReferenceMode == "detail" && image.ReferenceScreen != nil && image.ReferenceScreen.ProductView == "none" {
+		if (ecommerceFreeDetail(draft) && image.ProductView == "none") || (draft.ReferenceMode == "detail" && image.ReferenceScreen != nil && image.ReferenceScreen.ProductView == "none") {
 			image.Prompt = strings.TrimSpace(strings.ReplaceAll(image.Prompt, ecommerceProductAnchor, ""))
 		} else if !strings.Contains(image.Prompt, ecommerceProductAnchor) {
 			image.Prompt = ecommerceProductAnchor + ", " + image.Prompt
 		}
-		if !strings.Contains(image.Prompt, ecommerceagent.HumanPhotographyKnowledge) {
+		lockedReference := draft.AutoPackage != nil && draft.AutoPackage.ReferenceTaskID != ""
+		if !lockedReference && !ecommerceFreeDetail(draft) && !strings.Contains(image.Prompt, ecommerceagent.HumanPhotographyKnowledge) {
 			image.Prompt += "\n" + ecommerceagent.HumanPhotographyKnowledge
 		}
-		if !strings.Contains(image.Prompt, ecommerceagent.LayoutSafetyRule) {
+		compactFreeDetail := lockedReference || (ecommerceFreeDetail(draft) && intValue(input.Metadata["ecommerceFreeDetailQualityVersion"]) == 2)
+		if !compactFreeDetail && !strings.Contains(image.Prompt, ecommerceagent.LayoutSafetyRule) {
 			image.Prompt += "\n" + ecommerceagent.LayoutSafetyRule
 		}
-		if rules := ecommerceManagedImageRules(input.Metadata); rules != "" && !strings.Contains(image.Prompt, rules) {
+		if rules := ecommerceManagedImageRules(input.Metadata); !compactFreeDetail && rules != "" && !strings.Contains(image.Prompt, rules) {
 			image.Prompt += "\n" + rules
 		}
 		// The confirmed direction's visual lock is enforced server-side, so the
@@ -873,15 +977,14 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 				return BadAuthRequest("详情页缺少具体的信息组件与版式设计，请由 Agent 补全后再试")
 			}
 		}
-		// Listing main images (Amazon …) are pure white without text, so their
-		// copy stays empty; this mirrors the web's commerceAllowsText.
-		purpose := draft.TypeOptions["purpose"]
-		listingMain := ecommerceagent.ListingMainImage(draft.Platform, image.ImageType, purpose) || ecommerceagent.ListingMainImage(draft.Platform, draft.ImageType, purpose)
-		noText := draft.NoText || listingMain || ecommerceagent.PlatformNoText(draft.Platform, image.ImageType, purpose) || image.ImageType == "white" || image.ImageType == "three-view" || draft.CloneOptions["copyMode"] == "none" || (draft.CreativeOptions != nil && draft.CreativeOptions.TextMode == "none")
+		noText := !ecommercePlanImageAllowsText(draft, image.ImageType)
+		if ecommerceReferenceDetail(draft) && len(image.ReferenceScreen.TextRegions) == 0 {
+			noText = true
+		}
 		if noText {
 			image.Copy = ""
 		} else if strings.TrimSpace(image.Copy) == "" {
-			return BadAuthRequest("策划结果缺少可直接上图的文案")
+			return errEcommercePlanningCopyMissing
 		} else if ecommerceConsumerCopyHasDirections(image.Copy) {
 			return BadAuthRequest("策划结果把镜头或排版说明写进了消费者文案，请重新策划")
 		}
@@ -898,7 +1001,7 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 		}
 		// Advertising red lines (certification, health/medical/absolute safety)
 		// are removed from this page; the page keeps its layout and copy.
-		if removed := groundEcommercePageClaims(draft, plan, image, i); len(removed) > 0 {
+		if removed := removeEcommercePageClaims(draft, plan, image, i, !progressive); len(removed) > 0 {
 			slog.Info("ecommerce plan claims removed", "page", i+1, "claims", strings.Join(removed, ","))
 			if !noText && strings.TrimSpace(image.Copy) == "" {
 				return BadAuthRequest("策划结果去掉违规宣称后没有可上图的文案，请重新策划")
@@ -908,7 +1011,7 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 		// stays on the page and is listed for the seller to verify.
 		inferred = append(inferred, ecommerceInferredClaims(draft, *image)...)
 	}
-	if draft.ImageType == "sku" {
+	if draft.ImageType == "sku" && !partial {
 		for _, sku := range draft.Skus {
 			count := 0
 			for _, image := range plan.Images {
@@ -921,7 +1024,7 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 			}
 		}
 	}
-	if draft.ImageType == "detail" && len(plan.UncertainFacts) > 0 {
+	if draft.ImageType == "detail" && !progressive && len(plan.UncertainFacts) > 0 {
 		// Detail pages keep the Agent's inferred product information; the
 		// open questions become items for the seller to verify instead of
 		// being stripped from the copy before generation.
@@ -939,7 +1042,7 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 	}
 	if raw, err := json.Marshal(input.Metadata["ecommerceShotAssignments"]); err == nil {
 		var assignments []string
-		if json.Unmarshal(raw, &assignments) == nil && len(assignments) == len(plan.Images) {
+		if json.Unmarshal(raw, &assignments) == nil && (len(assignments) == resumeAfter+len(plan.Images) || (partial && len(assignments) >= resumeAfter+len(plan.Images))) {
 			copies := map[string]bool{}
 			titles := map[string]bool{}
 			for i := range plan.Images {
@@ -955,21 +1058,52 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 					return BadAuthRequest("逐屏标题出现重复，请重新策划；未提交重复图片生成")
 				}
 				titles[title] = true
-				image.DisplayAssignment = assignments[i]
-				image.Prompt = "【本屏唯一拍摄要求】" + assignments[i] + "\n【本屏具体内容】" + image.Prompt
+				image.DisplayAssignment = assignments[resumeAfter+i]
+				image.Prompt = "【本屏唯一拍摄要求】" + image.DisplayAssignment + "\n【本屏具体内容】" + image.Prompt
 			}
 		}
 	}
-	if err := s.validateEcommercePlanWithPurpose(userID, draft.TypeOptions["purpose"], &plan); err != nil {
+	if ecommerceFreeDetail(draft) && intValue(input.Metadata["ecommerceFreeDetailQualityVersion"]) == 2 {
+		if partial {
+			return fmt.Errorf("%w：等待整套策划完成", errFreeDetailQuality)
+		}
+		if err := validateFreeDetailQuality(draft, plan); err != nil {
+			return err
+		}
+		if intValue(input.Metadata["ecommerceFreeDetailMerchandisingVersion"]) > 0 {
+			if err := validateFreeDetailMerchandising(draft, plan); err != nil {
+				return err
+			}
+		}
+		if err := validateFreeDetailNovelty(plan, input.Metadata["ecommerceFreeDetailRecentPlans"]); err != nil {
+			return err
+		}
+		if productDriven, _ := input.Metadata["ecommerceFreeDetailProductDriven"].(bool); productDriven {
+			if len([]rune(strings.TrimSpace(plan.DesignDirection))) < 12 {
+				return fmt.Errorf("%w：designDirection 须说明本商品的受众、购买问题与设计依据", errFreeDetailQuality)
+			}
+		} else if direction := stringValue(input.Metadata["ecommerceFreeDetailDirection"]); direction != "" {
+			plan.DesignDirection = direction
+		}
+		for i := range plan.Images {
+			plan.Images[i].DisplayAssignment = freeDetailShotPrompt(plan.Images[i])
+			// The compact contract already supplies the buying purpose and
+			// reference evidence; project these into the legacy execution fields.
+			if plan.Images[i].Goal == "" {
+				plan.Images[i].Goal = plan.Images[i].PerformanceAngle
+			}
+			if plan.Images[i].Fidelity == "" {
+				plan.Images[i].Fidelity = ecommerceProductAnchor + "；" + plan.Images[i].FreeDetailShot.Evidence
+			}
+		}
+	}
+	if err := s.validateEcommercePlan(userID, draft, &plan); err != nil {
 		return err
 	}
-	if err := s.validateEcommerceReferencePlan(userID, draft, &plan); err != nil {
+	if err := s.validateEcommerceReferencePlanPrefix(userID, draft, &plan, partial); err != nil {
 		return err
 	}
-	if draft.ReferenceMode == "detail" {
-		alignEcommerceDetailBoundaries(&plan)
-	}
-	if draft.ImageType == "detail" {
+	if draft.ImageType == "detail" && !partial && resumeAfter == 0 {
 		if err := validateEcommerceDetailRhythm(draft, plan); err != nil {
 			return err
 		}

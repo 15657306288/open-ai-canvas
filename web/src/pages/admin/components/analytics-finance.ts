@@ -7,7 +7,8 @@ export function formatCredits(value: number | null | undefined) {
 
 export function formatFinanceCost(finance: AnalyticsFinance | null | undefined) {
     if (!finance?.costedOrders) return "--";
-    return `${formatCredits(finance.costMicrocredits)}${finance.costedOrders < finance.settledOrders ? "（部分）" : ""}`;
+    const partial = finance.costedOrders < finance.settledOrders;
+    return `${formatCredits(finance.costMicrocredits)}${partial ? "（部分）" : ""}`;
 }
 
 export function formatFinanceMargin(value: number | null | undefined) {

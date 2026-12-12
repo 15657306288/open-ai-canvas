@@ -319,7 +319,16 @@ func (s *Service) ApplyUserCanvasOperations(userID, canvasID string, req CanvasO
 			}
 			isCreate := existing == nil
 			if isCreate && (len(req.Operations) == 0 || req.Operations[0].Type != "create_canvas") {
-				return kernel.NotFound("画布不存在或已删除")
+				return canvasMissingFromCloud()
+			}
+			if isCreate && req.PreserveRemovedCanvas {
+				previouslySaved, err := tx.HasCommittedCanvasMutation(userID, canvasID)
+				if err != nil {
+					return err
+				}
+				if previouslySaved {
+					return canvasMissingFromCloud()
+				}
 			}
 			if !isCreate {
 				for _, operation := range req.Operations {
@@ -411,7 +420,11 @@ func (s *Service) ApplyUserCanvasOperations(userID, canvasID string, req CanvasO
 			if err := quota(tx, existing == nil, int64(len(project.PayloadJSON)-len(existingPayload))); err != nil {
 				return err
 			}
-			if err := tx.UpsertCanvasProject(&project); err != nil {
+			if err := SaveDocumentWithHistory(tx, existing, &project, "automatic"); err != nil {
+				var missing *repository.CanvasHistoryResourceMissingError
+				if errors.As(err, &missing) {
+					return canvasResourcesMissingError(missing.References)
+				}
 				return err
 			}
 			result = UserDataSummary{ID: project.ID, Title: project.Title, CreatedAt: project.CreatedAt, UpdatedAt: project.UpdatedAt, Revision: project.Revision,
@@ -444,6 +457,12 @@ func (s *Service) ApplyUserCanvasOperations(userID, canvasID string, req CanvasO
 func canvasMutationError(reason kernel.ErrorReason, message string) *kernel.AppError {
 	err := kernel.NewAppError(http.StatusConflict, message)
 	err.Reason = reason
+	return err
+}
+
+func canvasMissingFromCloud() *kernel.AppError {
+	err := kernel.NotFound("云端画布已不存在，本地草稿已保留")
+	err.Reason = "canvas_missing_from_cloud"
 	return err
 }
 

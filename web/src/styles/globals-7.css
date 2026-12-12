@@ -1837,3 +1837,19 @@
     background: color-mix(in srgb, var(--popover-foreground) 10%, var(--popover)) !important;
     color: var(--popover-foreground) !important;
 }
+
+/* Skill market artwork is shared with discovery and canvas selection. */
+.app-user-workspace .skill-library-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.app-user-workspace .skill-library-card { min-width: 0; min-height: 0; padding: 10px; border-color: var(--user-border); background: var(--user-surface); box-shadow: 0 4px 16px color-mix(in srgb, var(--user-ink) 5%, transparent); }
+.app-user-workspace .skill-card-cover-button { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: 12px; background: transparent; text-align: left; cursor: pointer; }
+.app-user-workspace .skill-card-cover-button:focus-visible { outline: 2px solid var(--control-focus-ring); outline-offset: 3px; }
+.app-user-workspace .skill-card-cover-tag { position: absolute; left: 9px; top: 9px; padding: 4px 7px; border-radius: 7px; color: white; background: rgba(18, 25, 45, .62); font-size: 10px; line-height: 1; }
+.app-user-workspace .skill-card-top { align-items: center; margin: 11px 3px 0; }
+.app-user-workspace .skill-card-description { display: block; flex: 1 1 auto; width: 100%; margin: 5px 3px 0; }
+.app-user-workspace .skill-card-tagline { display: block; overflow: hidden; color: var(--user-accent); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.app-user-workspace .skill-card-description p { display: -webkit-box; overflow: hidden; margin-top: 3px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.app-user-workspace .skill-card-footer { margin: 10px 3px 0; }
+.app-user-workspace .skill-card-action { margin: 10px 3px 2px; }
+@media (max-width: 1360px) { .app-user-workspace .skill-library-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1040px) { .app-user-workspace .skill-library-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .app-user-workspace .skill-library-grid { grid-template-columns: repeat(1, minmax(0, 1fr)); } }

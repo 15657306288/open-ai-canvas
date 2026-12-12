@@ -11,10 +11,12 @@ import { videoResponseTools } from "./video-response";
 import type { VideoProviderDeps } from "./video-provider-deps";
 import { createAgnesVideoTask, isAgnesConfig, pollAgnesVideoTask } from "./video-provider-agnes";
 import { createGeminiVeoTask, pollGeminiVeoTask } from "./video-provider-gemini";
+import { createLecVideoTask, pollLecVideoTask } from "./video-provider-lec";
 import { createMiniMaxVideoTask, pollMiniMaxVideoTask } from "./video-provider-minimax";
 import { createVideoGenerationsTask, pollVideoGenerationsTask } from "./video-provider-newapi";
 import { createNovitaVideoTask, pollNovitaVideoTask } from "./video-provider-novita";
 import { createOpenAIVideoTask, pollOpenAIVideoTask } from "./video-provider-openai";
+import { createNezhaSeedance25Task, createNezhaSeedance30sTask, pollNezhaSeedance30sTask } from "./video-provider-nezhagate";
 import { createSeedanceTask, isSeedanceConfig, pollSeedanceTask } from "./video-provider-seedance";
 import { createVideoTransport } from "./video-transport";
 
@@ -43,6 +45,9 @@ export async function createVideoGenerationTask(config: AiConfig, prompt: string
     assertVideoCapability(modelCapabilityConfigFor(config, selectedModel).video!, references, videoReferences, audioReferences, config.videoSeconds);
     const deps: VideoProviderDeps = { transport: createVideoTransport(requestConfig), response: videoResponseTools };
     if (requestConfig.interfaceType === "newapi-channel-2") return createVideoGenerationsTask(deps, requestConfig, selectedModel, prompt, references, videoReferences, audioReferences, options);
+    if (requestConfig.interfaceType === "lec-video") return createLecVideoTask(deps, requestConfig, selectedModel, prompt, references, videoReferences, audioReferences, options);
+    if (requestConfig.interfaceType === "nezhagate-seedance-25") return createNezhaSeedance25Task(deps, requestConfig, selectedModel, prompt, references, videoReferences, audioReferences, options);
+    if (requestConfig.interfaceType === "nezhagate-seedance-25-30s") return createNezhaSeedance30sTask(deps, requestConfig, selectedModel, prompt, references, videoReferences, audioReferences, options);
     if (requestConfig.interfaceType === "gemini-veo") return createGeminiVeoTask(deps, requestConfig, selectedModel, prompt, references, videoReferences, audioReferences, options);
     if (requestConfig.interfaceType === "novita-video") return createNovitaVideoTask(deps, requestConfig, selectedModel, prompt, references, videoReferences, audioReferences, options);
     if (requestConfig.interfaceType === "minimax-video") return createMiniMaxVideoTask(deps, requestConfig, selectedModel, prompt, references, videoReferences, audioReferences, options);
@@ -57,6 +62,8 @@ export async function pollVideoGenerationTask(config: AiConfig, task: VideoGener
     assertVideoConfig(requestConfig, requestConfig.model);
     const deps: VideoProviderDeps = { transport: createVideoTransport(requestConfig), response: videoResponseTools };
     if (task.provider === "video-generations") return pollVideoGenerationsTask(deps, task, options);
+    if (task.provider === "lec-video") return pollLecVideoTask(deps, task, options);
+    if (task.provider === "nezhagate-seedance-25" || task.provider === "nezhagate-seedance-25-30s") return pollNezhaSeedance30sTask(deps, task, options);
     if (task.provider === "gemini-veo") return pollGeminiVeoTask(deps, requestConfig, task, options);
     if (task.provider === "novita") return pollNovitaVideoTask(deps, requestConfig, task, options);
     if (task.provider === "minimax") return pollMiniMaxVideoTask(deps, requestConfig, task, options);

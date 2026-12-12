@@ -37,6 +37,7 @@ const (
 	FeatureVideoWorkbench        = platform.FeatureVideoWorkbench
 	FeatureEcommerce             = platform.FeatureEcommerce
 	FeatureEcommerceVideo        = platform.FeatureEcommerceVideo
+	FeatureSiteAssistant         = platform.FeatureSiteAssistant
 )
 
 type platformHost struct {
@@ -132,6 +133,14 @@ func (s *Service) FeatureEnabled(feature string) (bool, error) {
 
 func (s *Service) RequireFeature(feature string) error {
 	return s.platformDomain().RequireFeature(feature)
+}
+
+func (s *Service) RequireCanvasNode(id string) error {
+	return s.platformDomain().RequireCanvasNode(id)
+}
+
+func (s *Service) TryOnFunctionEnabled(id string) (bool, error) {
+	return s.platformDomain().TryOnFunctionEnabled(id)
 }
 
 func (s *Service) AcquireChannelSlot(ctx context.Context, channelID string, fallbackScope string, ttl time.Duration) (func(), int, error) {

@@ -69,6 +69,8 @@ type AgentSettingsProps = {
     onMaxCreditsChange: (value: string) => void;
     onMaxGenerationTasksChange: (value: string) => void;
     onMaxVideoSecondsChange: (value: string) => void;
+    /** 电商画布不展示共享 Skills 入口。 */
+    hideSkills?: boolean;
 };
 
 // 颜色走状态语义 token，明暗主题和皮肤自动适配；short 是输入框权限胶囊上的两字名。
@@ -76,6 +78,7 @@ const permissionOptions: Array<{ value: AgentPermissionMode; label: string; shor
     { value: "read_only", label: "只读", short: "只读", description: "只分析和建议", icon: LockKeyhole, color: "var(--status-loading)" },
     { value: "request_approval", label: "请求审批", short: "审批", description: "写入和生成前确认", icon: ShieldCheck, color: "var(--status-warning)" },
     { value: "auto", label: "自动执行", short: "自动", description: "预算内执行已授权工具", icon: CirclePlay, color: "var(--status-success)" },
+    { value: "omni_auto", label: "✨ 全能自动", short: "全能", description: "确认项目预算后自动规划与创作", icon: Sparkles, color: "var(--status-success)" },
 ];
 
 const contextOptions: Array<{ value: AgentContextKey; label: string; description: string }> = [{ value: "canvas", label: "画布节点目录", description: "每次请求只带节点 id、类型和标题；正文按页读取，不含媒体或未同步修改" }];
@@ -114,7 +117,7 @@ export function CanvasCloudAgentSettings(props: AgentSettingsProps) {
             {section === "home" ? <SettingsHome props={props} theme={theme} onOpen={setSection} /> : null}
             {section === "profile" ? <ProfileWorkspace props={props} theme={theme} /> : null}
             {section === "memories" ? <MemoriesWorkspace /> : null}
-            {section === "skills" ? <SkillsWorkspace props={props} theme={theme} tab={skillTab} onTabChange={setSkillTab} /> : null}
+            {section === "skills" && !props.hideSkills ? <SkillsWorkspace props={props} theme={theme} tab={skillTab} onTabChange={setSkillTab} /> : null}
             {section === "mcp" ? <McpWorkspace tab={mcpTab} onTabChange={setMcpTab} /> : null}
             {section === "context" ? <ContextWorkspace props={props} theme={theme} /> : null}
             {section === "budget" ? <BudgetWorkspace props={props} theme={theme} /> : null}
@@ -176,7 +179,9 @@ function SettingsHome({ props, theme, onOpen }: { props: AgentSettingsProps; the
                     })}
                 </div>
                 <p className="mt-2 text-xs leading-5" style={{ color: theme.node.muted }}>
-                    默认逐项审批。自动模式可修改已授权的画布内容；图片、视频始终先创建草稿，再经独立审批才提交生成任务。
+                    {props.permissionMode === "omni_auto"
+                        ? "先一次确认项目预算和创作范围，预算内自动规划、创建工作流和生成素材。删除、分享、发布与购买仍需单独授权。"
+                        : "默认逐项审批。自动模式可修改已授权的画布内容；图片、视频始终先创建草稿，再经独立审批才提交生成任务。"}
                 </p>
             </section>
             <section>
@@ -185,9 +190,17 @@ function SettingsHome({ props, theme, onOpen }: { props: AgentSettingsProps; the
                     <SettingRow theme={theme} icon={<Cpu className="size-4" />} title="上下文" summary={props.nodeCount === null ? "未绑定画布" : `${props.nodeCount} 个节点 · ${props.contextScope.length} 个范围`} onClick={() => onOpen("context")} />
                     <SettingRow theme={theme} icon={<BookMarked className="size-4" />} title="长期偏好" summary={profileSummary(props.profileView)} onClick={() => onOpen("profile")} />
                     <SettingRow theme={theme} icon={<BookMarked className="size-4" />} title="个人记忆" summary="Agent 在对话中自己记住和改写，可随时撤销；只属于你" onClick={() => onOpen("memories")} />
-                    {canUseSkills && <SettingRow theme={theme} icon={<Blocks className="size-4" />} title="Skills · 用户技能库" summary={skillsSummary(props.installedSkills, props.selectedSkillIds)} onClick={() => onOpen("skills")} />}
+                    {canUseSkills && !props.hideSkills ? (
+                        <SettingRow theme={theme} icon={<Blocks className="size-4" />} title="Skills · 用户技能库" summary={skillsSummary(props.installedSkills, props.selectedSkillIds)} onClick={() => onOpen("skills")} />
+                    ) : null}
                     <SettingRow theme={theme} icon={<Wrench className="size-4" />} title="工具与连接" summary="个人与平台 MCP、工具授权和连接市场" onClick={() => onOpen("mcp")} />
-                    <SettingRow theme={theme} icon={<Gauge className="size-4" />} title="预算" summary={`每轮最多 ${props.maxCredits || "未设置"} 积分 · 固定计价模型`} onClick={() => onOpen("budget")} />
+                    <SettingRow
+                        theme={theme}
+                        icon={<Gauge className="size-4" />}
+                        title="预算"
+                        summary={props.permissionMode === "omni_auto" ? `项目硬上限 ${props.maxCredits || "未设置"} 积分` : `每轮最多 ${props.maxCredits || "未设置"} 积分 · 固定计价模型`}
+                        onClick={() => onOpen("budget")}
+                    />
                 </div>
             </section>
         </div>
@@ -545,15 +558,20 @@ function ContextWorkspace({ props, theme }: { props: AgentSettingsProps; theme: 
 }
 
 function BudgetWorkspace({ props, theme }: { props: AgentSettingsProps; theme: CanvasTheme }) {
+    const omni = props.permissionMode === "omni_auto";
     return (
         <div className="thin-scrollbar min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5">
             <div className="rounded-xl p-4" style={{ background: theme.node.fill }}>
-                <div className="text-sm font-semibold">本轮累计预算</div>
-                <p className="mt-2 text-xs opacity-60">积分预算用于费用保护；生成任务和视频秒数填 0 表示不设该项上限。模型循环由预算和运行状态控制，不再用固定次数截断。</p>
+                <div className="text-sm font-semibold">{omni ? "项目累计预算" : "本轮累计预算"}</div>
+                <p className="mt-2 text-xs opacity-60">
+                    {omni
+                        ? "所有文本和媒体任务共享项目积分硬上限。生成任务数或视频秒数为 0 时禁止对应生成。付费自动重试上限为 0，失败后保留任务供核对。"
+                        : "积分预算用于费用保护；生成任务和视频秒数填 0 表示不设该项上限。模型循环由预算和运行状态控制，不再用固定次数截断。"}
+                </p>
             </div>
-            <BudgetInput label="积分上限" hint="必填且大于 0；所有步骤累计" value={props.maxCredits} onChange={props.onMaxCreditsChange} theme={theme} />
-            <BudgetInput label="生成任务上限" hint="0 表示不限；只读模式不执行生成" value={props.maxGenerationTasks} onChange={props.onMaxGenerationTasksChange} theme={theme} />
-            <BudgetInput label="视频秒数上限" hint="0 表示不限；按请求时长累计" value={props.maxVideoSeconds} onChange={props.onMaxVideoSecondsChange} theme={theme} />
+            <BudgetInput label="积分上限" hint="必填且大于 0；所有步骤累计" value={props.maxCredits} onChange={props.onMaxCreditsChange} theme={theme} allowDecimal={omni} />
+            <BudgetInput label="生成任务上限" hint={omni ? "0 表示禁止媒体生成；重试也占任务数" : "0 表示不限；只读模式不执行生成"} value={props.maxGenerationTasks} onChange={props.onMaxGenerationTasksChange} theme={theme} />
+            <BudgetInput label="视频秒数上限" hint={omni ? "0 表示禁止视频；按请求时长累计" : "0 表示不限；按请求时长累计"} value={props.maxVideoSeconds} onChange={props.onMaxVideoSecondsChange} theme={theme} />
         </div>
     );
 }
@@ -591,18 +609,30 @@ function SettingLabel({ label, hint }: { label: string; hint?: string }) {
     return (
         <div className="mb-2 flex items-center justify-between text-xs font-semibold">
             <span>{label}</span>
-            {hint ? <span className="text-[var(--fs-label)] font-normal opacity-40">{hint}</span> : null}
+            {hint ? <span className="text-[10px] font-normal opacity-40">{hint}</span> : null}
         </div>
     );
 }
-function BudgetInput({ label, hint, value, onChange, theme }: { label: string; hint: string; value: string; onChange: (value: string) => void; theme: CanvasTheme }) {
+export function normalizeAgentCreditBudgetInput(value: string) {
+    const [whole, ...fraction] = value.replace(/[^0-9.]/g, "").split(".");
+    return fraction.length ? `${whole}.${fraction.join("").slice(0, 6)}` : whole;
+}
+
+function BudgetInput({ label, hint, value, onChange, theme, allowDecimal = false }: { label: string; hint: string; value: string; onChange: (value: string) => void; theme: CanvasTheme; allowDecimal?: boolean }) {
     return (
         <label className="block">
             <span className="flex items-center justify-between text-xs font-medium">
                 <span>{label}</span>
-                <span className="text-[var(--fs-label)] opacity-40">{hint}</span>
+                <span className="text-[10px] opacity-40">{hint}</span>
             </span>
-            <Input size="large" value={value} onChange={(event) => onChange(event.target.value.replace(/[^0-9]/g, ""))} inputMode="numeric" className="mt-2 !rounded-lg" style={{ background: theme.node.fill }} />
+            <Input
+                size="large"
+                value={value}
+                onChange={(event) => onChange(allowDecimal ? normalizeAgentCreditBudgetInput(event.target.value) : event.target.value.replace(/[^0-9]/g, ""))}
+                inputMode={allowDecimal ? "decimal" : "numeric"}
+                className="mt-2 !rounded-lg"
+                style={{ background: theme.node.fill }}
+            />
         </label>
     );
 }

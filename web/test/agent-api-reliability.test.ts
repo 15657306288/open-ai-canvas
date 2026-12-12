@@ -11,30 +11,46 @@ import { useUserStore } from "../src/stores/use-user-store";
 const dir = mkdtempSync(join(tmpdir(), "agent-reliability-"));
 const root = new URL("../src/", import.meta.url);
 const requestPath = join(dir, "request.ts");
+writeFileSync(join(dir, "scope.ts"), 'export const getActiveUserScope = () => "test-user";');
 writeFileSync(requestPath, 'export const apiBaseURL = "https://agent.invalid/api"; export const http = { post: async () => { throw new Error("unexpected POST"); } };');
 writeFileSync(
     join(dir, "agent.ts"),
     readFileSync(new URL("services/api/agent.ts", root), "utf8")
         .replace('"@/services/api/request"', JSON.stringify(requestPath))
+        .replace('"@/services/api/task-text-stream"', JSON.stringify(fileURLToPath(new URL("services/api/task-text-stream.ts", root))))
+        .replace('"@/lib/canvas/agent-media-settings"', JSON.stringify(fileURLToPath(new URL("lib/canvas/agent-media-settings.ts", root))))
         .replace('"@/lib/skill-access"', JSON.stringify(fileURLToPath(new URL("lib/skill-access.ts", root))))
-        .replace('"@/lib/user-scope"', JSON.stringify(fileURLToPath(new URL("lib/user-scope.ts", root))))
-        .replace('"@/services/api/task-text-stream"', JSON.stringify(fileURLToPath(new URL("services/api/task-text-stream.ts", root)))),
+        .replaceAll('"@/lib/user-scope"', JSON.stringify(fileURLToPath(new URL("lib/user-scope.ts", root)))),
 );
 const api: typeof import("../src/services/api/agent") = await import(join(dir, "agent.ts"));
 const transport = await import(requestPath);
 const storagePath = join(dir, "storage.ts");
 writeFileSync(storagePath, "export const data = new Map(); export const localForageStorageForScope = () => ({ getItem: async (k) => data.get(k) ?? null, setItem: async (k,v) => {data.set(k,v);}, removeItem: async (k) => {data.delete(k);} });");
-writeFileSync(join(dir, "scope.ts"), 'export const getActiveUserScope = () => "test-user";');
+writeFileSync(
+    join(dir, "conversation-api.ts"),
+    `
+export const data = new Map();
+export const getAgentConversationDocument = async (id) => structuredClone(data.get(id) || {revision:0, document:{version:1, activeId:null, conversations:[], deletedIds:[]}});
+export const putAgentConversationDocument = async (id, revision, document) => {
+    const current = await getAgentConversationDocument(id);
+    if (current.revision !== revision) throw { status: 409 };
+    const next = { revision: revision + 1, document: structuredClone(document) };
+    data.set(id, next);
+    return structuredClone(next);
+};`,
+);
 writeFileSync(
     join(dir, "conversations.ts"),
     readFileSync(new URL("services/cloud-agent-conversations.ts", root), "utf8")
         .replace('"@/lib/localforage-storage"', JSON.stringify(storagePath))
-        .replace('"@/lib/user-scope"', JSON.stringify(join(dir, "scope.ts")))
+        .replaceAll('"@/lib/user-scope"', JSON.stringify(join(dir, "scope.ts")))
         .replace('"@/lib/agent-page-context"', JSON.stringify(fileURLToPath(new URL("lib/agent-page-context.ts", root))))
-        .replace('"@/lib/markdown-plain-text"', JSON.stringify(fileURLToPath(new URL("lib/markdown-plain-text.ts", root)))),
+        .replace('"@/lib/markdown-plain-text"', JSON.stringify(fileURLToPath(new URL("lib/markdown-plain-text.ts", root))))
+        .replace('"@/services/api/agent-conversations"', JSON.stringify(join(dir, "conversation-api.ts"))),
 );
 const conversations: typeof import("../src/services/cloud-agent-conversations") = await import(join(dir, "conversations.ts"));
 const storage = await import(storagePath);
+const conversationAPI = await import(join(dir, "conversation-api.ts"));
 const nativeFetch = globalThis.fetch;
 const nativeTimer = globalThis.setTimeout;
 let delays: number[] = [];
@@ -45,6 +61,7 @@ beforeEach(() => {
     useUserStore.setState({ hydrated: true, user: { id: "agent-reliability-user", username: "agent-reliability-user", displayName: "Agent 测试用户", role: "user", status: "active" } });
     delays = [];
     storage.data.clear();
+    conversationAPI.data.clear();
     // Retain watchdog semantics; accelerate only retry waits, recording real delays.
     globalThis.setTimeout = ((fn: TimerHandler, ms?: number, ...args: unknown[]) => {
         delays.push(ms ?? 0);
@@ -94,9 +111,12 @@ describe("Agent SSE recovery", () => {
             return { accepted: true };
         };
         const signal = new AbortController().signal;
-        const mediaSettings = { logicalModelId: "chosen-image", size: "1536x1024", quality: "high" };
+        const mediaSettings = { logicalModelId: "chosen-image", size: "1536x1024", quality: "high", prompt: "private prompt", referenceNodeIds: ["node"] };
         await api.decideAgentApproval("run/id", "approval/id", "approve", "", signal, mediaSettings);
-        expect(requests).toEqual([["/agent/runs/run%2Fid/approvals/approval%2Fid/decision", { decision: "approve", reason: undefined, mediaSettings }, { signal }]]);
+        expect(requests).toHaveLength(1);
+        expect(requests[0][0]).toBe("/agent/runs/run%2Fid/approvals/approval%2Fid/decision");
+        expect(JSON.parse(JSON.stringify(requests[0][1]))).toEqual({ decision: "approve", mediaSettings: { logicalModelId: "chosen-image", size: "1536x1024", quality: "high" } });
+        expect(requests[0][2]).toEqual({ signal });
     });
     it.each([401, 403, 404, 422])("stops immediately on definitive %s", async (status) => {
         let requests = 0;
@@ -227,6 +247,34 @@ describe("Agent SSE recovery", () => {
 });
 
 describe("Agent admission replay and durable pending records", () => {
+    it("keeps conversation history on this device without reading or writing cloud history", async () => {
+        const makeConversation = (id: string) => ({
+            id,
+            title: id,
+            messages: [{ id: `${id}-message`, role: "user" as const, text: id }],
+            run: null,
+            permissionMode: "request_approval" as const,
+            createdAt: "2026-10-18T00:00:00Z",
+            updatedAt: "2026-10-18T00:00:00Z",
+        });
+        await conversations.saveCloudAgentConversations("computer", [makeConversation("computer")]);
+        const local = await conversations.loadCloudAgentConversations();
+        expect(local.conversations.map((item) => item.id)).toEqual(["computer"]);
+        expect(conversationAPI.data.size).toBe(0);
+        conversationAPI.data.set("canvas", { revision: 1, document: { version: 1, activeId: "remote", conversations: [makeConversation("remote")] } });
+        expect((await conversations.loadCloudAgentConversations()).activeId).toBe("computer");
+        storage.data.clear(); // a new device has no browser cache
+        const tablet = await conversations.loadCloudAgentConversations();
+        expect(tablet.conversations).toEqual([]);
+        expect(conversationAPI.data.get("canvas").revision).toBe(1);
+    });
+    it("persists conversation deletion locally", async () => {
+        const conversation = { id: "chat", title: "本机", messages: [], run: null, permissionMode: "request_approval" as const, createdAt: "2026-10-19T00:00:00Z", updatedAt: "2026-10-19T00:00:00Z" };
+        await conversations.saveCloudAgentConversations("chat", [conversation]);
+        expect((await conversations.loadCloudAgentConversations()).activeId).toBe("chat");
+        await conversations.saveCloudAgentConversations(null, []);
+        expect((await conversations.loadCloudAgentConversations()).conversations).toEqual([]);
+    });
     const input: CreateAgentRunInput = { canvasId: "canvas", prompt: "generate", model: "original", idempotencyKey: "stable-key-123" };
     it.each([false, true])("retries with a frozen original body/key and a bounded HTTP timeout (skills selected: %s)", async (withSkills) => {
         const bodies: unknown[] = [];
@@ -288,6 +336,12 @@ describe("Agent admission replay and durable pending records", () => {
         expect(await conversations.loadCloudAgentPendingSubmission("other")).toBeNull();
         await conversations.clearCloudAgentPendingSubmission("conversation");
         expect(await conversations.loadCloudAgentPendingSubmission("conversation")).toBeNull();
+    });
+
+    it("restores an unbound platform Agent request without losing its retry identity", async () => {
+        const pending = { fingerprint: "platform", key: input.idempotencyKey, request: { prompt: "plan", idempotencyKey: input.idempotencyKey } };
+        await conversations.saveCloudAgentPendingSubmission("platform", pending);
+        expect(await conversations.loadCloudAgentPendingSubmission("platform")).toMatchObject(pending);
     });
 
     it.each(["{broken", "null", "{}", JSON.stringify({ fingerprint: "f", key: input.idempotencyKey, request: { ...input, idempotencyKey: "wrong-key" } })])("fails closed on corrupt pending recovery data", async (raw) => {

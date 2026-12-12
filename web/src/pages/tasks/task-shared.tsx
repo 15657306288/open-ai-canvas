@@ -1,3 +1,4 @@
+import { CreditStar } from "@/components/ui/credit-star";
 import { Coins, FileText, Image as ImageIcon, Video, type LucideIcon } from "lucide-react";
 
 import { CONTENT_MODERATION_ERROR_CODE, generationErrorMessage, isContentModerationError } from "@/lib/generation-error";
@@ -48,7 +49,7 @@ export function providerCancelStatusLabel(task: GenerationTask) {
 }
 
 export function isTaskActive(task: GenerationTask) {
-    return task.status === "queued" || task.status === "running";
+    return task.status === "queued" || task.status === "running" || task.status === "reconciling";
 }
 
 /** 内容审核失败的任务按原输入重试仍会失败，界面上不提供自动重试。 */
@@ -98,7 +99,7 @@ export function TaskBilling({ billing }: { billing?: GenerationTask["billing"] }
     const display = taskBillingDisplay(billing);
     return (
         <span className="task-center-billing" data-tone={display.tone} title={taskBillingLabel(billing)}>
-            <Coins aria-hidden="true" />
+            <CreditStar className="size-4" aria-hidden="true" />
             <span>
                 <strong>{display.amount}</strong>
                 <small>{display.refundNote ? `${display.note} · ${display.refundNote}` : display.note}</small>

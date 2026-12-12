@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
 
 import { canvasNodeRenderPadding } from "../src/lib/canvas/canvas-render-budget";
 import { videoMetadata } from "../src/lib/canvas/canvas-generation-task-sync";
@@ -11,7 +12,8 @@ import { CanvasNodeType, type CanvasNodeData } from "../src/types/canvas";
 import { detectVideoAudioTrack, detectVideoAudioTrackFromBlob, detectVideoAudioTrackFromUrl } from "../src/lib/video-poster";
 import { moduleGroupSource } from "./helpers/module-group-source";
 
-const canvasNodeContentSource = moduleGroupSource("components/canvas/canvas-node-content.tsx");
+const canvasNodeContentSource = moduleGroupSource("components/canvas/canvas-node-content.tsx").replace(/\r\n/g, "\n");
+const canvasNodeMediaSource = readFileSync(resolve(import.meta.dir, "../src/components/canvas/canvas-node-media-content.tsx"), "utf8").replace(/\r\n/g, "\n");
 const canvasAudioPlayerSource = readFileSync(resolve(import.meta.dir, "../src/components/canvas/canvas-audio-player.tsx"), "utf8");
 const canvasMentionSource = moduleGroupSource("components/canvas/canvas-resource-mention-textarea.tsx");
 const canvasNodeSource = readFileSync(resolve(import.meta.dir, "../src/components/canvas/canvas-node.tsx"), "utf8");
@@ -58,7 +60,7 @@ describe("large canvas media rendering", () => {
     });
 
     test("decodes canvas images synchronously so zoom re-rasterization never paints blank frames", () => {
-        const retainedImageSource = canvasNodeContentSource.match(/export function RetainedCanvasImage[\s\S]*?\n}\n/)?.[0] || "";
+        const retainedImageSource = canvasNodeMediaSource.match(/export function RetainedCanvasImage[\s\S]*?\n}\n/)?.[0] || "";
         expect(retainedImageSource).toContain('decoding="sync"');
         expect(retainedImageSource).not.toContain('decoding="async"');
     });
@@ -68,7 +70,7 @@ describe("large canvas media rendering", () => {
     });
 
     test("keeps inactive video nodes on a viewport-gated static first frame", () => {
-        const inactivePreviewSource = canvasNodeContentSource.match(/function InactiveVideoPreview[\s\S]*?\n}\n\n(?:export )?function VideoPreviewPlayButton/)?.[0] || "";
+        const inactivePreviewSource = canvasNodeMediaSource.match(/export function InactiveVideoPreview[\s\S]*?\n}\n/)?.[0] || "";
         expect(canvasNodeContentSource).toContain("if (hasPersistedPreview || !nearViewport || (!node.metadata?.content && !node.metadata?.storageKey) || !updateMetadataRef.current)");
         expect(canvasNodeContentSource).not.toContain("hydrateMediaPreview");
         expect(inactivePreviewSource).toContain("hasPersistedPreview || !nearViewport");
@@ -85,16 +87,23 @@ describe("large canvas media rendering", () => {
         expect(canvasNodeContentSource).toContain("resolveVideoMediaUrl(storageKey, fallback)");
         expect(canvasNodeContentSource).toContain("refreshResource(resourceId)");
         expect(canvasNodeContentSource).toContain('getResourceAccess(storageKey, "display", "playback", "", { forceRefresh: true })');
-        expect(canvasNodeContentSource).toContain('status === "none" || status === "failed"');
+        // 无需转码的视频出错后重新签发原片地址（签名过期后可恢复播放），转码失败的仍放弃。
+        expect(canvasNodeContentSource).toContain('if (resource.status !== "ready" || status === "failed") break;');
+        expect(canvasNodeContentSource).toContain('const needsPlaybackCopy = status !== "none" && status !== "";');
+        expect(canvasNodeContentSource).toContain('if (needsPlaybackCopy && access.actualVariant !== "playback") continue;');
+        expect(canvasNodeContentSource).toContain("recoveredAtRef.current = Date.now();");
     });
 
     test("routes resource-backed video playback through a browser-compatible variant", () => {
         expect(fileStorageSource).toContain('getResourceAccess(storageKey, "display", variant)');
         expect(fileStorageSource).toContain('return resolveMediaUrl(storageKey, fallback, "playback");');
-        expect(canvasNodeContentSource).toContain("resolveVideoMediaUrl(node.metadata?.storageKey, fallback)");
-        expect(canvasNodeContentSource).toContain("resolveVideoMediaUrl(storageKey, fallback)");
+        const videoPlaybackSource = canvasNodeMediaSource.match(/export function useVideoPlaybackUrl[\s\S]*?\n}\n/)?.[0] || "";
+        expect(videoPlaybackSource).toContain('const storageKey = node.metadata?.storageKey || ""');
+        expect(videoPlaybackSource).toContain("resolveVideoMediaUrl(storageKey, fallback)");
         expect(canvasVideoPreviewSource).toContain('resolveVideoMediaUrl(node.metadata?.storageKey, node.metadata?.content || "")');
-        expect(canvasGenerationTaskSource).toContain('resolveVideoMediaUrl(result.storageKey, result.dataUrl || "")');
+        expect(canvasGenerationTaskSource).toContain("result.video.storageKey ? prepareGeneratedRemoteVideo");
+        expect(canvasGenerationTaskSource).toContain("const url = resourceFileUrl(resourceId)");
+        expect(canvasGenerationTaskSource).toContain("storageKey: result.storageKey");
         expect(canvasProjectGenerationSource).toContain("node.type === CanvasNodeType.Video ? await resolveVideoMediaUrl");
     });
 
@@ -168,7 +177,7 @@ describe("video canvas controls", () => {
         expect(playerCSS).toContain(".vds-video-layout[data-sm] .vds-volume .vds-volume-slider");
         expect(playerCSS).toContain(".vds-volume .vds-volume-popup::after");
         expect(playerCSS).toContain("bottom: calc(-1 * var(--gap, 6px))");
-        expect(playerCSS).toContain(".canvas-video-player:is([data-fullscreen], :fullscreen, :-webkit-full-screen) .vds-video-layout .vds-controls-group:has(.vds-time-group)");
+        expect(playerCSS).toContain(".canvas-video-player[data-fullscreen] .vds-video-layout .vds-controls-group:has(.vds-time-group)");
         expect(playerCSS).toContain("min-height: 82px;");
         expect(playerCSS).toContain("margin: 0;");
         expect(playerCSS).toContain("right: calc(var(--canvas-video-control-size) + var(--canvas-video-control-gap) + 22px)");
@@ -197,17 +206,43 @@ describe("video canvas controls", () => {
         expect(playerCSS).toContain("--media-slider-width: var(--video-volume-slider-width)");
         expect(playerCSS).toContain('.canvas-video-player[data-no-audio="true"] .vds-volume .vds-mute-button');
         expect(playerCSS).toContain("cursor: not-allowed;");
-        expect(playerCSS).toContain('data-player-variant="compact"]:is([data-fullscreen], :fullscreen, :-webkit-full-screen)');
+        expect(playerCSS).toContain('data-player-variant="compact"][data-fullscreen]');
         expect(playerCSS).toContain("height: var(--canvas-video-control-size);");
         expect(playerCSS).toContain("min-height: var(--canvas-video-control-size);");
         expect(playerCSS).toContain("padding: 0 0 0 calc(var(--canvas-video-control-size)");
-        expect(playerCSS).toContain(".vds-controls-group:has(.vds-volume) > :is(.vds-button, .vds-controls-spacer)");
+        expect(playerCSS).not.toContain(".vds-controls-group:has(.vds-volume) > :not(.vds-volume)");
         expect(playerCSS).toContain("bottom: max(12px, env(safe-area-inset-bottom))");
         expect(playerCSS).toContain("play, time, progress, volume, fullscreen");
         expect(playerCSS).toContain("pointer-events: auto;");
         expect(playerCSS).toContain(".vds-controls-group > :is(.vds-caption-button, .vds-download-button, .vds-pip-button, .vds-airplay-button, .vds-google-cast-button, .vds-chapters-button)");
         expect(playerCSS).not.toContain("canvas-video-player-compact:not([data-fullscreen]) .vds-video-layout[data-sm] .vds-controls-group:first-child");
         expect(playerCSS).not.toContain("canvas-video-player-compact:not([data-fullscreen]) .vds-video-layout[data-lg] .vds-controls-group:last-child");
+    });
+
+    test("hides only the fullscreen volume row's named siblings", async () => {
+        const playerCSS = await Bun.file(new URL("../src/components/video-player.css", import.meta.url)).text();
+        const hidingSelector = playerCSS.split("\n").find((line) => line.includes(":has(.vds-volume) > :is("))?.replace(/\s*\{\s*$/, "");
+        expect(hidingSelector).toBeDefined();
+        const window = new Window();
+        const document = window.document;
+        document.body.innerHTML = `
+            <div class="canvas-video-player" data-player-variant="compact" data-fullscreen>
+                <div class="vds-video-layout" data-sm>
+                    <div class="vds-controls-group">
+                        <button id="airplay" class="vds-button vds-airplay-button"></button>
+                        <div id="tooltip" class="vds-tooltip-content"></div>
+                        <div id="spacer" class="vds-controls-spacer"></div>
+                        <div id="menu" class="vds-menu vds-chapters-menu"></div>
+                        <div id="volume" class="vds-volume"><button id="mute" class="vds-button vds-mute-button"></button></div>
+                    </div>
+                    <div class="vds-controls-group"><button id="play" class="vds-button vds-play-button"></button></div>
+                </div>
+            </div>
+            <div id="canvas-node"><span id="canvas-text">Canvas content</span></div>`;
+        expect([...document.querySelectorAll(hidingSelector!)].map((element) => element.id)).toEqual(["airplay", "tooltip", "spacer", "menu"]);
+        document.querySelector(".canvas-video-player")!.removeAttribute("data-fullscreen");
+        expect(document.querySelectorAll(hidingSelector!).length).toBe(0);
+        window.close();
     });
 
     test("does not duplicate the node title or expose player settings", () => {

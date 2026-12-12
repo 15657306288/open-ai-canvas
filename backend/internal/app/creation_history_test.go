@@ -221,6 +221,30 @@ func TestCreationHistoryMediaTaskOwnershipAndNoCascade(t *testing.T) {
 	}
 }
 
+func TestCreationHistoryPartialSyncKeepsValidMessagesAndDefersMissingReferences(t *testing.T) {
+	s, db := historyTestService(t)
+	if err := db.Create(&model.Resource{ID: "foreign", UserID: "another-user", Status: model.ResourceStatusReady}).Error; err != nil {
+		t.Fatal(err)
+	}
+	missing := historyMessage("missing", "local legacy media", 0)
+	missing.Data["resultStorageKeys"] = []any{"resource:lost"}
+	foreign := historyMessage("foreign", "inaccessible reference", 0)
+	foreign.Data["resultStorageKeys"] = []any{"resource:foreign"}
+	valid := historyMessage("valid", "keep me", 0)
+	req := CreationHistoryMutation{AllowPartial: true, Metadata: &CreationHistoryMetadata{Title: "legacy"}, Messages: []CreationHistoryMessage{missing, valid, foreign}}
+	result := syncHistory(t, s, "legacy", req)
+	if len(result.Messages) != 1 || result.Messages[0].ID != "valid" || len(result.DeferredMessageIDs) != 2 || result.DeferredMessageIDs[0] != "missing" || result.DeferredMessageIDs[1] != "foreign" {
+		t.Fatalf("unexpected result: %#v", result)
+	}
+	if err := db.Create(&model.Resource{ID: "lost", UserID: "u1", Status: model.ResourceStatusReady}).Error; err != nil {
+		t.Fatal(err)
+	}
+	result = syncHistory(t, s, "legacy", CreationHistoryMutation{AllowPartial: true, Messages: []CreationHistoryMessage{missing}})
+	if len(result.Messages) != 2 || len(result.DeferredMessageIDs) != 0 {
+		t.Fatalf("recoverable message did not sync: %#v", result)
+	}
+}
+
 func TestCreationHistoryRejectsTransientAndCredentialPayloads(t *testing.T) {
 	s, _ := historyTestService(t)
 	for _, bad := range []map[string]any{{"resultUrls": []any{"blob:local"}}, {"config": map[string]any{"apiKey": "test-only"}}, {"attachments": []any{map[string]any{"storageKey": "image:local", "url": "data:image/png;base64,AA=="}}}, {"references": []any{map[string]any{"storageKey": "resource:r1", "skill": map[string]any{"config": "x"}}}}} {

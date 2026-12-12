@@ -79,7 +79,7 @@ func TestChannelWebsiteMigrationPreservesChannelsAndSeparatesEndpoints(t *testin
 	}
 }
 
-func TestChannelWebsiteMigrationUpgradesVersion96(t *testing.T) {
+func TestChannelWebsiteMigrationUpgradesVersion103(t *testing.T) {
 	db, err := Open(Config{Driver: "sqlite", DSN: "file:channel-websites-v96?mode=memory&cache=shared"})
 	if err != nil {
 		t.Fatal(err)
@@ -90,8 +90,17 @@ func TestChannelWebsiteMigrationUpgradesVersion96(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	createUnrelatedUpgradeTables(t, db)
+	createPreMembershipTables(t, db)
 	if err := db.AutoMigrate(&schemaMigration{}, &model.ModelChannel{}); err != nil {
 		t.Fatal(err)
+	}
+	for _, item := range schemaMigrations {
+		if item.version >= 104 {
+			break
+		}
+		if err := item.apply(db); err != nil {
+			t.Fatalf("fixture migration %d: %v", item.version, err)
+		}
 	}
 	if err := db.Migrator().DropColumn(&model.ModelChannel{}, "WebsiteID"); err != nil {
 		t.Fatal(err)
@@ -105,7 +114,7 @@ func TestChannelWebsiteMigrationUpgradesVersion96(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, migration := range schemaMigrations {
-		if migration.version >= 97 {
+		if migration.version >= 104 {
 			continue
 		}
 		if err := db.Create(&schemaMigration{Version: migration.version, Name: migration.name, Checksum: migration.checksum, AppliedAt: stamp}).Error; err != nil {

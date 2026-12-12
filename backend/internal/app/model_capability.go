@@ -116,6 +116,7 @@ type VideoCapabilityConfig struct {
 	Operations        []string                                   `json:"operations"`
 	DefaultOperation  string                                     `json:"defaultOperation"`
 	ModeLimits        map[string]protocolcontract.VideoModeLimit `json:"modeLimits,omitempty"`
+	Draft             *protocolcontract.VideoDraftCapability     `json:"draft,omitempty"`
 	// Processing 只用于 kind=processing 的视频处理 provider（如画质增强），
 	// 生成类模型保持 nil。
 	Processing *VideoProcessingConfig `json:"processing,omitempty"`
@@ -172,6 +173,11 @@ type VideoReferenceConfig struct {
 	MaxAudios             int   `json:"maxAudios"`
 	MaxAudioBytes         int64 `json:"maxAudioBytes"`
 	MaxTotalAudioDuration *int  `json:"maxTotalAudioDurationSeconds,omitempty"`
+	// 生产保留的单段参考时长上限（秒），0 表示不限；与上游的总时长上限同时生效。
+	MaxVideoDuration int `json:"maxVideoDurationSeconds"`
+	MaxAudioDuration int `json:"maxAudioDurationSeconds"`
+	// MaxVideoOutputTotal 是「参考视频总时长 + 输出时长」合计上限（秒），0 表示不限；如约起 Lec 的 Wan 3.0 为 30。
+	MaxVideoOutputTotal int `json:"maxVideoOutputTotalSeconds,omitempty"`
 }
 
 // DefaultVideoPromptMaxChars 是普通视频模型提示词字符数的默认上限。
@@ -330,8 +336,11 @@ func NormalizeModelCapabilityConfigForModel(capability string, protocol string, 
 	if input == nil || input.Video == nil {
 		return nil, BadAuthRequest("请配置视频模型能力参数")
 	}
-	// 已保存和提交的能力由管理员决定；型号建议只用于构造默认配置。
+	// 已保存和提交的能力由管理员决定；仅供应商硬限制（TopView 时长、约起 Seedance 参考素材合计时长未配置时）在服务端补齐或收紧。
 	video := input.Video
+	if model.ChannelInterfaceType(strings.TrimSpace(protocol)) != model.ChannelInterfaceAgnesVideo {
+		video = applyModelSpecificVideoCapability(video, protocol, modelName)
+	}
 	if strings.TrimSpace(protocol) == "autodl-comfyui" {
 		var err error
 		video, err = normalizeAutoDLVideoScreenSpec(video, modelName)
@@ -351,6 +360,7 @@ func NormalizeModelCapabilityConfigForModel(capability string, protocol string, 
 		}
 	}
 	resolvedVideo.ModeLimits = nil
+	resolvedVideo.Draft = nil
 	resolvedVideo.attachmentsOnly = false
 	resolvedVideo.providerID, resolvedVideo.providerModel = protocol, modelName
 	if registry != nil {
@@ -359,6 +369,19 @@ func NormalizeModelCapabilityConfigForModel(capability string, protocol string, 
 			resolvedVideo.referenceContract = metadata.VideoReferences
 			resolvedVideo.attachmentsOnly = metadata.VideoReferences == nil
 			resolvedVideo.ModeLimits = metadata.VideoModes[modelName]
+			if draft, ok := metadata.VideoDrafts[modelName]; ok {
+				draft.Resolution = videoResolutionNameRequest(&resolvedVideo, draft.Resolution)
+				finalResolutions := make([]string, 0, len(draft.FinalResolutions))
+				for _, resolution := range draft.FinalResolutions {
+					if allowed := videoResolutionNameRequest(&resolvedVideo, resolution); allowed != "" && allowed != draft.Resolution && !slices.Contains(finalResolutions, allowed) {
+						finalResolutions = append(finalResolutions, allowed)
+					}
+				}
+				draft.FinalResolutions = finalResolutions
+				if draft.Resolution != "" && len(finalResolutions) > 0 {
+					resolvedVideo.Draft = &draft
+				}
+			}
 			if err := validateDeclaredVideoProfile(&resolvedVideo, metadata, modelName); err != nil {
 				return nil, err
 			}
@@ -491,6 +514,28 @@ func normalizeLegacyImageResolutionRequest(protocol string, capability *ModelCap
 }
 
 func applyModelSpecificVideoCapability(profile *VideoCapabilityConfig, protocol string, modelName string) *VideoCapabilityConfig {
+	if limited := lecSeedanceReferenceDurations(profile, protocol, modelName); limited != nil {
+		return limited
+	}
+	if profile != nil && strings.TrimSpace(protocol) == "topview-video" {
+		name := strings.NewReplacer(" ", "", "-", "", "_", "").Replace(strings.ToLower(strings.TrimSpace(modelName)))
+		limit := 0
+		switch name {
+		case "seedance2.0", "seedance2.0fast", "seedance2.0mini", "seedance2.0style":
+			limit = 15
+		case "seedance2.5", "seedance2.5style", "topviewt1":
+			limit = 30
+		}
+		if limit > 0 {
+			value := *profile
+			value.Duration = VideoDurationConfig{Selection: "range", Min: 4, Max: limit, Step: 1, Default: max(4, min(limit, profile.Duration.Default))}
+			value.DurationSupported = nil
+			if value.References.MaxVideos > 0 {
+				value.References.MaxVideoDuration = limit
+			}
+			return &value
+		}
+	}
 	if profile == nil || model.ChannelInterfaceType(strings.TrimSpace(protocol)) != model.ChannelInterfaceAgnesVideo {
 		return profile
 	}
@@ -622,12 +667,12 @@ func CapabilitySpecFromModelCapabilityConfig(config *ModelCapabilityConfig, capa
 		if video.GenerateAudio.Supported {
 			spec.Options["videoGenerateAudio"] = boolValues(true)
 		} else {
-			spec.Options["videoGenerateAudio"] = boolValues(false)
+			spec.Options["videoGenerateAudio"] = OptionConstraint{Values: []any{video.GenerateAudio.Default}}
 		}
 		if video.Watermark.Supported {
 			spec.Options["videoWatermark"] = boolValues(true)
 		} else {
-			spec.Options["videoWatermark"] = boolValues(false)
+			spec.Options["videoWatermark"] = OptionConstraint{Values: []any{video.Watermark.Default}}
 		}
 	default:
 		return spec, BadAuthRequest("未知模型能力类型")
@@ -687,4 +732,33 @@ func addInputConstraint(inputs map[string]InputConstraint, name string, min int,
 		return
 	}
 	inputs[name] = InputConstraint{Min: min, Max: max}
+}
+
+// lecSeedanceReferenceDurations：lec 协议中转的 Seedance 要求参考音视频单个 2～N 秒、全部合计不超过 N 秒
+// （2.5 为 30 秒，2.0 为 15 秒）。渠道模型名常带后缀（如 seedance2.5-yx-ml），按包含关系识别；
+// 只补后台没配的时长上限，后台配了以后台为准。
+func lecSeedanceReferenceDurations(profile *VideoCapabilityConfig, protocol, modelName string) *VideoCapabilityConfig {
+	if profile == nil || model.ChannelInterfaceType(strings.TrimSpace(protocol)) != model.ChannelInterfaceLecVideo {
+		return nil
+	}
+	name := strings.NewReplacer(" ", "", "-", "", "_", "").Replace(strings.ToLower(strings.TrimSpace(modelName)))
+	limit := 0
+	switch {
+	case strings.Contains(name, "seedance2.5") || strings.Contains(name, "seedance25"):
+		limit = 30
+	case strings.Contains(name, "seedance2.0") || strings.Contains(name, "seedance20"):
+		limit = 15
+	}
+	refs := profile.References
+	if limit == 0 || ((refs.MaxVideos <= 0 || refs.MaxVideoDuration > 0) && (refs.MaxAudios <= 0 || refs.MaxAudioDuration > 0)) {
+		return nil
+	}
+	value := *profile
+	if refs.MaxVideos > 0 && refs.MaxVideoDuration == 0 {
+		value.References.MaxVideoDuration = limit
+	}
+	if refs.MaxAudios > 0 && refs.MaxAudioDuration == 0 {
+		value.References.MaxAudioDuration = limit
+	}
+	return &value
 }

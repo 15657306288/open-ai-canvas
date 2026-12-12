@@ -5,7 +5,7 @@
 - 插件 ID：`atlascloud-chat`。
 - Provider ID：`atlascloud-chat`。
 - 能力：`text`。
-- 默认 Base URL：`https://api.atlascloud.ai`。
+- 默认 Base URL：`https://api.atlascloud-ai.relay.example.invalid`。
 - 鉴权驱动：`bearer`。
 - 创建：`POST /v1/chat/completions`。
 - Agent：`POST /v1/chat/completions`。
@@ -111,7 +111,7 @@
   "id": "atlascloud-chat",
   "name": "Atlas Cloud Chat",
   "version": "2.0.0",
-  "author": "Atlas Cloud / 影策",
+  "author": "Atlas Cloud / MeiyeAI",
   "description": "Atlas Cloud Chat 独立请求协议插件。",
   "documentation": "<当前插件的完整 documentation，由 README.md 与 docs/interface.md 拼接而成；为避免 JSON 递归，此处不重复展开正文。>",
   "permissions": [
@@ -143,7 +143,7 @@
           "creation",
           "agent"
         ],
-        "baseUrl": "https://api.atlascloud.ai",
+        "baseUrl": "https://api.atlascloud-ai.relay.example.invalid",
         "requiresPublicMediaUrls": false,
         "auth": {
           "type": "bearer",

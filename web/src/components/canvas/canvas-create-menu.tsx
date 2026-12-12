@@ -34,12 +34,14 @@ export function CanvasCreateMenu({ commands }: { commands: CanvasCreateCommand[]
         // 亮色轨道内提亮为白色浮块并配贴边小阴影；暗色只靠表面提亮，不用投影。
         "--create-track-hover": isDark ? theme.toolbar.activeBg : theme.spatial.elevated,
         "--create-track-hover-shadow": isDark ? "none" : "var(--shadow-xs)",
+        // 悬停强调色随画布明暗主题取值（暗色浅蓝、亮色深蓝）。
+        "--create-accent": theme.node.activeStroke,
         "--tw-ring-color": theme.node.muted,
         color: theme.node.text,
     } as CSSProperties;
 
     return (
-        <div className="flex flex-col" style={vars}>
+        <div className="canvas-create-menu flex flex-col" style={vars}>
             <header className="flex h-8 items-center justify-between gap-2 pl-2 pr-1">
                 <h2 className="font-semibold leading-none" style={{ fontSize: "var(--fs-ui)" }}>
                     {t("canvasA.createMenu.title")}
@@ -65,12 +67,15 @@ export function CanvasCreateMenu({ commands }: { commands: CanvasCreateCommand[]
                     <button
                         key={command.id}
                         type="button"
-                        className="group relative flex h-[var(--canvas-create-node-height)] min-w-0 flex-col items-center justify-center gap-2 rounded-[var(--r-md)] px-1 outline-none transition-colors hover:bg-[var(--create-hover)] focus-visible:ring-2"
-                        title={command.badge ? t("canvasA.createMenu.commandWithBadge", { label: command.label, badge: command.badge }) : command.label}
+                        data-create-id={command.id}
+                        className="canvas-create-tile group relative flex h-[var(--canvas-create-node-height)] min-w-0 flex-col items-center justify-center gap-2 rounded-[var(--r-md)] px-1 outline-none transition-colors hover:bg-[var(--create-hover)] focus-visible:ring-2"
+                        title={command.badge ? `${command.label}（${command.badge}）` : command.label}
                         onMouseDown={(event) => event.stopPropagation()}
                         onClick={command.onClick}
                     >
-                        <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-[var(--create-chip)] transition-colors group-hover:bg-[var(--create-chip-hover)] [&_svg]:size-[18px] [&_svg]:stroke-[1.75]">{command.icon}</span>
+                        <span className="canvas-create-tile-icon grid size-9 shrink-0 place-items-center rounded-[10px] bg-[var(--create-chip)] transition-colors group-hover:bg-[var(--create-chip-hover)] [&_svg]:size-[18px] [&_svg]:stroke-[1.75]">
+                            {command.icon}
+                        </span>
                         <span className="block w-full truncate text-center font-medium leading-none" style={{ fontSize: "var(--fs-caption)" }}>
                             {command.label}
                         </span>

@@ -1,7 +1,7 @@
 import { getActiveUserScope } from "@/lib/user-scope";
 import { workspaceApiPath } from "@/lib/workspace-routes";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
-import { http, apiBaseURL, uploadBaseURL, ApiError } from "@/services/api/request";
+import { http, apiBaseURL, ApiError } from "@/services/api/request";
 import type { OSSConnectionTestInput, OSSConnectionTestResult, OSSProvider, S3Preset } from "@/lib/oss-settings";
 
 export type RemoteResource = {
@@ -36,6 +36,11 @@ export type UserOSSSetting = {
     endpoint: string;
     cdnBaseUrl: string;
     cdnAuthMode: "" | "public" | "qiniu" | string;
+    hasCdnPrimaryKey: boolean;
+    hasCdnBackupKey: boolean;
+    cdnUrlTtlSeconds: number;
+    cdnSignParam?: string;
+    cdnAuthAlgorithm?: string;
     requireCDN: boolean;
     allowPrivateProxy: boolean;
     bucket: string;
@@ -58,6 +63,11 @@ export type UserOSSSettingInput = Pick<UserOSSSetting, "enabled" | "provider" | 
     accessKeySecret?: string;
     sessionToken?: string;
     cdnAuthMode?: "" | "public" | "qiniu" | string;
+    cdnPrimaryKey?: string;
+    cdnBackupKey?: string;
+    cdnUrlTtlSeconds?: number;
+    cdnSignParam?: string;
+    cdnAuthAlgorithm?: string;
     requireCDN?: boolean;
     allowPrivateProxy?: boolean;
 };
@@ -86,8 +96,10 @@ export type ResourceUploadMeta = {
     durationMs?: number;
     fileName?: string;
     idempotencyKey?: string;
-    expectedUserId?: string;
+    /** template-video：模版成片，后端单文件上限放宽到 2GB，且始终走分片上传。 */
+    purpose?: "template-video" | "replication-video";
     signal?: AbortSignal;
+    expectedUserId?: string;
 };
 
 /**
@@ -114,8 +126,8 @@ export class ResourceUploadError extends Error {
 const resourceCache = new Map<string, RemoteResource>();
 const resourceRequests = new Map<string, Promise<RemoteResource>>();
 const missingResourceIds = new Set<string>();
-export type ResourceAccessPurpose = "display" | "copy" | "download" | "browser-process" | "provider-input" | "ecommerce-export";
-export type ResourceAccessVariant = "original" | "playback" | "thumbnail";
+export type ResourceAccessPurpose = "display" | "copy" | "download" | "browser-process" | "psd-layer" | "ecommerce-export" | "provider-input";
+export type ResourceAccessVariant = "original" | "playback" | "thumbnail" | "thumbnail-small";
 export type ResourceAccess = {
     resourceId: string;
     requestedVariant: ResourceAccessVariant;
@@ -136,7 +148,7 @@ export type ResourceAccessFetchOptions = {
     forceRefresh?: boolean;
 };
 
-type ResourceAccessBatchItem = { resourceId: string; access?: ResourceAccess; error?: { msg?: string } };
+type ResourceAccessBatchItem = { resourceId: string; access?: ResourceAccess; error?: { code?: number; reason?: string; msg?: string } };
 type CachedResourceAccess = { value: ResourceAccess; expiresAt: number };
 type ResourceAccessRequestPayload = {
     resourceId: string;
@@ -156,37 +168,22 @@ const accessCache = new Map<string, CachedResourceAccess>();
 const accessRequests = new Map<string, Promise<ResourceAccess>>();
 const pendingResourceAccess = new Map<string, PendingResourceAccess>();
 let resourceAccessBatchTimer: ReturnType<typeof setTimeout> | undefined;
-const PERSISTED_DISPLAY_ACCESS_PREFIX = "resource-access-v1:";
-const SESSION_LOCAL_DISPLAY_ACCESS_PREFIX = "yingce:local-display-access-v1:";
-const THUMBNAIL_FALLBACK_CACHE_TTL_MS = 30_000;
+// Bump when delivery policy changes so previously saved OSS origin URLs do not
+// keep bypassing a newly activated private CDN until their old TTL expires.
+const PERSISTED_DISPLAY_ACCESS_PREFIX = "resource-access-v3:";
 
+// 缩略图规格调整后单独作废已保存的缩略图地址（上游 v1.9 同样单独升级了缩略图版本）。
+const PERSISTED_THUMBNAIL_ACCESS_PREFIX = "resource-access-v4:";
 function persistedDisplayAccessKey(resourceId: string, variant: ResourceAccessVariant) {
-    const version = variant === "thumbnail" ? 2 : 1;
-    return `resource-access-v${version}:${resourceId}:${variant}`;
-}
-
-function sessionLocalDisplayAccessKey(scope: string, resourceId: string, variant: ResourceAccessVariant) {
-    return `${SESSION_LOCAL_DISPLAY_ACCESS_PREFIX}${scope}:${resourceId}:${variant}`;
-}
-
-function isThumbnailFallbackAccess(value: ResourceAccess) {
-    return value.requestedVariant === "thumbnail" && value.actualVariant !== "thumbnail";
+    return `${variant === "thumbnail" ? PERSISTED_THUMBNAIL_ACCESS_PREFIX : PERSISTED_DISPLAY_ACCESS_PREFIX}${resourceId}:${variant}`;
 }
 
 function shouldPersistDisplayAccess(value: ResourceAccess) {
-    // 只跨页面缓存 OSS/CDN 直连地址；平台本地/代理地址不写入持久磁盘，且缩略图回落原件不做长缓存。
-    return !isThumbnailFallbackAccess(value) && (value.delivery === "cdn" || value.delivery === "origin");
-}
-
-function shouldSessionCacheLocalDisplayAccess(value: ResourceAccess) {
-    // 平台本地签名地址仅在当前标签页 sessionStorage 复用（同步命中，关页即清，不落持久盘）。
-    return !isThumbnailFallbackAccess(value) && value.delivery === "platform-local";
+    // 只跨页面缓存 OSS/CDN 直连地址；平台本地/代理地址仍只在内存中保留，避免把平台签名凭据落到持久存储。
+    return value.delivery === "cdn" || value.delivery === "origin";
 }
 
 function resourceAccessCacheExpiry(value: ResourceAccess, now = Date.now()) {
-    if (isThumbnailFallbackAccess(value)) {
-        return now + THUMBNAIL_FALLBACK_CACHE_TTL_MS;
-    }
     const expiresAt = value.expiresAt ? new Date(value.expiresAt).getTime() : Number.NaN;
     if (Number.isFinite(expiresAt) && expiresAt <= now + 1_000) return now;
     const refreshAt = value.refreshAt ? new Date(value.refreshAt).getTime() : Number.NaN;
@@ -195,64 +192,7 @@ function resourceAccessCacheExpiry(value: ResourceAccess, now = Date.now()) {
     return now + 5 * 60_000;
 }
 
-function readSessionLocalDisplayAccess(scope: string, resourceId: string, variant: ResourceAccessVariant): CachedResourceAccess | undefined {
-    try {
-        if (typeof sessionStorage === "undefined") return undefined;
-        const key = sessionLocalDisplayAccessKey(scope, resourceId, variant);
-        const raw = sessionStorage.getItem(key);
-        if (!raw) return undefined;
-        const parsed = JSON.parse(raw) as Partial<CachedResourceAccess>;
-        if (!parsed.value?.url || !shouldSessionCacheLocalDisplayAccess(parsed.value) || typeof parsed.expiresAt !== "number") {
-            sessionStorage.removeItem(key);
-            return undefined;
-        }
-        const actualExpiresAt = parsed.value.expiresAt ? new Date(parsed.value.expiresAt).getTime() : Number.NaN;
-        if (parsed.expiresAt <= Date.now() || (Number.isFinite(actualExpiresAt) && actualExpiresAt <= Date.now() + 1_000)) {
-            sessionStorage.removeItem(key);
-            return undefined;
-        }
-        return parsed as CachedResourceAccess;
-    } catch {
-        return undefined;
-    }
-}
-
-function writeSessionLocalDisplayAccess(scope: string, resourceId: string, variant: ResourceAccessVariant, entry: CachedResourceAccess) {
-    if (!shouldSessionCacheLocalDisplayAccess(entry.value) || entry.expiresAt <= Date.now()) return;
-    try {
-        if (typeof sessionStorage === "undefined") return;
-        sessionStorage.setItem(sessionLocalDisplayAccessKey(scope, resourceId, variant), JSON.stringify(entry));
-    } catch {
-        // sessionStorage 满或不可用时静默回退到内存缓存。
-    }
-}
-
-function removeSessionLocalDisplayAccess(scope: string, resourceId: string, variant: ResourceAccessVariant) {
-    try {
-        if (typeof sessionStorage === "undefined") return;
-        sessionStorage.removeItem(sessionLocalDisplayAccessKey(scope, resourceId, variant));
-    } catch {
-        // 忽略清理异常。
-    }
-}
-
-function clearSessionLocalDisplayAccess() {
-    try {
-        if (typeof sessionStorage === "undefined") return;
-        const keys: string[] = [];
-        for (let index = 0; index < sessionStorage.length; index += 1) {
-            const key = sessionStorage.key(index);
-            if (key?.startsWith(SESSION_LOCAL_DISPLAY_ACCESS_PREFIX)) keys.push(key);
-        }
-        keys.forEach((key) => sessionStorage.removeItem(key));
-    } catch {
-        // 忽略清理异常。
-    }
-}
-
 async function readPersistedDisplayAccess(scope: string, resourceId: string, variant: ResourceAccessVariant): Promise<CachedResourceAccess | undefined> {
-    const sessionCached = readSessionLocalDisplayAccess(scope, resourceId, variant);
-    if (sessionCached) return sessionCached;
     try {
         const raw = await localForageStorageForScope(scope).getItem(persistedDisplayAccessKey(resourceId, variant));
         if (!raw) return undefined;
@@ -271,12 +211,7 @@ async function readPersistedDisplayAccess(scope: string, resourceId: string, var
 }
 
 async function persistDisplayAccess(scope: string, resourceId: string, variant: ResourceAccessVariant, entry: CachedResourceAccess) {
-    if (entry.expiresAt <= Date.now()) return;
-    if (shouldSessionCacheLocalDisplayAccess(entry.value)) {
-        writeSessionLocalDisplayAccess(scope, resourceId, variant, entry);
-        return;
-    }
-    if (!shouldPersistDisplayAccess(entry.value)) return;
+    if (!shouldPersistDisplayAccess(entry.value) || entry.expiresAt <= Date.now()) return;
     try {
         await localForageStorageForScope(scope).setItem(persistedDisplayAccessKey(resourceId, variant), JSON.stringify(entry));
     } catch {
@@ -304,7 +239,6 @@ export function clearResourceAccessCache() {
     resourceCache.clear();
     resourceRequests.clear();
     missingResourceIds.clear();
-    clearSessionLocalDisplayAccess();
 }
 
 export function resourceStorageKey(id: string) {
@@ -347,6 +281,17 @@ export function isResourceUrl(url?: string) {
     return path.startsWith(`${base}/resources/`) && path.endsWith("/file");
 }
 
+export function resourceStorageKeyFromUrl(url?: string) {
+    if (!isResourceUrl(url)) return "";
+    const path = (url || "").split(/[?#]/, 1)[0];
+    const id = path.slice(path.lastIndexOf("/resources/") + "/resources/".length, -"/file".length);
+    try {
+        return id ? resourceStorageKey(decodeURIComponent(id)) : "";
+    } catch {
+        return "";
+    }
+}
+
 // 超过该阈值（与后端单请求 multipart 上限 50MB 一致）的本地媒体走分片上传，避免大视频导入失败。
 const CHUNK_UPLOAD_THRESHOLD = 50 << 20;
 const CHUNK_UPLOAD_RETRIES = 2;
@@ -356,12 +301,7 @@ export async function uploadResourceFile(file: Blob, kind: "image" | "video" | "
     // 分片与 multipart 两条路径的失败都要归一成 ResourceUploadError，
     // 否则调用方只能靠文案猜测该重试还是该报错。
     try {
-        // 直传域名与页面域名不同：先访问主站会话接口，让后端补发上传专用 Cookie，
-        // 避免旧会话/刷新后上传请求因缺少 Cookie 被判定为「请先登录」。
-        if (uploadBaseURL !== apiBaseURL) {
-            await http.get("/auth/session", { baseURL: apiBaseURL, timeout: 10_000 }).catch(() => undefined);
-        }
-        if (file.size > CHUNK_UPLOAD_THRESHOLD) {
+        if (file.size > CHUNK_UPLOAD_THRESHOLD || meta?.purpose) {
             const resource = await uploadFileInChunks(file, name, kind, meta, onProgress);
             resourceCache.set(resourceCacheKey(resource.id), resource);
             return resource;
@@ -373,7 +313,6 @@ export async function uploadResourceFile(file: Blob, kind: "image" | "video" | "
         if (meta?.height) formData.append("height", String(Math.round(meta.height)));
         if (meta?.durationMs) formData.append("durationMs", String(Math.round(meta.durationMs)));
         const data = await http.post<{ resource: RemoteResource }>("/resources", formData, {
-            baseURL: uploadBaseURL,
             ...scopedUploadConfig(meta, uploadRequestConfig(meta?.idempotencyKey, file.size)),
             onUploadProgress: onProgress
                 ? ({ loaded, total }) => {
@@ -406,8 +345,8 @@ async function uploadFileInChunks(file: Blob, name: string, kind: "image" | "vid
 async function runChunkedUpload(file: Blob, name: string, kind: "image" | "video" | "audio" | "file", meta: ResourceUploadMeta | undefined, onProgress?: (uploadedBytes: number, totalBytes: number) => void) {
     const session = await http.post<{ uploadId: string; chunkSize: number; chunkCount: number }>(
         "/resources/uploads",
-        { fileName: name, kind, size: file.size, width: meta?.width, height: meta?.height, durationMs: meta?.durationMs },
-        { baseURL: uploadBaseURL, ...scopedUploadConfig(meta, uploadRequestConfig(meta?.idempotencyKey)) },
+        { fileName: name, kind, size: file.size, width: meta?.width, height: meta?.height, durationMs: meta?.durationMs, ...(meta?.purpose ? { purpose: meta.purpose } : {}) },
+        scopedUploadConfig(meta, uploadRequestConfig(meta?.idempotencyKey)),
     );
     for (let index = 0; index < session.chunkCount; index++) {
         const start = index * session.chunkSize;
@@ -415,16 +354,16 @@ async function runChunkedUpload(file: Blob, name: string, kind: "image" | "video
         const blob = file.slice(start, end);
         // raw 二进制直传，与后端按裸 body 逐片落盘对齐。
         await http.put<{ index: number }>(`/resources/uploads/${encodeURIComponent(session.uploadId)}/chunks/${index}`, blob, {
-            baseURL: uploadBaseURL,
             ...scopedUploadConfig(meta),
             timeout: uploadTimeoutMs(blob.size),
             headers: { ...scopedUploadConfig(meta).headers, "Content-Type": "application/octet-stream" },
+            signal: meta?.signal,
             onUploadProgress: onProgress ? ({ loaded }) => onProgress(start + Math.min(loaded, blob.size), file.size) : undefined,
         });
         onProgress?.(Math.min(end, file.size), file.size);
     }
     // 合并时后端要把整份文件写入存储（对象存储为同步上传），超时按整份大小计算。
-    const complete = await http.post<{ resource: RemoteResource }>(`/resources/uploads/${encodeURIComponent(session.uploadId)}/complete`, undefined, { baseURL: uploadBaseURL, ...scopedUploadConfig(meta), timeout: uploadTimeoutMs(file.size) });
+    const complete = await http.post<{ resource: RemoteResource }>(`/resources/uploads/${encodeURIComponent(session.uploadId)}/complete`, undefined, { ...scopedUploadConfig(meta), timeout: uploadTimeoutMs(file.size) });
     return complete.resource;
 }
 
@@ -547,7 +486,10 @@ function enqueueResourceAccess(entry: Omit<PendingResourceAccess, "resolve" | "r
 
 async function completeResourceAccessBatchEntry(entry: PendingResourceAccess, item: ResourceAccessBatchItem | undefined) {
     if (entry.generation !== accessGeneration || entry.scope !== getActiveUserScope()) throw resourceAccessAbortError();
-    if (!item?.access?.url) throw new Error(item?.error?.msg || "后端未返回资源访问地址");
+    if (!item?.access?.url) {
+        if (item?.error?.code === 404) missingResourceIds.add(resourceCacheKey(entry.payload.resourceId));
+        throw new ApiError(item?.error?.msg || "后端未返回资源访问地址", { code: item?.error?.code, reason: item?.error?.reason });
+    }
     const value = item.access;
     const cachedEntry = { value, expiresAt: resourceAccessCacheExpiry(value) } satisfies CachedResourceAccess;
     if (cachedEntry.expiresAt > Date.now()) {
@@ -606,12 +548,14 @@ export async function getResourceAccess(storageKey: string | undefined, purpose:
     const generation = accessGeneration;
     const key = `${scope}:${id}:${purpose}:${variant}:${downloadName}`;
     const forceRefresh = fetchOptions.forceRefresh === true;
+    const resourceKey = resourceCacheKey(id);
+    if (!forceRefresh && missingResourceIds.has(resourceKey)) throw new ApiError("资源不存在或已被删除", { status: 404, code: 404 });
     if (forceRefresh) {
+        missingResourceIds.delete(resourceKey);
         accessCache.delete(key);
         const inFlightRefresh = accessRequests.get(key);
         if (inFlightRefresh) return inFlightRefresh;
         if (purpose === "display") {
-            removeSessionLocalDisplayAccess(scope, id, variant);
             try {
                 await localForageStorageForScope(scope).removeItem(persistedDisplayAccessKey(id, variant));
             } catch {
@@ -621,13 +565,6 @@ export async function getResourceAccess(storageKey: string | undefined, purpose:
     }
     const cached = accessCache.get(key);
     if (cached && cached.expiresAt > Date.now()) return cached.value;
-    if (purpose === "display") {
-        const sessionCached = readSessionLocalDisplayAccess(scope, id, variant);
-        if (sessionCached) {
-            accessCache.set(key, sessionCached);
-            return sessionCached.value;
-        }
-    }
     const pending = accessRequests.get(key);
     if (pending) return pending;
     let request!: Promise<ResourceAccess>;
@@ -648,9 +585,6 @@ export async function getResourceAccess(storageKey: string | undefined, purpose:
                 generation,
                 payload: { resourceId: id, purpose, variant, ...(downloadName ? { downloadName } : {}) },
             });
-        } catch (error) {
-            if (error instanceof ApiError) throw new Error(error.message || "获取对象存储地址失败");
-            throw error;
         } finally {
             if (accessRequests.get(key) === request) accessRequests.delete(key);
         }
@@ -660,6 +594,12 @@ export async function getResourceAccess(storageKey: string | undefined, purpose:
 }
 
 /** 模型上游读取资源使用更长 TTL，但仍走统一资源访问合同。 */
+export async function saveVideoPoster(storageKey: string | undefined, poster: Blob) {
+    const id = resourceIdFromStorageKey(storageKey);
+    if (!id) return;
+    await http.post(`/resources/${encodeURIComponent(id)}/video-poster`, poster, { headers: { "Content-Type": poster.type || "image/jpeg" } });
+}
+
 export async function getResourceInputURL(storageKey?: string) {
     return (await getResourceAccess(storageKey, "provider-input")).url;
 }
@@ -688,16 +628,21 @@ export function resourceFileUrl(id: string) {
     return `${base}${workspaceApiPath(`/resources/${encodeURIComponent(id)}/file`)}`;
 }
 
+/** Stable authenticated platform URL for a specific media variant. Use thumbnail variants for list/canvas tiles. */
+export function resourceVariantUrl(id: string, variant: ResourceAccessVariant) {
+    return `${resourceFileUrl(id)}?variant=${encodeURIComponent(variant)}`;
+}
+
+export function resolveResourceVariantUrl(storageKey: string | undefined, variant: ResourceAccessVariant, fallback = "") {
+    const id = resourceIdFromStorageKey(storageKey);
+    return id ? resourceVariantUrl(id, variant) : fallback;
+}
+
 export function resolveResourceUrl(storageKey?: string, fallback = "") {
     const id = resourceIdFromStorageKey(storageKey);
     // 资源引用本身已经包含稳定 ID；恢复/展示阶段不需要再查一遍元数据。
     // 需要 publicUrl、mime 或尺寸时必须显式调用 getResource，避免隐式 N+1。
     return id ? resourceFileUrl(id) : fallback;
-}
-
-export function resolveResourceVariantUrl(storageKey: string | undefined, variant: ResourceAccessVariant, fallback = "") {
-    const id = resourceIdFromStorageKey(storageKey);
-    return id ? `${resourceFileUrl(id)}?variant=${encodeURIComponent(variant)}` : fallback;
 }
 
 // playbackVariantUrl 返回浏览器兼容播放副本 URL（H.265→H.264 转码结果）。
@@ -707,21 +652,54 @@ export function playbackVariantUrl(id: string) {
     return `${base}/resources/${encodeURIComponent(id)}/file?variant=playback`;
 }
 
-export async function getResourceBlob(storageKey: string, purpose: ResourceAccessPurpose = "browser-process") {
+export async function getResourceBlob(storageKey: string, purpose: "browser-process" | "psd-layer" | "ecommerce-export" = "browser-process") {
     const id = resourceIdFromStorageKey(storageKey);
     if (!id) return null;
-    const access = await getResourceAccess(storageKey, purpose);
-    const resolvedUrl = resolveResourceAccessURL(access.url);
-    const isPublicSigned = access.url.includes("/public/resources/");
-    // CDN/origin/public-signed URLs carry their own authorization and must not
-    // receive the application session cookie. Only session-bound private URLs
-    // require include + no-store; public signed URLs return ACAO:* with no Vary:Origin
-    // so both browsers and edge caches can reuse them safely.
-    const credentials = !isPublicSigned && (access.delivery === "platform-local" || access.delivery === "platform-proxy") ? "include" : "omit";
-    const cacheMode: RequestCache = isPublicSigned || credentials === "omit" ? "default" : "no-store";
-    const response = await fetch(resolvedUrl, { credentials, mode: "cors", cache: cacheMode, signal: AbortSignal.timeout(60_000) });
-    if (!response.ok) throw new Error(`资源读取失败（${response.status}）`);
-    return response.blob();
+    const generation = accessGeneration;
+    const scope = getActiveUserScope();
+    let access = await getResourceAccess(storageKey, purpose);
+    for (let attempt = 0; ; attempt++) {
+        assertResourceRequestCurrent(generation, scope);
+        try {
+            // Storage and public-signed URLs carry their own authorization and must not
+            // receive the session cookie. Platform streams remain session-bound and
+            // recheck resource ownership server-side.
+            const isPublicSigned = access.url.includes("/public/resources/");
+            const credentials = !isPublicSigned && (access.delivery === "platform-local" || access.delivery === "platform-proxy") ? "include" : "omit";
+            // 同一签名地址可能已被 <img> 缓存为无 CORS 头的响应，读取原图时跳过 HTTP 缓存；
+            // 平台公开签名地址固定返回 ACAO:* 且不带 Vary:Origin，可以复用浏览器缓存。
+            const cacheMode: RequestCache = isPublicSigned ? "default" : "no-store";
+            const response = await fetch(resolveResourceAccessURL(access.url), { credentials, mode: "cors", cache: cacheMode, signal: AbortSignal.timeout(60_000) });
+            assertResourceRequestCurrent(generation, scope);
+            if (!response.ok) {
+                const message =
+                    response.status === 401
+                        ? "登录状态已失效，请重新登录后读取图片或文件"
+                        : response.status === 403
+                          ? "无权读取这张图片或文件，请确认当前账号后重试"
+                          : response.status === 404
+                            ? "图片或文件不存在或已移除，请重新上传"
+                            : response.status === 429
+                              ? "图片或文件读取过于频繁，请稍后重试"
+                              : `图片或文件读取失败（${response.status}），请稍后重试`;
+                throw new ApiError(message, { status: response.status });
+            }
+            const blob = await response.blob();
+            assertResourceRequestCurrent(generation, scope);
+            return blob;
+        } catch (error) {
+            assertResourceRequestCurrent(generation, scope);
+            const networkFailure = error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError");
+            if (attempt === 0 && (networkFailure || (error instanceof ApiError && error.retryable))) {
+                // Retry bytes only after reauthorization; never change purpose,
+                // bypass an ownership refusal, or repeat uploads/model tasks.
+                access = await getResourceAccess(storageKey, purpose, "original", "", { forceRefresh: true });
+                continue;
+            }
+            if (networkFailure) throw new ApiError("图片或文件读取失败，请检查网络后重试", { reason: "resource_read_failed", retryable: true, cause: error });
+            throw error;
+        }
+    }
 }
 
 function extensionFromMime(mimeType: string, kind: string) {

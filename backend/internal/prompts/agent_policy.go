@@ -52,6 +52,9 @@ func loadPolicy(path string) (Policy, error) {
 }
 
 func parsePolicyDocument(raw string) (string, int, string, error) {
+	// Git checkouts may use CRLF on Windows. Keep the policy body and its
+	// versioned hash identical to the Linux production representation.
+	raw = strings.ReplaceAll(raw, "\r\n", "\n")
 	raw = strings.TrimSpace(raw)
 	lines := strings.Split(raw, "\n")
 	if len(lines) < 4 || strings.TrimSpace(lines[0]) != "---" {

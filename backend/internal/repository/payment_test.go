@@ -291,6 +291,38 @@ func TestClaimExpiredPaymentOrdersIncludesAmbiguousAndStaleClosingStates(t *test
 	}
 }
 
+func TestFailedCloseKeepsOrdersWithoutCheckoutDiagnosable(t *testing.T) {
+	db := openPaymentTestDB(t)
+	repo := New(db)
+	now := time.Now()
+	orders := []model.PaymentOrder{
+		{ID: "no-checkout", UserID: "user", IdempotencyKey: "no-checkout", MerchantOrderNo: "no-checkout-order", ProductID: "product", ProviderID: "wechat-native", Status: model.PaymentOrderClosing, CreatedAt: now, ExpiresAt: now},
+		{ID: "has-checkout", UserID: "user", IdempotencyKey: "has-checkout", MerchantOrderNo: "has-checkout-order", ProductID: "product", ProviderID: "wechat-native", Status: model.PaymentOrderClosing, CheckoutValue: "weixin://old", CreatedAt: now.Add(-time.Minute), ExpiresAt: now},
+	}
+	for index := range orders {
+		if err := db.Create(&orders[index]).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.RestoreClosingPaymentOrder(orders[index].ID, "SIGN_ERROR"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var noCheckout, hasCheckout model.PaymentOrder
+	if err := db.First(&noCheckout, "id = ?", "no-checkout").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&hasCheckout, "id = ?", "has-checkout").Error; err != nil {
+		t.Fatal(err)
+	}
+	if noCheckout.Status != model.PaymentOrderCreateFailed || hasCheckout.Status != model.PaymentOrderPending {
+		t.Fatalf("restored statuses = %s, %s", noCheckout.Status, hasCheckout.Status)
+	}
+	selected, err := repo.LatestUnresolvedPaymentOrderForProvider("wechat-native")
+	if err != nil || selected.ID != noCheckout.ID {
+		t.Fatalf("diagnostic order = %#v, err = %v", selected, err)
+	}
+}
+
 func TestPaymentOrdersNeedingQueryIncludesAmbiguousCreationStates(t *testing.T) {
 	db := openPaymentTestDB(t)
 	repo := New(db)
@@ -420,4 +452,34 @@ func openPaymentTestDB(t *testing.T) *gorm.DB {
 		t.Fatal(err)
 	}
 	return db
+}
+
+func TestPaymentOrdersNeedingQuerySkipsLongExpiredCreateFailed(t *testing.T) {
+	db := openPaymentTestDB(t)
+	repo := New(db)
+	for _, item := range []struct {
+		id      string
+		expires time.Time
+	}{
+		{"stale-create-failed", time.Now().Add(-48 * time.Hour)},
+		{"recent-create-failed", time.Now().Add(-time.Hour)},
+	} {
+		order := model.PaymentOrder{
+			ID: item.id, UserID: "query-user", IdempotencyKey: "idem-" + item.id,
+			MerchantOrderNo: "merchant-" + item.id, ProductID: "product", ProductName: "积分",
+			ProviderID: "wechat-native", PluginID: "plugin", ProviderConfigID: "config", ProviderConfigVersion: 1,
+			AmountFen: 100, Currency: "CNY", ChargeAmountFen: 100, ChargeCurrency: "CNY", CreditsMicrocredits: 1_000_000,
+			Status: model.PaymentOrderCreateFailed, ExpiresAt: item.expires,
+		}
+		if err := db.Create(&order).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	orders, err := repo.PaymentOrdersNeedingQuery(time.Now(), 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(orders) != 1 || orders[0].ID != "recent-create-failed" {
+		t.Fatalf("query candidates = %+v", orders)
+	}
 }

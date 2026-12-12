@@ -1,9 +1,11 @@
 import { hasSkillLibraryAccess } from "@/lib/skill-access";
 import { http, apiBaseURL } from "@/services/api/request";
 import { consumeTaskTextStream, createTaskTextStreamParser } from "@/services/api/task-text-stream";
+import { agentEditableMediaSettings } from "@/lib/canvas/agent-media-settings";
+import { getActiveUserScope } from "@/lib/user-scope";
 import { assertCurrentUserSession, captureUserSession, isUserSessionInvalidated } from "@/lib/user-scope";
 
-export type AgentPermissionMode = "read_only" | "auto" | "request_approval";
+export type AgentPermissionMode = "read_only" | "auto" | "request_approval" | "omni_auto";
 export type AgentReasoningMode = import("@/lib/text-thinking").ThinkingRequest;
 export type AgentMediaSettings = {
     logicalModelId?: string;
@@ -91,6 +93,9 @@ export type AgentApproval = {
 };
 
 export type AgentRun = {
+    omniPaused?: boolean;
+    budgetMaxCredits?: number;
+    budgetRemainingCredits?: number;
     pageContext?: import("@/lib/agent-page-context").AgentPageContext;
     pendingPageObservation?: {
         callId: string;
@@ -175,6 +180,7 @@ export type CreateAgentRunInput = {
     focusNodeIds?: string[];
     focusNodeOmittedCount?: number;
     permissionMode?: AgentPermissionMode;
+    omniAuthorization?: { version: number; confirmed: boolean; maxCredits: number; scope: string; maxGenerationTasks: number; maxVideoSeconds: number; estimateHash: string };
     contextScope?: string[];
     budget?: { maxCredits?: number; maxGenerationTasks?: number; maxVideoSeconds?: number; maxSteps?: number };
     idempotencyKey: string;
@@ -205,6 +211,24 @@ async function submitAgentRequest(path: string, input: CreateAgentRunInput) {
 
 export async function createAgentRun(input: CreateAgentRunInput) {
     return submitAgentRequest("/agent/runs", { ...input, pinnedSkillIds: hasSkillLibraryAccess() ? input.pinnedSkillIds : [], contextScope: hasSkillLibraryAccess() ? input.contextScope : input.contextScope?.filter((scope) => scope !== "skills") });
+}
+
+export async function setAgentOmniPaused(runId: string, paused: boolean) {
+    return http.post(`/agent/runs/${encodeURIComponent(runId)}/omni-pause`, { paused });
+}
+
+export type AgentOmniQuote = {
+    hash: string;
+    kind: string;
+    estimatedCredits: number;
+    method: string;
+    items: Array<{ capability: string; model: string; count: number; seconds?: number; estimatedCredits: number }>;
+    skills: Array<{ id: string; name: string }>;
+    missing: string[];
+};
+
+export async function getAgentOmniQuote(input: CreateAgentRunInput) {
+    return http.post<AgentOmniQuote>("/agent/omni/quote", input);
 }
 
 export async function sendAgentMessage(runId: string, input: CreateAgentRunInput) {
@@ -286,7 +310,11 @@ export function undoAgentCanvasRun(runId: string, input: { stepId?: string; expe
 }
 
 export async function decideAgentApproval(runId: string, approvalId: string, decision: "approve" | "reject", reason?: string, signal?: AbortSignal, mediaSettings?: AgentMediaSettings) {
-    return http.post<{ accepted: boolean }>(`/agent/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}/decision`, { decision, reason: reason?.trim() || undefined, ...(mediaSettings ? { mediaSettings } : {}) }, { signal });
+    return http.post<{ accepted: boolean }>(
+        `/agent/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}/decision`,
+        { decision, reason: reason?.trim() || undefined, ...(mediaSettings ? { mediaSettings: agentEditableMediaSettings(mediaSettings) } : {}) },
+        { signal },
+    );
 }
 
 export function subscribeAgentEvents(
@@ -393,6 +421,9 @@ export function subscribeAgentEvents(
                                         failureMessage: run.failureMessage,
                                         skills: run.skills,
                                         spentCredits: run.spentCredits,
+                                        budgetRemainingCredits: run.budgetRemainingCredits,
+                                        budgetMaxCredits: run.budgetMaxCredits,
+                                        omniPaused: run.omniPaused,
                                         step: run.step,
                                         approval: run.approval,
                                         pendingPageObservation: run.pendingPageObservation,

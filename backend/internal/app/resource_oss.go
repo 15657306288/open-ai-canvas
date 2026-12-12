@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/storage"
 )
 
 func (s *Service) activeOSSSetting() (ossSettingValue, error) {
@@ -27,7 +28,7 @@ func (s *Service) activeResourceOSSSetting(userID string) (ossSettingValue, stri
 	if err != nil {
 		return ossSettingValue{}, "", false, err
 	}
-	userAllowed := value.Provider != s3Provider || systemValue.AllowUserS3
+	userAllowed := systemValue.AllowUserS3
 	if userSetting != nil && value.Enabled && userAllowed {
 		value, err = validateActiveOSSSetting(value, "用户 OSS 尚未启用", "你的 OSS 配置不完整")
 		return value, firstNonEmpty(value.StorageLocationID, userSetting.ID), true, err
@@ -43,8 +44,8 @@ func (s *Service) ossSettingForResource(userID string, resource *model.Resource)
 	var setting ossSettingValue
 	var err error
 	if resource.StorageSettingID != "" {
-		var location *model.StorageLocation
-		location, setting, err = s.storageLocationValue(resource.StorageSettingID)
+		location, historical, locationErr := s.storageLocationValue(resource.StorageSettingID)
+		setting, err = historical, locationErr
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			_, setting, err = s.readUserOSSSettingByID(userID, resource.StorageSettingID)
 		}
@@ -60,7 +61,7 @@ func (s *Service) ossSettingForResource(userID string, resource *model.Resource)
 				return ossSettingValue{}, currentErr
 			}
 			// 密钥固定在资源绑定的历史版本；只有存储位置完全一致时，才允许沿用当前 CDN。
-			if resourceStorageMatches(current, resource) {
+			if resourceStorageMatches(current, resource) && !setting.Delivery.PrivateMediaProxy {
 				setting.CDNBaseURL = current.CDNBaseURL
 				// CDN 的鉴权方式和回退策略属于分发配置，而不是资源创建时的
 				// 凭据。存储位置未变时沿用当前策略，避免历史资源因管理员
@@ -98,10 +99,41 @@ func (s *Service) ossSettingForResource(userID string, resource *model.Resource)
 	if !resourceMatchesSetting || (resourceProvider != "" && resourceProvider != setting.Provider) {
 		setting.CDNBaseURL = ""
 	}
+	// A user may keep a personal OSS setting that points at the very same private
+	// platform bucket. Preserve that setting for uploads and origin credentials,
+	// while using the platform's authenticated CDN for objects under its prefix.
+	// Never override a separately configured personal CDN or a proxy policy.
+	if resourceMatchesSetting && (setting.Provider == aliyunOSSProvider || setting.Provider == volcengineProvider) &&
+		setting.Delivery.CDNAuthMode == "" && setting.Delivery.CDNPrimaryKey == "" &&
+		!setting.Delivery.PrivateMediaProxy {
+		_, platform, platformErr := s.readOSSSetting()
+		if platformErr != nil {
+			return ossSettingValue{}, platformErr
+		}
+		setting = inheritMatchingPlatformCDN(setting, platform, resource)
+	}
 	if setting.AccessKeyID == "" || setting.AccessKeySecret == "" {
 		return ossSettingValue{}, errors.New("对象存储访问密钥不可用")
 	}
 	return setting, nil
+}
+
+func inheritMatchingPlatformCDN(setting, platform ossSettingValue, resource *model.Resource) ossSettingValue {
+	platform = normalizeOSSSetting(platform)
+	prefix := strings.Trim(platform.PathPrefix, "/")
+	if resource == nil || !platform.Enabled || !resourceStorageMatches(platform, resource) ||
+		setting.Delivery.CDNAuthMode != "" || setting.Delivery.CDNPrimaryKey != "" ||
+		setting.Delivery.PrivateMediaProxy ||
+		platform.Provider != setting.Provider || platform.CDNBaseURL == "" ||
+		!storage.SignedCDNMode(platform) || platform.Delivery.CDNPrimaryKey == "" ||
+		!platform.Delivery.RequireCDN || prefix == "" ||
+		!strings.HasPrefix(resource.ObjectKey, prefix+"/") ||
+		(setting.CDNBaseURL != "" && setting.CDNBaseURL != platform.CDNBaseURL) {
+		return setting
+	}
+	setting.CDNBaseURL = platform.CDNBaseURL
+	setting.Delivery = platform.Delivery
+	return setting
 }
 
 func (s *Service) userOSSSettingForResource(userID string, resource *model.Resource) (ossSettingValue, error) {
@@ -152,8 +184,8 @@ func validateActiveOSSSetting(setting ossSettingValue, disabledMessage string, i
 	if !setting.Enabled {
 		return ossSettingValue{}, BadAuthRequest(disabledMessage)
 	}
-	if !supportedOSSProvider(setting.Provider) {
-		return ossSettingValue{}, BadAuthRequest(unsupportedOSSProviderMessage)
+	if setting.Provider != aliyunOSSProvider && setting.Provider != tencentCOSProvider && setting.Provider != qiniuKodoProvider && setting.Provider != s3Provider && setting.Provider != volcengineProvider {
+		return ossSettingValue{}, BadAuthRequest("仅支持阿里云 OSS、腾讯云 COS、七牛云 Kodo、火山引擎 TOS 和通用 S3")
 	}
 	if setting.Bucket == "" || setting.Endpoint == "" || setting.AccessKeyID == "" || setting.AccessKeySecret == "" {
 		return ossSettingValue{}, BadAuthRequest(incompleteMessage)

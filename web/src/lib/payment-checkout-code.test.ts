@@ -5,7 +5,7 @@ import { isPaymentQrImageURL } from "./payment-checkout-code";
 
 test("isPaymentQrImageURL 识别虎皮椒二维码图片地址", () => {
     assert.equal(isPaymentQrImageURL("https://api.xunhupay.com/qrcode.png"), true);
-    assert.equal(isPaymentQrImageURL(" https://api.dpweixin.com/qrcode.png "), true);
+    assert.equal(isPaymentQrImageURL(" https://api.dpweixin-com.relay.example.invalid/qrcode.png "), true);
     assert.equal(isPaymentQrImageURL("https://pay.example/qrcode"), true);
     assert.equal(isPaymentQrImageURL("http://pay.example/images/order-qr.jpg"), true);
 });

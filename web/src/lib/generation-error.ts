@@ -14,6 +14,10 @@ const NETWORK_ERROR_MESSAGE = "网络异常。";
 const MODEL_CAPABILITY_ERROR_MESSAGE = "所选模型不支持当前生成方式或输入，请切换模型或调整输入后重试。";
 const MODEL_PARAMETER_ERROR_MESSAGE = "当前模型不支持这组参数或参考素材，请调整输入或切换模型后重试。";
 const MODEL_SERVICE_ERROR_MESSAGE = "模型服务处理失败，请稍后重试或换用其他模型。";
+// 与后端 provider_error_message.go 的固定原因保持一致。
+const MODEL_REJECTED_MESSAGE = "模型服务拒绝了请求，请检查模型和参数";
+const UPSTREAM_MODERATION_MESSAGE = "请求内容未通过模型服务安全审核，请调整后重试";
+const UPSTREAM_CHAT_REPLY_MESSAGE = "模型没有生成图片，只回复了文字。如提示词要求处理照片，请先添加参考图；否则请调整提示词或换个模型重试";
 
 const REASON_MESSAGES: Record<string, string> = {
     model_price_not_configured: "当前模型暂未配置价格，请换用其他模型或联系管理员。",
@@ -28,7 +32,6 @@ const REASON_MESSAGES: Record<string, string> = {
     drama_budget_exhausted: "这部短剧已达到预算上限（含画布精修花费），请在短剧设置里提高预算后再生成。",
     rate_limited: "请求过于频繁，请稍后再试。",
     timeout: "模型服务响应超时，请稍后再试。",
-    upstream_timeout: "模型服务响应超时，请稍后再试。",
     bad_gateway: "模型服务暂时不可用，请稍后再试。",
     unavailable: "模型服务暂时不可用，请稍后再试。",
     upstream_dns_failed: "模型服务暂时不可用，请稍后再试。",
@@ -73,8 +76,15 @@ export function generationErrorMessage(error: unknown) {
     const upstreamIndex = original.indexOf("；上游：");
     if (upstreamIndex >= 0) {
         const prefix = original.slice(0, upstreamIndex).trim();
+        const detail = original.slice(upstreamIndex + "；上游：".length);
         if (isContentModerationError(prefix)) return CONTENT_MODERATION_MESSAGE;
-        const hint = actionableUpstreamReason(original.slice(upstreamIndex + "；上游：".length));
+        if (prefix === UPSTREAM_MODERATION_MESSAGE || prefix === UPSTREAM_CHAT_REPLY_MESSAGE) return prefix;
+        // 上游的审核拒绝或聊天式回复被记成通用的“请检查模型和参数”时，按真实原因提示（与后端 classifyUserFacingTaskError 一致）。
+        if (prefix === MODEL_REJECTED_MESSAGE) {
+            if (isUpstreamModerationRefusal(detail)) return UPSTREAM_MODERATION_MESSAGE;
+            if (isUpstreamChatReply(detail)) return UPSTREAM_CHAT_REPLY_MESSAGE;
+        }
+        const hint = actionableUpstreamReason(detail);
         if (hint) return sanitizeUserVisibleError(prefix ? `${prefix}；${hint}` : hint);
     }
     const raw = sanitizeUserVisibleError(original);
@@ -121,6 +131,23 @@ function sanitizeUserVisibleError(value: string) {
     return result.replace(USER_VISIBLE_TASK_ID_PATTERN, "[任务标识已隐藏]");
 }
 
+// 与后端 providerChineseModerationRefusal 一致。
+function isUpstreamModerationRefusal(value: string) {
+    return value.includes("内容安全检查未通过") || (value.includes("安全策略") && value.includes("拦截")) || (value.includes("违反") && (value.includes("防护限制") || value.includes("内容政策")));
+}
+
+// 与后端 providerChatReplyInsteadOfImage 一致：图片模型只回了聊天文字（要求上传照片，或说无法在对话里出图）。
+function isUpstreamChatReply(value: string) {
+    const image = /图片|照片|图像/.test(value);
+    const asksUpload = value.includes("请上传") && /我会|我将|我可以/.test(value);
+    const chatOnly = value.includes("无法") && /对话|聊天/.test(value);
+    return image && (asksUpload || chatOnly);
+}
+
+export function isImageTextReplyError(error: unknown) {
+    return generationErrorMessage(error) === UPSTREAM_CHAT_REPLY_MESSAGE;
+}
+
 function actionableUpstreamReason(value: string) {
     const lower = value.toLowerCase();
     const image = lower.includes("image") || lower.includes("图片") || lower.includes("file") || lower.includes("参考图");
@@ -141,8 +168,7 @@ export function generationErrorCode(error: unknown) {
 
 export function isContentModerationError(value: unknown) {
     const text = value instanceof Error ? value.message : String(value || "");
-    const lower = text.toLowerCase();
-    return lower.includes(CONTENT_MODERATION_ERROR_CODE) || lower.includes("video_content_review") || text.includes("内容审核未通过");
+    return text.toLowerCase().includes(CONTENT_MODERATION_ERROR_CODE) || text.includes("内容审核未通过");
 }
 
 export function unchangedModeratedPrompt(metadata: { errorDetails?: string; generationErrorCode?: string; failedPromptFingerprint?: string } | undefined, prompt: string) {

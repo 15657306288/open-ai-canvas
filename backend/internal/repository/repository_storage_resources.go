@@ -154,6 +154,32 @@ func (r *Repository) SaveResource(resource *model.Resource) error {
 	return r.db.Save(resource).Error
 }
 
+// CompareAndSwapResourceLocation changes one ready resource only if its current
+// physical location still matches the reviewed migration manifest.
+func (r *Repository) CompareAndSwapResourceLocation(userID, id string, previous, next *model.Resource) (bool, error) {
+	result := r.db.Model(&model.Resource{}).
+		Where("id = ? AND user_id = ? AND status = ? AND provider = ? AND endpoint = ? AND bucket = ? AND storage_setting_id = ? AND object_key = ? AND e_tag = ?",
+			id, userID, model.ResourceStatusReady, previous.Provider, previous.Endpoint, previous.Bucket, previous.StorageSettingID, previous.ObjectKey, previous.ETag).
+		Updates(map[string]any{
+			"provider": next.Provider, "endpoint": next.Endpoint, "bucket": next.Bucket,
+			"storage_setting_id": next.StorageSettingID, "object_key": next.ObjectKey,
+			"public_url": next.PublicURL, "e_tag": next.ETag, "updated_at": time.Now(),
+		})
+	return result.RowsAffected == 1, result.Error
+}
+
+// UpdateResourceThumbnailByID keeps the production local-thumbnail contract:
+// it only updates a still-ready row and cannot resurrect a deleted resource,
+// but does not require a previous thumbnail status (retries may rewrite it).
+func (r *Repository) UpdateResourceThumbnailByID(userID string, id string, values map[string]any) (bool, error) {
+	result := r.db.Model(&model.Resource{}).
+		Where("id = ? AND user_id = ? AND status = ?", id, userID, model.ResourceStatusReady).
+		Updates(values)
+	return result.RowsAffected == 1, result.Error
+}
+
+// UpdateResourceThumbnail only updates a still-ready row whose original object
+// is unchanged, and only from an unset (or failed, when marking ready) status.
 func (r *Repository) UpdateResourceThumbnail(source *model.Resource, values map[string]any) (bool, error) {
 	previousStatuses := []string{""}
 	if values["thumbnail_status"] == model.ThumbnailStatusReady {

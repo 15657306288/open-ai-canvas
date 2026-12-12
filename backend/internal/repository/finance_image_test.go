@@ -90,7 +90,7 @@ func TestImageBillingUnknownUsageAndExceededAuthorizationDoNotCharge(t *testing.
 		}
 		var account model.CreditAccount
 		db.First(&account, "user_id = ?", order.UserID)
-		if account.AvailableMicrocredits != 7_650_000 || account.ReservedMicrocredits != 2_350_000 {
+		if account.AvailableMicrocredits != 7_650_000 || account.ReservedMicrocredits != 0 {
 			t.Fatalf("account changed on failed settlement: %#v", account)
 		}
 	}

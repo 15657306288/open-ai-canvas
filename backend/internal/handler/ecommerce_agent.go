@@ -39,6 +39,7 @@ func ecommerceAgentFailure(c *gin.Context, err error) {
 }
 
 func RegisterEcommerceAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
+	registerEcommerceTextRoutes(r, svc)
 	r.POST("/agent/quote", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {

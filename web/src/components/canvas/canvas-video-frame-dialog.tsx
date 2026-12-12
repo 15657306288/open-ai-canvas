@@ -47,7 +47,7 @@ export function CanvasVideoFrameDialog({ node, open, onClose, onConfirm }: Canva
         setFrames([]);
         const storageKey = node.metadata?.storageKey || "";
         const fallback = node.metadata?.content || "";
-        void resolveMediaUrl(storageKey, fallback).then((url) => {
+        void resolveMediaUrl(storageKey, fallback, "playback").then((url) => {
             if (!cancelled) setVideoUrl(url);
         });
         return () => {

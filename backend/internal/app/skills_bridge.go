@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"mime/multipart"
+	"strings"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/skills"
@@ -27,6 +28,7 @@ type (
 	SkillListRequest                      = skills.SkillListRequest
 	SkillList                             = skills.SkillList
 	SkillMutationRequest                  = skills.SkillMutationRequest
+	SkillVisualUpdate                     = skills.SkillVisualUpdate
 	SkillInstallRequest                   = skills.SkillInstallRequest
 	SkillGitHubInstallRequest             = skills.SkillGitHubInstallRequest
 	SkillGitHubDiscoverRequest            = skills.SkillGitHubDiscoverRequest
@@ -115,6 +117,16 @@ func (s *Service) CreateSkill(userID string, req SkillMutationRequest) (*SkillIt
 
 func (s *Service) UpdateSkill(userID string, id string, req SkillMutationRequest) (*SkillItem, error) {
 	return s.skillDomain().UpdateSkill(userID, id, req)
+}
+
+func (s *Service) UpdateSkillVisual(actor *model.User, id string, req SkillVisualUpdate) (*SkillItem, error) {
+	if err := s.RequireAdmin(actor); err != nil {
+		return nil, err
+	}
+	if err := s.validateSkillCoverReference(actor, id, strings.TrimSpace(req.CoverURL)); err != nil {
+		return nil, err
+	}
+	return s.skillDomain().UpdateSkillVisual(actor, id, req)
 }
 
 func (s *Service) DeleteSkill(userID string, id string) error {

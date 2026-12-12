@@ -291,7 +291,13 @@ func (s *Service) UpdatePaymentProviderConfig(actor *model.User, providerID stri
 		if strings.TrimSpace(values["publicBaseUrl"]) == "" {
 			return nil, BadAuthRequest("启用支付渠道前必须填写服务器公网地址")
 		}
+		if providerID == PaymentProviderWeChat && strings.TrimSpace(values["merchantCertificate"]) == "" {
+			return nil, BadAuthRequest("启用微信支付前请填写公开商户 API 证书，以核对商户号、序列号和私钥")
+		}
 		if err := provider.ValidateConfig(values); err != nil {
+			if providerID == PaymentProviderWeChat {
+				return nil, BadAuthRequest(safeWeChatDiagnosticMessage(err))
+			}
 			return nil, BadAuthRequest(err.Error())
 		}
 	}

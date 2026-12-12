@@ -17,7 +17,7 @@ func TestWechatMigrationSkipsMissingOAuthStateTable(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	for _, item := range schemaMigrations {
-		if item.version != 104 || item.name != "wechat_oauth" {
+		if item.version != 111 || item.name != "wechat_oauth" {
 			continue
 		}
 		for i := 0; i < 2; i++ {
@@ -48,7 +48,7 @@ func TestWechatMigrationPreservesExistingOAuthState(t *testing.T) {
 	}
 	var target migration
 	for _, item := range schemaMigrations {
-		if item.version == 104 && item.name == "wechat_oauth" {
+		if item.version == 111 && item.name == "wechat_oauth" {
 			target = item
 			break
 		}

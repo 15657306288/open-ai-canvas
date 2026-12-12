@@ -2,20 +2,15 @@ import type { Editor } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { Button, ColorPicker } from "antd";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
-import { Eraser, X } from "lucide-react";
+import { Eraser, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import {
-    BannerAnnouncementLinkHint,
-    BannerAnnouncementTitle,
-    bannerAnnouncementBarStyle,
-} from "@/components/layout/banner-announcement-content";
-import { readBannerNoticeSurface, bannerNoticeTypeLabel } from "@/lib/announcements/banner-notice";
+import { BannerAnnouncementBar } from "@/components/layout/banner-announcement-content";
+import { readBannerNoticeSurface } from "@/lib/announcements/banner-notice";
 import { BannerNoticeEmojiPopover } from "./banner-notice-emoji-picker";
 import { Select } from "@/components/ui/base/select";
 import {
     BANNER_TITLE_DEFAULT_FONT_SIZE,
-    BANNER_TITLE_DEFAULT_FONT_WEIGHT,
     BANNER_TITLE_FONT_FAMILIES,
     BANNER_TITLE_FONT_SIZES,
     BANNER_TITLE_FONT_WEIGHTS,
@@ -84,33 +79,27 @@ export function BannerTitleEditor({ value, onChange }: { value: BannerTitleRun[]
 
     return (
         <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="admin-banner-editor-toolbar flex flex-wrap items-center gap-2">
                 <Select
                     size="small"
-                    className="w-[104px]"
-                    aria-label="标题字号"
+                    style={{ width: 128 }}
+                    ariaLabel="标题字号"
                     value={selectionStyle.fontSize ?? DEFAULT_OPTION}
                     onChange={(next) => applyStyle({ fontSize: next === DEFAULT_OPTION ? null : Number(next) })}
-                    options={[
-                        { value: DEFAULT_OPTION, label: `默认（${BANNER_TITLE_DEFAULT_FONT_SIZE}px）` },
-                        ...BANNER_TITLE_FONT_SIZES.map((size) => ({ value: size, label: `${size}px` })),
-                    ]}
+                    options={[{ value: DEFAULT_OPTION, label: `默认（${BANNER_TITLE_DEFAULT_FONT_SIZE}px）` }, ...BANNER_TITLE_FONT_SIZES.map((size) => ({ value: size, label: `${size}px` }))]}
                 />
                 <Select
                     size="small"
-                    className="w-[92px]"
-                    aria-label="标题字重"
+                    style={{ width: 92 }}
+                    ariaLabel="标题字重"
                     value={selectionStyle.fontWeight ?? DEFAULT_OPTION}
                     onChange={(next) => applyStyle({ fontWeight: next === DEFAULT_OPTION ? null : Number(next) })}
-                    options={[
-                        { value: DEFAULT_OPTION, label: "默认字重" },
-                        ...BANNER_TITLE_FONT_WEIGHTS.map((item) => ({ value: item.value, label: `${item.label} ${item.value}` })),
-                    ]}
+                    options={[{ value: DEFAULT_OPTION, label: "默认字重" }, ...BANNER_TITLE_FONT_WEIGHTS.map((item) => ({ value: item.value, label: `${item.label} ${item.value}` }))]}
                 />
                 <Select
                     size="small"
-                    className="w-[92px]"
-                    aria-label="标题字体"
+                    style={{ width: 92 }}
+                    ariaLabel="标题字体"
                     value={selectionStyle.fontFamily ?? DEFAULT_OPTION}
                     onChange={(next) => applyStyle({ fontFamily: next === DEFAULT_OPTION ? null : (next as BannerTitleRun["fontFamily"]) })}
                     options={[{ value: DEFAULT_OPTION, label: "默认字体" }, ...BANNER_TITLE_FONT_FAMILIES.map((item) => ({ value: item.key, label: item.label }))]}
@@ -155,9 +144,7 @@ export function BannerTitleEditor({ value, onChange }: { value: BannerTitleRun[]
                 <EditorContent editor={editor} />
             </div>
 
-            <p className="text-[var(--fs-label)] text-foreground/45">
-                选中文字后调整样式；未选中时设置后续输入的文字样式。「图标」可在光标处插入 emoji 素材，位置与个数不限。默认字号 {BANNER_TITLE_DEFAULT_FONT_SIZE}px、字重 {BANNER_TITLE_DEFAULT_FONT_WEIGHT}，与通知条一致。
-            </p>
+            <p className="text-[var(--fs-label)] text-foreground/45">选中文字可调整样式，点击「图标」可在光标处插入图标。</p>
         </div>
     );
 }
@@ -166,10 +153,11 @@ export function BannerTitleEditor({ value, onChange }: { value: BannerTitleRun[]
  * 前台效果预览：明暗两态各一条，按当前通知类型取各自主题下的真实底色。
  * 标题分段全部走前台同一份展示单元，因此预览即前台结果。
  */
-export function BannerNoticePreview({ runs, hasLink, noticeType }: { runs: BannerTitleRun[]; hasLink: boolean; noticeType: string }) {
+export function BannerNoticePreview({ runs, link, noticeType }: { runs: BannerTitleRun[]; link?: string; noticeType: string }) {
     const lightRef = useRef<HTMLDivElement | null>(null);
     const darkRef = useRef<HTMLDivElement | null>(null);
     const [backgrounds, setBackgrounds] = useState({ light: "", dark: "" });
+    const [replay, setReplay] = useState(0);
 
     useEffect(() => {
         // 底色由类型决定，切换类型后需要重新解析两个预览容器里的实际取值。
@@ -185,31 +173,25 @@ export function BannerNoticePreview({ runs, hasLink, noticeType }: { runs: Banne
     ] as const;
 
     return (
-        <div className="space-y-2">
+        <section className="admin-banner-preview" aria-labelledby="admin-banner-preview-title">
+            <div className="admin-banner-preview-heading">
+                <h3 id="admin-banner-preview-title">前台效果预览</h3>
+                <Button size="small" type="text" icon={<RotateCcw className="size-3.5" />} onClick={() => setReplay((current) => current + 1)}>
+                    重播动效
+                </Button>
+            </div>
             {themes.map((theme) => {
                 const lowContrast = lowContrastBannerTitleColors(runs, theme.background);
                 return (
                     <div key={theme.key} className="space-y-1">
-                        <div
-                            ref={theme.ref}
-                            className={`relative flex min-h-10 w-full items-center justify-center px-4 py-2 text-white ${theme.className}`}
-                            style={bannerAnnouncementBarStyle(noticeType)}
-                        >
-                            <span className="flex w-full min-w-0 items-center justify-center gap-2 px-8">
-                                <span className="min-w-0 truncate font-semibold">
-                                    <BannerAnnouncementTitle runs={runs} fallbackText="通知标题预览" />
-                                </span>
-                                {hasLink ? <BannerAnnouncementLinkHint /> : null}
-                            </span>
-                            <X className="absolute right-4 size-3.5 shrink-0 text-white" aria-hidden="true" />
+                        <div className="admin-banner-preview-theme">{theme.label}</div>
+                        <div ref={theme.ref} className={`admin-banner-preview-bar ${theme.className}`}>
+                            <BannerAnnouncementBar runs={runs} title={runs.map((run) => run.text).join("") || "通知标题预览"} noticeType={noticeType} previewLink={link} animationKey={`${noticeType}:${replay}`} />
                         </div>
-                        <p className="text-[var(--fs-label)] text-foreground/45">
-                            {theme.label} · {bannerNoticeTypeLabel(noticeType)}
-                            {lowContrast.length ? ` · ${lowContrast.join("、")} 在该底色上对比度不足 4.5:1，建议调亮或调暗` : " · 对比度达标"}
-                        </p>
+                        {lowContrast.length ? <p className="text-[var(--fs-label)] text-[var(--admin-status-warning)]">{lowContrast.join("、")} 在该底色上的对比度低于 4.5:1。</p> : null}
                     </div>
                 );
             })}
-        </div>
+        </section>
     );
 }

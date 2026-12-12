@@ -16,8 +16,9 @@ func TestSyncActiveVideoReplicationsAdvancesWithoutPolling(t *testing.T) {
 	storyboard := `{"shots":[{"id":"shot_a","prompt":"a","durationSec":5}]}`
 	projects := []model.VideoReplicationProject{
 		{ID: "recent", UserID: "user-1", Status: model.VideoReplicationStatusGenerating, StoryboardJSON: storyboard},
-		{ID: "stale", UserID: "user-1", Status: model.VideoReplicationStatusGenerating, StoryboardJSON: storyboard, CreatedAt: time.Now().Add(-8 * 24 * time.Hour)},
+		{ID: "stale", UserID: "user-1", Status: model.VideoReplicationStatusGenerating, StoryboardJSON: storyboard, CreatedAt: time.Now().Add(-8 * 24 * time.Hour), UpdatedAt: time.Now().Add(-8 * 24 * time.Hour)},
 		{ID: "done", UserID: "user-1", Status: model.VideoReplicationStatusCompleted, StoryboardJSON: storyboard},
+		{ID: "recovered", UserID: "user-1", Status: model.VideoReplicationStatusFailed, StoryboardJSON: storyboard},
 	}
 	for i := range projects {
 		if err := db.Create(&projects[i]).Error; err != nil {
@@ -28,16 +29,20 @@ func TestSyncActiveVideoReplicationsAdvancesWithoutPolling(t *testing.T) {
 			t.Fatal(err)
 		}
 		run := model.VideoReplicationShotRun{ID: "run-" + projects[i].ID, ProjectID: projects[i].ID, UserID: "user-1", ShotID: "shot_a", Version: 1, IdempotencyKey: "k:" + projects[i].ID, TaskID: task.ID, Status: model.VideoReplicationRunRunning}
+		if projects[i].ID == "recovered" {
+			run.Status = model.VideoReplicationRunFailed
+			run.UpdatedAt = task.UpdatedAt.Add(-time.Minute)
+		}
 		if err := db.Create(&run).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 	active, err := svc.repo.ActiveVideoReplicationProjects(time.Now().Add(-videoReplicationSyncWindow), 10)
-	if err != nil || len(active) != 1 || active[0].ID != "recent" {
+	if err != nil || len(active) != 2 || active[0].ID != "recent" || active[1].ID != "recovered" {
 		t.Fatalf("active = %+v err=%v", active, err)
 	}
 	svc.syncActiveVideoReplications(context.Background())
-	for id, want := range map[string]string{"recent": model.VideoReplicationRunSucceeded, "stale": model.VideoReplicationRunRunning, "done": model.VideoReplicationRunRunning} {
+	for id, want := range map[string]string{"recent": model.VideoReplicationRunSucceeded, "stale": model.VideoReplicationRunRunning, "done": model.VideoReplicationRunRunning, "recovered": model.VideoReplicationRunSucceeded} {
 		runs, err := svc.repo.VideoReplicationRuns("user-1", id)
 		if err != nil || len(runs) != 1 || runs[0].Status != want {
 			t.Fatalf("%s runs = %+v err=%v", id, runs, err)

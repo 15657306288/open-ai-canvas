@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { createClientUUID } from "@/lib/client-id";
 import { App, Button, Input, InputNumber, Progress } from "antd";
 import { Switch } from "@/components/ui/base/switch";
@@ -270,6 +271,7 @@ export function WorkflowTestWorkbench({ provider, workflowId, workflowKind = "wo
 }
 
 function WorkflowNode({ id, title, icon, position, onMove, wide = false, children }: { id: string; title: string; icon: ReactNode; position: Point; onMove: (point: Point) => void; wide?: boolean; children: ReactNode }) {
+    useTranslation();
     const dragRef = useRef<{ pointerId: number; offsetX: number; offsetY: number } | null>(null);
     const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
         const target = event.currentTarget.parentElement;

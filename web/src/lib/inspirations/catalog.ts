@@ -52,6 +52,10 @@ export function inspirationSourceOf(item: CreationInspiration): InspirationSourc
     return inspirationSources[item.sourceId ?? "original"];
 }
 
+export function playableInspirationVideoUrl(item: CreationInspiration): string | undefined {
+    return item.videoUrl;
+}
+
 /**
  * 灵感条目。
  * 外部来源的 id 是 "<来源>:<上游标识>"，本项目原创没有 id，由 catalogIdOf 按来源加标题兜底，
@@ -62,6 +66,8 @@ export type CreationInspiration = {
     title: string;
     description: string;
     image: string;
+    /** 可直接播放的视频文件；视频提示词没有素材时保持为空。 */
+    videoUrl?: string;
     mode: CreationMode;
     prompt: string;
     /** 自定义双语条目的中文正文；内置目录已将中文统一存入 prompt。 */

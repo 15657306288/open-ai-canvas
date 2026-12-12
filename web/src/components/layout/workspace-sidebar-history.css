@@ -22,8 +22,7 @@
     gap: var(--space-1);
 }
 
-.app-workspace-brand-toggle,
-.app-workspace-space-trigger {
+.app-workspace-brand-toggle {
     flex: 0 0 auto;
     color: var(--user-ink-soft);
 }

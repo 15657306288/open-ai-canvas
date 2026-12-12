@@ -1,7 +1,7 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Tag } from "antd";
 import { Bell } from "lucide-react";
-import { lazy, Suspense, useEffect, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
@@ -26,9 +26,18 @@ type SystemAnnouncementCenterProps = {
     /** 兼容旧调用：入口按钮已统一为只变色、不位移不缩放（docs/ui-design-system.md §3.0）。 */
     staticMotion?: boolean;
     autoOpen?: boolean;
+    /** 响应 openSystemAnnouncements() 发出的打开请求；全局只应有一个实例开启。 */
+    listenForOpenRequests?: boolean;
 };
 
-export function SystemAnnouncementCenter({ userId, className, style, showLabel = false, labelClassName, autoOpen = false }: SystemAnnouncementCenterProps) {
+const OPEN_ANNOUNCEMENTS_EVENT = "workspace:open-announcements";
+
+/** 供账户菜单等入口打开顶栏公告面板，避免在会卸载的弹层里挂载弹窗。 */
+export function openSystemAnnouncements() {
+    window.dispatchEvent(new Event(OPEN_ANNOUNCEMENTS_EVENT));
+}
+
+export function SystemAnnouncementCenter({ userId, className, style, showLabel = false, labelClassName, autoOpen = false, listenForOpenRequests = false }: SystemAnnouncementCenterProps) {
     const { t } = useTranslation();
     const reducedMotion = useReducedMotion();
     const queryClient = useQueryClient();
@@ -71,6 +80,15 @@ export function SystemAnnouncementCenter({ userId, className, style, showLabel =
             // 已读状态是辅助读路径，失败时保留角标，下一次打开或轮询会继续尝试同步。
         }
     };
+
+    const openAnnouncementsRef = useRef(openAnnouncements);
+    openAnnouncementsRef.current = openAnnouncements;
+    useEffect(() => {
+        if (!listenForOpenRequests) return;
+        const handleOpenRequest = () => void openAnnouncementsRef.current();
+        window.addEventListener(OPEN_ANNOUNCEMENTS_EVENT, handleOpenRequest);
+        return () => window.removeEventListener(OPEN_ANNOUNCEMENTS_EVENT, handleOpenRequest);
+    }, [listenForOpenRequests]);
 
     const dismissAutomaticPrompt = (duration: "once" | "today") => {
         const fingerprint = announcementFeedFingerprint(announcements);

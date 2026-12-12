@@ -116,10 +116,13 @@ export const frFR: DeepStringRecord<typeof zhCN> = {
         manageLayers: "Gérer les calques",
     },
     imagePreview: {
+        interactionHint: "Molette pour zoomer · Glisser avec le bouton gauche après zoom · Double-clic pour réinitialiser",
         loadingLabel: "Chargement de l'image",
         loadingHd: "Chargement de l'image haute résolution",
         unavailable: "Impossible d'afficher l'image pour le moment",
         retryHint: "Fermez l'aperçu et réessayez",
+        previous: "Image précédente",
+        next: "Image suivante",
     },
     imageSettings: {
         count: "{{count}} images",

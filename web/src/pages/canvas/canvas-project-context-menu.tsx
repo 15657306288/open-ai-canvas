@@ -15,6 +15,8 @@ type CanvasProjectContextMenuProps = {
     screenToCanvas: (clientX: number, clientY: number) => Position;
     onClose: () => void;
     onAddNode: (type: CanvasNodeTypeId, position: Position) => void;
+    onAddEcommerce: () => void;
+    onAddClone: () => void;
     onAddFolder: (position: Position) => void;
     onChooseStyle: () => void;
     onOpenPrevis: (position?: Position) => void;
@@ -72,6 +74,8 @@ export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props 
             onAddNode={(type) => {
                 if (menu.type === "canvas") props.onAddNode(type, menu.position);
             }}
+            onAddEcommerce={props.onAddEcommerce}
+            onAddClone={props.onAddClone}
             onAddFolder={() => {
                 if (menu.type === "canvas") props.onAddFolder(menu.position);
             }}

@@ -19,6 +19,18 @@ import (
 )
 
 func runImageTask(ctx context.Context, input canvasGenerationInput) (map[string]interface{}, error) {
+	if isAPIMartGPTImage2(input) {
+		return runAPIMartGPTImage2Task(ctx, input)
+	}
+	if isAPIMartExtImage(input) {
+		return runAPIMartExtImageTask(ctx, input)
+	}
+	if isNezhaGateImage(input) {
+		return runNezhaGateImageTask(ctx, input)
+	}
+	if isPearAPIImage(input) {
+		return runPearAPIImageTask(ctx, input)
+	}
 	if err := validateSeedream55Input(input); err != nil {
 		return nil, err
 	}
@@ -26,7 +38,17 @@ func runImageTask(ctx context.Context, input canvasGenerationInput) (map[string]
 		if err := validateOpenAIImageInput(input); err != nil {
 			return nil, err
 		}
+		if metadataString(input.Metadata, "ecommerceProjectId") != "" && len(input.ReferenceImages) > 0 && input.Mask == nil && resumedProviderRequestID(ctx) == "" {
+			count := strings.TrimSpace(input.Config.Count)
+			if count == "" || count == "1" {
+				return runEcommerceReferenceImage(ctx, input)
+			}
+		}
 	}
+	return runImageProvider(ctx, input)
+}
+
+func runImageProvider(ctx context.Context, input canvasGenerationInput) (map[string]interface{}, error) {
 	if _, ok := declarativeProtocolAdapterForContext(ctx, input.Config.InterfaceType); ok {
 		return runDeclarativeProtocolTask(ctx, input)
 	}
@@ -138,8 +160,7 @@ func validateOpenAIImageInput(input canvasGenerationInput) error {
 	if !ok || widthErr != nil || heightErr != nil || width <= 0 || height <= 0 {
 		return errors.New("图片尺寸无效：请选择支持的宽高比或填写正整数像素尺寸，如 1024x1024")
 	}
-	base, err := url.Parse(input.Config.BaseURL)
-	if err == nil && strings.EqualFold(base.Hostname(), "api.ddcat.pronhubcn.com") && (width > 4096 || height > 4096) {
+	if providerUsesConfiguredHost(input.Config.BaseURL, "CANVAS_DDCAT_IMAGE_HOSTS") && (width > 4096 || height > 4096) {
 		return errors.New("ddcat 图片尺寸超过上游限制：宽和高均不得超过 4096 像素")
 	}
 	return nil

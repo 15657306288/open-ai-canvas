@@ -1,5 +1,6 @@
 import { Button, Modal } from "antd";
 import { useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { EcommerceDraft, EcommercePlan } from "@/services/api/ecommerce";
 import { assertCommerceClaimsGrounded, assertCommercePlanCurrent, excludeCommerceFacts } from "./planner";
 import { CommerceFactReview } from "./fact-review";
@@ -21,6 +22,7 @@ export function GenerationConfirmation({
     onConfirm: (reviewed: EcommercePlan) => Promise<void>;
     onSupplement: (value: string) => void;
 }) {
+    const { t } = useTranslation();
     const [open, setOpen] = useState(false);
     const [confirming, setConfirming] = useState(false);
     const [error, setError] = useState("");
@@ -37,7 +39,7 @@ export function GenerationConfirmation({
             await onConfirm(reviewed);
             setOpen(false);
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : "提交失败，请检查方案后重试");
+            setError(cause instanceof Error ? cause.message : t("ecommerce.confirmation.submitFailed"));
         } finally {
             locked.current = false;
             setConfirming(false);
@@ -50,7 +52,7 @@ export function GenerationConfirmation({
                     {error}
                 </p>
             ) : null}
-            {!completed && plan.uncertainFacts.length ? <p className="ecommerce-confirmation-note">有 {plan.uncertainFacts.length} 项商品信息待核实。点击下方按钮，可补充资料或明确排除未核实内容后继续。</p> : null}
+            {!completed && plan.uncertainFacts.length ? <p className="ecommerce-confirmation-note">{t("ecommerce.confirmation.uncertain", { count: plan.uncertainFacts.length })}</p> : null}
             <Button
                 type="primary"
                 block
@@ -68,10 +70,15 @@ export function GenerationConfirmation({
                     else void submit(plan);
                 }}
             >
-                {label || (completed ? "图片任务已提交" : remaining < plan.images.length ? `继续生成剩余 ${remaining} 张` : `确认并生成 ${plan.images.length} 张`)}
+                {label ||
+                    (completed
+                        ? t("ecommerce.confirmation.submitted")
+                        : remaining < plan.images.length
+                          ? t("ecommerce.confirmation.continueRemaining", { count: remaining })
+                          : t("ecommerce.confirmation.confirmAll", { count: plan.images.length }))}
             </Button>
             <Modal
-                title="生成前，核对商品信息"
+                title={t("ecommerce.confirmation.title")}
                 open={open}
                 footer={null}
                 onCancel={() => {
@@ -80,7 +87,7 @@ export function GenerationConfirmation({
                 closable={!confirming}
                 maskClosable={!confirming}
             >
-                <p>以下内容尚未核实，不会自动成为商品事实。你可以补充真实资料后重新策划，或将这些内容作为禁止主张逐张提交。</p>
+                <p>{t("ecommerce.confirmation.intro")}</p>
                 {error ? (
                     <p className="ecommerce-confirmation-note" role="alert">
                         {error}
@@ -94,10 +101,10 @@ export function GenerationConfirmation({
                             setOpen(false);
                         }}
                         onExclude={() => void submit(excludeCommerceFacts(plan))}
-                        excludeLabel="排除未核实主张并开始生成"
+                        excludeLabel={t("ecommerce.confirmation.excludeAndGenerate")}
                     />
                 </div>
-                {confirming ? <p role="status">正在保存已审阅方案并提交图片任务…</p> : null}
+                {confirming ? <p role="status">{t("ecommerce.confirmation.saving")}</p> : null}
             </Modal>
         </>
     );

@@ -1,0 +1,340 @@
+.banner-side-effects {
+    --scene-delay: 0ms;
+    --scene-lines-scale: 1;
+    --scene-duration: 8s;
+    --first-burst-x: 39%;
+    --second-burst-x: 63%;
+    position: absolute;
+    grid-area: 1 / 1 / 2 / 2;
+    inset: 0;
+    contain: paint;
+    pointer-events: none;
+}
+
+.banner-side-effects[data-side="end"] {
+    --scene-delay: 230ms;
+    --scene-lines-scale: -1;
+    --first-burst-x: 61%;
+    --second-burst-x: 37%;
+    grid-column: 3 / 4;
+    inset-inline-end: var(--banner-action-space);
+}
+
+.banner-announcement-main,
+.banner-announcement-actions {
+    position: relative;
+    z-index: 1;
+}
+
+.banner-effect-lines {
+    position: absolute;
+    inset: 0 4%;
+    transform: scaleX(var(--scene-lines-scale));
+}
+
+.banner-effect-lines i {
+    --line-index: 0;
+    --line-tilt: -13deg;
+    --line-color: var(--banner-signal);
+    position: absolute;
+    inset-inline-start: calc(2% + var(--line-index) * 11%);
+    inset-block-start: calc(24% + var(--line-index) * 17%);
+    width: 74%;
+    height: 1px;
+    background: linear-gradient(90deg, transparent 4%, color-mix(in srgb, var(--line-color) 30%, transparent) 45%, transparent 94%);
+    transform: rotate(var(--line-tilt));
+    transform-origin: 55% 50%;
+}
+
+.banner-effect-lines i:nth-child(2) {
+    --line-index: 1;
+}
+.banner-effect-lines i:nth-child(3) {
+    --line-index: 2;
+}
+.banner-effect-lines i:nth-child(4) {
+    --line-index: 3;
+}
+
+[data-banner-type="activity"] .banner-effect-lines i:nth-child(2n) {
+    --line-color: var(--palette-banner-warning-signal);
+    --line-tilt: 9deg;
+}
+
+[data-banner-type="notice"] .banner-effect-lines i {
+    --line-tilt: 0deg;
+    inset-block-start: calc(30% + var(--line-index) * 13%);
+    width: 68%;
+    border-radius: 50%;
+}
+
+[data-banner-type="update"] .banner-effect-lines i {
+    --line-tilt: -24deg;
+    height: 2px;
+    background: linear-gradient(90deg, transparent 34%, color-mix(in srgb, var(--line-color) 48%, transparent), transparent 91%);
+}
+
+[data-banner-type="warning"] .banner-effect-lines i {
+    --line-tilt: -37deg;
+    inset-inline-start: calc(32% + var(--line-index) * 8%);
+    inset-block-start: 46%;
+    width: min(30%, 42px);
+    height: 16px;
+    border-block-start: 1px solid color-mix(in srgb, var(--line-color) 64%, transparent);
+    border-inline-end: 1px solid color-mix(in srgb, var(--line-color) 55%, transparent);
+    background: none;
+    transform: skewX(-18deg) rotate(7deg);
+}
+
+.banner-effect-firework {
+    --burst-scale: 1;
+    --burst-delay: var(--scene-delay);
+    position: absolute;
+    top: 54%;
+    left: var(--first-burst-x);
+    width: 0;
+    height: 0;
+    transform: scale(var(--burst-scale)) rotate(-6deg);
+}
+
+[data-side="end"] .banner-effect-firework {
+    transform: scale(var(--burst-scale)) rotate(12deg);
+}
+
+.banner-effect-firework[data-small] {
+    --burst-scale: 0.68;
+    --burst-delay: calc(var(--scene-delay) + 570ms);
+    top: 38%;
+    left: var(--second-burst-x);
+}
+
+[data-banner-type="notice"] .banner-effect-firework[data-small] {
+    --burst-delay: calc(var(--scene-delay) + 80ms);
+    top: 52%;
+    left: var(--first-burst-x);
+}
+
+.banner-effect-core {
+    position: absolute;
+    inset: -23px;
+    width: 46px;
+    height: 46px;
+    background: radial-gradient(circle, var(--banner-signal) 1%, color-mix(in srgb, var(--banner-signal) 28%, transparent) 13%, transparent 65%);
+    border-radius: 50%;
+    opacity: 0.18;
+}
+
+.banner-effect-ray {
+    --ray-tint: var(--banner-signal);
+    position: absolute;
+    width: var(--ray-distance);
+    height: 2px;
+    transform: rotate(var(--ray-angle));
+    transform-origin: left center;
+}
+
+[data-banner-type="activity"] .banner-effect-ray[data-tone="gold"] {
+    --ray-tint: var(--palette-banner-warning-signal);
+}
+[data-banner-type="activity"] .banner-effect-ray[data-tone="rose"] {
+    --ray-tint: var(--palette-banner-activity-signal);
+}
+[data-banner-type="activity"] .banner-effect-ray[data-tone="ice"] {
+    --ray-tint: var(--palette-banner-update-signal);
+}
+[data-banner-type="activity"] .banner-effect-ray[data-tone="lilac"] {
+    --ray-tint: var(--palette-banner-notice-signal);
+}
+
+.banner-effect-ray::before,
+.banner-effect-ray::after {
+    position: absolute;
+    top: 0;
+    content: "";
+}
+
+.banner-effect-ray::before {
+    left: 9%;
+    width: 76%;
+    height: 2px;
+    border-radius: 99px;
+    background: linear-gradient(90deg, transparent, var(--ray-tint));
+    opacity: 0.28;
+    transform-origin: left center;
+}
+
+.banner-effect-ray::after {
+    left: 0;
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--ray-tint);
+    box-shadow: 0 0 7px var(--ray-tint);
+    opacity: 0.38;
+    transform: translateX(calc(var(--ray-distance) * 0.78));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .banner-announcement {
+        --effect-play-state: running;
+        --effect-repeat: infinite;
+    }
+
+    .banner-announcement:hover,
+    .banner-announcement:focus-within {
+        --effect-play-state: paused;
+    }
+
+    .banner-announcement[data-banner-preview] {
+        --effect-repeat: 1;
+        --effect-play-state: running;
+    }
+
+    .banner-effect-core,
+    .banner-effect-ray::before,
+    .banner-effect-ray::after {
+        animation-duration: var(--scene-duration);
+        animation-timing-function: ease-out;
+        animation-delay: calc(var(--burst-delay) + var(--ray-delay, 0ms));
+        animation-iteration-count: var(--effect-repeat);
+        animation-fill-mode: both;
+        animation-play-state: var(--effect-play-state);
+    }
+
+    .banner-effect-core {
+        animation-name: banner-firework-core;
+    }
+    .banner-effect-ray::before {
+        animation-name: banner-firework-tail;
+    }
+    .banner-effect-ray::after {
+        animation-name: banner-firework-spark;
+    }
+
+    .banner-effect-lines i {
+        animation: banner-effect-trail var(--scene-duration) ease-out calc(var(--scene-delay) + var(--line-index) * 110ms) var(--effect-repeat) both;
+        animation-play-state: var(--effect-play-state);
+    }
+
+    [data-banner-type="warning"] .banner-effect-lines i {
+        animation-name: banner-effect-chevron;
+    }
+}
+
+@keyframes banner-firework-core {
+    0%,
+    4% {
+        opacity: 0.14;
+        transform: scale(0.32);
+    }
+    8% {
+        opacity: 1;
+        transform: scale(1.15);
+    }
+    24%,
+    100% {
+        opacity: 0.18;
+        transform: scale(1);
+    }
+}
+
+@keyframes banner-firework-tail {
+    0%,
+    4% {
+        opacity: 0.14;
+        transform: scaleX(0.18);
+    }
+    9% {
+        opacity: 1;
+        transform: scaleX(1);
+    }
+    15% {
+        opacity: 0.68;
+        transform: translateX(9px) scaleX(0.8);
+    }
+    26%,
+    100% {
+        opacity: 0.28;
+        transform: scaleX(1);
+    }
+}
+
+@keyframes banner-firework-spark {
+    0%,
+    4% {
+        opacity: 0.28;
+        transform: translateX(4px) scale(0.5);
+    }
+    9% {
+        opacity: 1;
+        transform: translateX(var(--ray-distance)) scale(1.16);
+    }
+    18% {
+        opacity: 0.76;
+        transform: translateX(calc(var(--ray-distance) + 13px)) scale(0.8);
+    }
+    27%,
+    100% {
+        opacity: 0.38;
+        transform: translateX(calc(var(--ray-distance) * 0.78));
+    }
+}
+
+@keyframes banner-effect-trail {
+    0%,
+    29%,
+    100% {
+        opacity: 0.7;
+        transform: translateX(-7%) rotate(var(--line-tilt));
+    }
+    13% {
+        opacity: 1;
+        transform: translateX(11%) rotate(var(--line-tilt));
+    }
+}
+
+@keyframes banner-effect-chevron {
+    0%,
+    28%,
+    100% {
+        opacity: 0.41;
+        transform: translateX(-9px) skewX(-18deg) rotate(7deg);
+    }
+    12% {
+        opacity: 0.93;
+        transform: translateX(10px) skewX(-18deg) rotate(7deg);
+    }
+}
+
+@container (max-width: 1000px) {
+    .banner-side-effects[data-side="end"] {
+        inset-inline-end: 0;
+    }
+    .banner-effect-firework {
+        --burst-scale: 0.8;
+    }
+    .banner-effect-firework[data-small] {
+        --burst-scale: 0.56;
+    }
+}
+
+@container (max-width: 560px) {
+    .banner-side-effects,
+    .banner-side-effects[data-side="end"] {
+        grid-area: auto;
+        width: 42px;
+        opacity: 0.55;
+    }
+    .banner-side-effects[data-side="start"] {
+        inset-inline-end: auto;
+    }
+    .banner-side-effects[data-side="end"] {
+        inset-inline-start: auto;
+    }
+    .banner-effect-firework {
+        --burst-scale: 0.58;
+    }
+    .banner-effect-firework[data-small] {
+        --burst-scale: 0.45;
+    }
+}

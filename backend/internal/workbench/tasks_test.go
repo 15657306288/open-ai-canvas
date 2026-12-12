@@ -1,33 +1,10 @@
 package workbench
 
 import (
-	"strings"
 	"testing"
 
 	"yingce/backend/internal/model"
 )
-
-func TestWorkbenchMaskResourceOwnership(t *testing.T) {
-	s, db, _ := newWorkbenchTest(t)
-	for _, id := range []string{"source", "mask", "foreign"} {
-		owner := "user"
-		if id == "foreign" {
-			owner = "other"
-		}
-		if err := db.Create(&model.Resource{ID: id, UserID: owner, Kind: "image", MimeType: "image/png", Status: model.ResourceStatusReady}).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	req := TaskInput{Kind: KindImage, Prompt: "edit", Model: "image", ChannelID: "channel", MaskResourceID: "mask", References: []TaskReference{{ResourceID: "source", Kind: "image"}}}
-	resolved, err := s.ResolveTask("user", req)
-	if err != nil || resolved.Input["mask"].(map[string]any)["storageKey"] != "resource:mask" {
-		t.Fatalf("mask not resolved: %v", err)
-	}
-	req.MaskResourceID = "foreign"
-	if _, err := s.ResolveTask("user", req); err == nil {
-		t.Fatal("accepted foreign mask")
-	}
-}
 
 func TestResolveVideoTaskOperationUsesReferenceRoles(t *testing.T) {
 	s, db, _ := newWorkbenchTest(t)
@@ -145,27 +122,12 @@ func TestToolRequiresPromptDefaultsAndOverride(t *testing.T) {
 	}
 }
 
-func TestResolveVideoTaskRejectsUndersizedReferenceImages(t *testing.T) {
-	s, db, _ := newWorkbenchTest(t)
-	for _, resource := range []model.Resource{
-		{ID: "large", UserID: "user", Kind: "image", Status: model.ResourceStatusReady, Width: 1024, Height: 768},
-		{ID: "short", UserID: "user", Kind: "image", Status: model.ResourceStatusReady, Width: 466, Height: 295},
-		{ID: "unknown", UserID: "user", Kind: "image", Status: model.ResourceStatusReady},
-	} {
-		if err := db.Create(&resource).Error; err != nil {
-			t.Fatal(err)
-		}
+// 商品视频复刻的参考音色以 reference 角色提交；voice 等自定义角色会被准入拒绝（「参考素材角色无效」）。
+func TestValidReferenceRoleVideoAudio(t *testing.T) {
+	if !validReferenceRole(KindVideo, "audio", "reference") || !validReferenceRole(KindVideo, "video", "reference") {
+		t.Fatal("video task must accept audio/video references with role reference")
 	}
-	ref := func(id string) TaskReference { return TaskReference{ResourceID: id, Kind: "image", Role: "reference"} }
-
-	_, err := s.ResolveTask("user", TaskInput{Kind: KindVideo, Prompt: "Animate", Model: "video-model", ChannelID: "channel", References: []TaskReference{ref("large"), ref("short")}})
-	if err == nil || !strings.Contains(err.Error(), "第 2 张参考图为 466×295 像素") {
-		t.Fatalf("undersized reference error = %v", err)
-	}
-	if _, err := s.ResolveTask("user", TaskInput{Kind: KindVideo, Prompt: "Animate", Model: "video-model", ChannelID: "channel", References: []TaskReference{ref("large"), ref("unknown")}}); err != nil {
-		t.Fatalf("reference with known-good or unknown size rejected: %v", err)
-	}
-	if _, err := s.ResolveTask("user", TaskInput{Kind: KindImage, Prompt: "Edit", Model: "image-model", ChannelID: "channel", References: []TaskReference{{ResourceID: "short", Kind: "image"}}}); err != nil {
-		t.Fatalf("image task must not apply the video size floor: %v", err)
+	if validReferenceRole(KindVideo, "audio", "voice") {
+		t.Fatal("unknown audio role must stay rejected")
 	}
 }

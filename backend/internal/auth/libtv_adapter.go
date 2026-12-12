@@ -173,7 +173,7 @@ func adaptLibTVDetail(detail *libTVDetail) (*LibTVImportResult, error) {
 	result.ImportedNodeCount = len(result.Nodes)
 	result.ImportedConnectionCount = len(result.Connections)
 	if result.ImportedNodeCount == 0 {
-		return nil, errors.New("LibTV 画布没有可导入的有效节点")
+		return nil, kernel.BadAuthRequest("LibTV 画布没有可导入的有效节点")
 	}
 	return result, nil
 }

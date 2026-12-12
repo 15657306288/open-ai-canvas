@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -12,6 +13,40 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
+
+func TestTaskCapacityRejectionGuaranteesNoTaskOrCreditReservation(t *testing.T) {
+	svc, db, _, _ := creationTestService(t)
+	for i := 0; i < 5; i++ {
+		if err := db.Create(&model.Task{ID: newID(), UserID: "user", Type: "canvas_text", Status: model.TaskStatusRunning}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var before model.CreditAccount
+	if err := db.First(&before, "user_id = ?", "user").Error; err != nil {
+		t.Fatal(err)
+	}
+	task, err := svc.CreateTask("user", creationTextRequest())
+	var appErr *AppError
+	if task != nil || !errors.As(err, &appErr) || appErr.Status != 429 || appErr.Reason != "rate_limited" || appErr.Details["scope"] != "active_tasks" || appErr.Details["taskCreated"] != false {
+		t.Fatalf("unexpected admission rejection: task=%v err=%#v", task, err)
+	}
+	// A competing submit may fill the slot after the early count. The final
+	// repository admission must roll back both the task and its reservation.
+	err = svc.repo.CreateTaskWithCreditReservation(&model.Task{ID: newID(), UserID: "user", Type: "canvas_text", Status: model.TaskStatusQueued}, &model.BillingOrder{ID: newID(), UserID: "user", ReservedAmountMicrocredits: 100}, 5)
+	if !errors.Is(err, repository.ErrActiveTaskLimit) {
+		t.Fatalf("transaction admission = %v", err)
+	}
+	var tasks, orders int64
+	db.Model(&model.Task{}).Where("user_id = ?", "user").Count(&tasks)
+	db.Model(&model.BillingOrder{}).Where("user_id = ?", "user").Count(&orders)
+	var after model.CreditAccount
+	if err := db.First(&after, "user_id = ?", "user").Error; err != nil {
+		t.Fatal(err)
+	}
+	if tasks != 5 || orders != 0 || after.AvailableMicrocredits != before.AvailableMicrocredits || after.ReservedMicrocredits != before.ReservedMicrocredits {
+		t.Fatalf("capacity rejection changed tasks/orders/credits: %d %d %#v %#v", tasks, orders, before, after)
+	}
+}
 
 func TestWorkbenchKindFromTaskInputRequiresWorkbenchMetadataAndMatchingTaskType(t *testing.T) {
 	input := map[string]any{
@@ -562,6 +597,26 @@ func TestParameterizedOpenAIPixelSizeSelectionAcceptsDeclaredSizeAndResolution(t
 	parameters := config["imageParameters"].(map[string]any)
 	if parameters["size"] != "1824x1024" || parameters["imageResolution"] != "1k" || config["priceTierId"] != "tier-1k" {
 		t.Fatalf("resolved parameters = %#v, config = %#v", parameters, config)
+	}
+	for _, selection := range []struct{ size, resolution, tier string }{
+		{"1824x1024", "1k", "tier-1k"},
+		{"2752x1536", "2k", "tier-2k"},
+		{"3840x2160", "4k", "tier-4k"},
+	} {
+		requested := map[string]any{"channelId": channel.ID, "model": channelModel.ModelKey, "size": selection.size, "imageResolution": selection.resolution, "count": 1}
+		resolved, err := svc.resolveSystemChannelModelSelection(testGroupAccess(svc), map[string]any{"mode": "image", "config": requested}, "canvas_image", "")
+		if err != nil {
+			t.Fatalf("%s model selection: %v", selection.resolution, err)
+		}
+		if err := svc.ValidateTaskCapability(resolved); err != nil {
+			t.Fatalf("%s task capability: %v", selection.resolution, err)
+		}
+		if err := validateCloudAgentResolvedMediaOptions(requested, resolved); err != nil {
+			t.Fatalf("%s approval admission: %v", selection.resolution, err)
+		}
+		if got := resolved["config"].(map[string]any)["priceTierId"]; got != selection.tier {
+			t.Fatalf("%s price tier = %v, want %s", selection.resolution, got, selection.tier)
+		}
 	}
 }
 

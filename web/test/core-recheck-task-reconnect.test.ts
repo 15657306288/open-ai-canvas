@@ -17,6 +17,70 @@ const running: GenerationTask = {
 const terminal: GenerationTask = { ...running, status: "succeeded" };
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+test("image polling bounds each read and reconnects to the same task after a timeout", async () => {
+    let reads = 0;
+    apiClient.defaults.adapter = async (config) => {
+        expect(config.timeout).toBe(20_000);
+        expect(config.url).toBe(`/tasks/${running.id}`);
+        if (++reads === 1) throw new Error("read timed out");
+        return { config, status: 200, statusText: "", headers: {}, data: { code: 0, data: terminal } };
+    };
+    const result = await waitForGenerationTask(running.id, { initialTask: { ...running, type: "canvas_image" }, intervalMs: 1 });
+    expect(result.status).toBe("succeeded");
+    expect(reads).toBe(2);
+});
+
+test("retrying the same failed task resumes existing subscribers through completion", async () => {
+    let latest: GenerationTask = { ...running, status: "failed" };
+    const seen: string[] = [];
+    let queries = 0;
+    const service = createGenerationTaskSubscriptionService({
+        async queryTask() {
+            queries++;
+            return latest;
+        },
+        async waitTask() {
+            return terminal;
+        },
+    });
+    const unsubscribe = service.subscribe([running.id], (task) => seen.push(task.status));
+    await tick();
+    latest = { ...running, status: "queued", attempts: 2 };
+    service.refresh(latest);
+    await tick();
+    expect(queries).toBe(2);
+    expect(seen).toEqual(["failed", "queued", "queued", "succeeded"]);
+    unsubscribe();
+});
+
+test("late events from an aborted observation cannot overwrite a media recovery", async () => {
+    let finishOld!: (task: GenerationTask) => void;
+    let waits = 0;
+    const seen: string[] = [];
+    const service = createGenerationTaskSubscriptionService({
+        async queryTask() {
+            return running;
+        },
+        async waitTask(_id, options) {
+            if (++waits === 1)
+                return new Promise<GenerationTask>((resolve) => {
+                    finishOld = resolve;
+                });
+            options?.onTaskUpdate?.(running);
+            return terminal;
+        },
+    });
+    const unsubscribe = service.subscribe([running.id], (task) => seen.push(task.status));
+    await tick();
+    service.refresh({ ...running, status: "queued" });
+    await tick();
+    finishOld({ ...running, status: "failed" });
+    await tick();
+    expect(seen.at(-1)).toBe("succeeded");
+    expect(seen).not.toContain("failed");
+    unsubscribe();
+});
+
 beforeEach(() => {
     Object.defineProperty(globalThis, "window", {
         configurable: true,
@@ -80,6 +144,7 @@ test("text reconnect queries the same task with the last event sequence and dedu
 test("polling stops after five network failures but can resume the original task without creation", async () => {
     let offline = true;
     let queries = 0;
+    const observer = new AbortController();
     apiClient.defaults.adapter = async (config) => {
         expect(config.method).toBe("get");
         expect(config.url).toBe("/tasks/existing-task");
@@ -97,9 +162,12 @@ test("polling stops after five network failures but can resume the original task
         waitForGenerationTask(running.id, {
             initialTask: running,
             intervalMs: 1,
-            timeoutMs: 1000,
+            signal: observer.signal,
+            onTaskUpdate: (task) => {
+                if (task.stage === "正在重新连接任务状态") observer.abort();
+            },
         }),
-    ).rejects.toThrow("offline fixture");
+    ).rejects.toThrow("Aborted");
     expect(queries).toBe(5);
     offline = false;
     expect(
@@ -112,6 +180,28 @@ test("polling stops after five network failures but can resume the original task
         ).status,
     ).toBe("succeeded");
     expect(queries).toBe(6);
+});
+
+test("media polling asks the user to sign in again on 401 and resumes after login", async () => {
+    let queries = 0;
+    const stages: string[] = [];
+    apiClient.defaults.adapter = async (config) => {
+        queries += 1;
+        if (queries <= 6) {
+            return { config, status: 401, statusText: "Unauthorized", headers: {}, data: { code: 401, data: null, msg: "请先登录", reason: "unauthorized" } };
+        }
+        return { config, status: 200, statusText: "", headers: {}, data: { code: 0, data: terminal, msg: "ok" } };
+    };
+    const result = await waitForGenerationTask(running.id, {
+        initialTask: running,
+        intervalMs: 1,
+        onTaskUpdate: (task) => stages.push(task.stage || ""),
+    });
+    expect(result.status).toBe("succeeded");
+    expect(queries).toBe(7);
+    // 只提示一次，且不会被“重新连接”覆盖；后台任务结果在重新登录后照常取回。
+    expect(stages.filter((stage) => stage.includes("重新登录"))).toHaveLength(1);
+    expect(stages).not.toContain("正在重新连接任务状态");
 });
 
 test("only a backend failure is a terminal task error; polling interruptions are not", async () => {

@@ -73,6 +73,9 @@ export type Skill = {
     effectiveUser: { name: string; avatarUrl: string; uid: string };
     originalSkillId: string | null;
     showcaseMedia: SkillShowcaseMedia[];
+    displayCoverUrl?: string;
+    displayTagline?: string;
+    displayCoverSource?: string;
     addedCount: number;
     isTest: boolean;
     extraInfo: string;
@@ -165,6 +168,13 @@ export type SkillList = {
     categories: SkillCategory[];
 };
 
+export type RecentSkillUsage = { skillId: string; readCalls: number; lastUsedAt?: string };
+
+/** Only the signed-in user's Agent journal is read by this endpoint. */
+export function listRecentSkillUsage() {
+    return http.get<{ skills: RecentSkillUsage[] }>("/agent/skills/usage");
+}
+
 export type ListSkillsInput = {
     platformRootId?: string;
     platformCategoryId?: string;
@@ -222,6 +232,7 @@ export type InstallSkillUploadInput = {
     name?: string;
     description?: string;
     tag?: string;
+    platformRootId?: string;
     isPrivate?: boolean;
 };
 
@@ -230,8 +241,18 @@ export type InstallGitHubSkillInput = {
     ref?: string;
     subdir?: string;
     tag?: string;
+    platformRootId?: string;
     isPrivate?: boolean;
     autoUpdate?: boolean;
+};
+
+export type DiscoverGitHubSkillsInput = Pick<InstallGitHubSkillInput, "url" | "ref" | "subdir">;
+
+export type GitHubSkillDiscovery = {
+    sourceUrl: string;
+    sourceRef: string;
+    sourceCommit: string;
+    skills: Array<{ subdir: string; name: string }>;
 };
 
 export function listSkills(input: ListSkillsInput = {}, signal?: AbortSignal) {
@@ -260,13 +281,28 @@ export function getSkill(id: string) {
     return withSkillLibraryAccess(() => http.get<{ skill: Skill }>(`/skills/${encodeURIComponent(id)}`));
 }
 
+export function updateSkillVisual(id: string, input: { coverUrl: string; tagline: string; coverSource: string }) {
+    return http.patch<{ skill: Skill }>(`/admin/skills/${encodeURIComponent(id)}/visual`, input);
+}
+
+export function uploadSkillCover(id: string, file: File) {
+    const body = new FormData();
+    body.append("file", file);
+    return http.post<{ skill: Skill }>(`/admin/skills/${encodeURIComponent(id)}/visual/cover`, body);
+}
+
 /** 登录用户可读取场景预设目录。 */
 export function listSkillPresets() {
     if (!hasSkillLibraryAccess()) return Promise.resolve({ presets: [] as SkillPreset[] });
     return withSkillLibraryAccess(() => http.get<{ presets: SkillPreset[] }>("/skills/presets"));
 }
 
-export function listAddedSkills() {
+export function listAddedSkills(fresh = false) {
+    if (fresh) {
+        addedSkillsCacheVersion += 1;
+        addedSkillsCache = null;
+        addedSkillsRequest = null;
+    }
     if (!hasSkillLibraryAccess()) return Promise.resolve({ skills: [] as Skill[] });
     const scope = getActiveUserScope();
     const version = addedSkillsCacheVersion;
@@ -368,12 +404,17 @@ export function installSkillUpload(input: InstallSkillUploadInput) {
     if (input.name) form.append("name", input.name);
     if (input.description) form.append("description", input.description);
     if (input.tag) form.append("tag", input.tag);
+    if (input.platformRootId) form.append("platformRootId", input.platformRootId);
     form.append("isPrivate", String(Boolean(input.isPrivate)));
     return withSkillAdministrationAccess(() => http.post<{ skill: Skill }>("/skills/install", form).finally(invalidateAddedSkillsCache));
 }
 
 export function installGitHubSkill(input: InstallGitHubSkillInput) {
     return withSkillAdministrationAccess(() => http.post<{ skill: Skill }>("/skills/install/github", input).finally(invalidateAddedSkillsCache));
+}
+
+export function discoverGitHubSkills(input: DiscoverGitHubSkillsInput, signal?: AbortSignal) {
+    return http.post<GitHubSkillDiscovery>("/skills/discover/github", input, { signal });
 }
 
 export function listSkillFiles(id: string) {

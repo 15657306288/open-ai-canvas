@@ -72,6 +72,12 @@ describe("profile avatar deployment routing", () => {
         }
     });
 
+    test("resolves a versioned request-log avatar onto the configured API base", () => {
+        const source = "/api/admin/api-log-users/user-1/avatar?v=012abc";
+        expect(resolveUserAvatarURL(source, "/proxy/api")).toBe("/proxy/api/admin/api-log-users/user-1/avatar?v=012abc");
+        expect(resolveUserAvatarURL("/api/admin/api-log-users/%2e%2e/avatar?v=012abc", "/proxy/api")).toBe("");
+    });
+
     test("rejects noncanonical paths before joining with a custom backend", () => {
         for (const source of [
             undefined,

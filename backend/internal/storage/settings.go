@@ -6,13 +6,14 @@ import (
 )
 
 const (
-	aliyunOSSProvider     = "aliyun"
-	tencentCOSProvider    = "tencent"
-	qiniuKodoProvider     = "qiniu"
-	volcengineTOSProvider = "volcengine"
-	s3Provider            = "s3"
-	defaultOSSPathPrefix  = "open-ai-canvas"
-	resourceAccessURLTTL  = 4 * time.Hour
+	aliyunOSSProvider    = "aliyun"
+	tencentCOSProvider   = "tencent"
+	qiniuKodoProvider    = "qiniu"
+	s3Provider           = "s3"
+	volcengineProvider   = "volcengine"
+	volcengineTOSProvider = volcengineProvider
+	defaultOSSPathPrefix = "open-ai-canvas"
+	resourceAccessURLTTL = 4 * time.Hour
 )
 
 type Settings struct {
@@ -74,6 +75,9 @@ func NormalizeSettings(value Settings) Settings {
 	if value.Provider == tencentCOSProvider && value.Endpoint == "" && value.Region != "" {
 		value.Endpoint = "https://cos." + value.Region + ".myqcloud.com"
 	}
+	if value.Provider == volcengineProvider && value.Endpoint == "" && value.Region != "" {
+		value.Endpoint = VolcengineTOSEndpoint(value.Region)
+	}
 	value.CDNBaseURL = strings.TrimRight(strings.TrimSpace(value.CDNBaseURL), "/")
 	value.Delivery.CDNAuthMode = strings.ToLower(strings.TrimSpace(value.Delivery.CDNAuthMode))
 	value.Bucket = strings.TrimSpace(value.Bucket)
@@ -110,4 +114,16 @@ func NormalizeSettings(value Settings) Settings {
 	}
 	value.ArchivedCredentials = CloneCredentials(value.ArchivedCredentials)
 	return value
+}
+
+// VolcengineTOSEndpoint 返回火山引擎 TOS 的 S3 兼容外网 Endpoint，例如
+// cn-beijing → https://tos-s3-cn-beijing.volces.com。
+func VolcengineTOSEndpoint(region string) string {
+	return "https://tos-s3-" + strings.TrimSpace(region) + ".volces.com"
+}
+
+// UsesS3API 表示该云厂商通过 S3 兼容 API 读写对象。火山引擎 TOS 复用 S3 实现。
+func UsesS3API(provider string) bool {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	return provider == s3Provider || provider == volcengineProvider
 }

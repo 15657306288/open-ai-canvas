@@ -1,3 +1,4 @@
+import { App } from "antd";
 import { useCallback } from "react";
 import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
@@ -8,15 +9,29 @@ import { useUserStore } from "@/stores/use-user-store";
 import { InspirationHall } from "./index";
 
 export default function InspirationsPage() {
+    const { message } = App.useApp();
     const navigate = useNavigate();
     const { t } = useTranslation();
     const inspirationSourcesVisible = useUserStore((state) => state.features.inspirationSourcesVisible);
 
     const handleUse = useCallback(
         (item: CreationInspiration) => {
-            navigate(`/?mode=${item.mode}&prompt=${encodeURIComponent(fillablePrompt(item))}`);
+            const prompt = fillablePrompt(item);
+            if (item.mode === "image") {
+                navigate(`/toolbox/image?prompt=${encodeURIComponent(prompt)}`);
+                return;
+            }
+            if (item.mode === "video") {
+                navigate(`/toolbox/video?prompt=${encodeURIComponent(prompt)}`);
+                return;
+            }
+            if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+                void navigator.clipboard.writeText(prompt).catch(() => undefined);
+            }
+            message.success("已复制提示词，可直接在画布中使用");
+            navigate("/canvas");
         },
-        [navigate],
+        [message, navigate],
     );
 
     return (

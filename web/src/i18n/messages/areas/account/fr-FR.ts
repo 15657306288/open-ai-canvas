@@ -4,6 +4,8 @@ import type { zhCN } from "./zh-CN";
 export const frFR: DeepStringRecord<typeof zhCN> = {
     layout: {
         banner: {
+            next: "Annonce suivante",
+            types: { notice: "Annonce", activity: "Événement", update: "Mise à jour", warning: "Alerte" },
             details: "Détails",
             viewDetails: "Voir les détails",
             dismiss: "Fermer la notification",
@@ -128,7 +130,7 @@ export const frFR: DeepStringRecord<typeof zhCN> = {
         oss: {
             loadFailed: "Échec du chargement de la configuration du stockage objet personnel",
             loginRequired: "Connectez-vous pour configurer votre stockage objet personnel.",
-            s3NotAllowed: "L'administrateur n'a pas encore autorisé le stockage personnel compatible S3",
+            s3NotAllowed: "L'administrateur n'a pas encore autorisé le stockage d'objets personnel",
             enabledSuccess: "Stockage objet personnel activé. Les prochains téléversements l'utiliseront en priorité.",
             disabledSuccess: "Stockage objet personnel désactivé. Les prochains téléversements utiliseront le stockage de la plateforme.",
             saveFailed: "Échec de l'enregistrement de la configuration du stockage objet personnel",

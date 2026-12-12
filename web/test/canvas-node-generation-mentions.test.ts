@@ -48,7 +48,7 @@ describe("canvas node generation position mentions", () => {
         expect(() => buildNodeGenerationContext(target.id, nodes, connections, "参考 @图片2", [])).toThrow("@图片2");
     });
 
-    test("角色卡与普通图片混合时共享图片序号，旧独立编号拒绝猜测迁移", () => {
+    test("角色卡与普通图片混合时共享图片序号，图片别名按素材位置解析", () => {
         const target = targetNode();
         const character = node("character", CanvasNodeType.Text, "");
         character.metadata = { workflowKind: "character", characterAssetId: "character-asset" };
@@ -58,11 +58,31 @@ describe("canvas node generation position mentions", () => {
         const prompt = "@角色1站在@图片2场景内。";
         const references = buildCanvasResourceReferences(nodes, connections, target.id);
         expect(normalizeCanvasNodeMentionTokens(prompt, references)).toBe(prompt);
+        expect(normalizeCanvasNodeMentionTokens("@图片1站在@图片2场景内。", references)).toBe(prompt);
         const context = buildNodeGenerationContext(target.id, nodes, connections, prompt, []);
         expect(context.prompt).toBe("@图片1站在@图片2场景内。");
         expect(context.referenceImages.map((item) => item.id)).toEqual([image.id]);
         expect(context.characterReferences.map((item) => item.nodeId)).toEqual([character.id]);
-        expect(() => buildNodeGenerationContext(target.id, nodes, connections, "@角色1站在@图片1场景内", [])).toThrow("@图片1");
+        const legacy = buildNodeGenerationContext(target.id, nodes, connections, "@图片1站在@图片2场景内", []);
+        expect(legacy.prompt).toBe("@图片1站在@图片2场景内");
+        expect(legacy.characterReferences.map((item) => item.nodeId)).toEqual([character.id]);
+    });
+
+    test("三个角色与两张图片混合时按共享位置显示引用", () => {
+        const target = targetNode();
+        const characters = [1, 2, 3].map((index) => {
+            const character = node(`character-${index}`, CanvasNodeType.Text, "");
+            character.metadata = { workflowKind: "character", characterAssetId: `asset-${index}` };
+            return character;
+        });
+        const images = [4, 5].map((index) => node(`image-${index}`, CanvasNodeType.Image, "data:image/png;base64,AA=="));
+        const sources = [...characters, ...images];
+        const references = buildCanvasResourceReferences([target, ...sources], sources.map((source) => connection(source.id)), target.id);
+        expect(normalizeCanvasNodeMentionTokens("@图片3 在 @图片2 旁，参考 @图片4 和 @图片5", references))
+            .toBe("@角色3 在 @角色2 旁，参考 @图片4 和 @图片5");
+        const context = buildNodeGenerationContext(target.id, [target, ...sources], sources.map((source) => connection(source.id)), "@图片3 在 @图片2 旁，参考 @图片4 和 @图片5", []);
+        expect(context.prompt).toBe("@图片2 在 @图片1 旁，参考 @图片3 和 @图片4");
+        expect(context.characterReferences.map((item) => item.nodeId)).toEqual(["character-2", "character-3"]);
     });
 
     test("混合角色、绘图和图片按连接位置编译，逆序提及不会重排资源", () => {

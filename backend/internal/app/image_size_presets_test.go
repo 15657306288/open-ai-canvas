@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"yingce/backend/internal/model"
-	protocolcontract "yingce/backend/internal/protocol"
+	"yingce/backend/internal/protocol"
 )
 
 func TestImageSizePresetsValidationAndRoundTrip(t *testing.T) {
@@ -95,6 +95,46 @@ func TestResolveImageTaskSizeUsesRouteEncodingForDeclaredAlias(t *testing.T) {
 	}
 	if got := resolveImageTaskSize(profile, string(model.ChannelInterfaceOpenAIImage), "32:18", "1k"); got != "1824x1024" {
 		t.Fatalf("pixel route got %q, want declared pixel size 1824x1024", got)
+	}
+}
+
+func TestDeclaredTwentyOneNineRatioSurvivesRoutingAndAdmission(t *testing.T) {
+	config := DefaultModelCapabilityConfigForModel("gemini-image", "nano-banana-pro")
+	profile := config.Image
+	profile.Size = ImageSizeConfig{Parameter: "aspect_ratio", Values: []string{"21:9"}, Default: "21:9", Presets: []ImageSizePreset{
+		{Tier: "1k", Ratio: "21:9", Size: "2048x878", Width: 2048, Height: 878},
+	}}
+	profile.Resolution = ImageResolutionConfig{Supported: true, Values: []string{"1k"}, Default: "1k"}
+	profile.Quality = ImageQualityConfig{Supported: false, Default: "auto"}
+	profile.Parameters = []protocol.ImageParameter{
+		{Name: "size", Type: "string", Values: []any{"21:9"}, Default: "21:9", Binding: "aspectRatio", Encoding: "ratio"},
+		{Name: "imageResolution", Type: "string", Values: []any{"1k"}, Default: "1k", Binding: "resolution"},
+	}
+	spec, err := CapabilitySpecFromModelCapabilityConfig(config, "image")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := resolveModelRequestIntent(spec, ModelRequestIntent{Capability: "image", Options: map[string]any{"size": "21:9", "imageResolution": "1k"}}, nil)
+	if intent.Options["size"] != "21:9" || !MatchCapability(spec, intent).Matched {
+		t.Fatalf("declared 21:9 rejected after routing: %#v, match=%+v", intent.Options, MatchCapability(spec, intent))
+	}
+	alias := resolveModelRequestIntent(spec, ModelRequestIntent{Capability: "image", Options: map[string]any{"size": "7:3", "imageResolution": "1k"}}, nil)
+	if alias.Options["size"] != "21:9" || !MatchCapability(spec, alias).Matched {
+		t.Fatalf("equivalent ratio did not select declared 21:9: %#v", alias.Options)
+	}
+	if got := resolveImageTaskSize(profile, "gemini-image", "21:9", "1k"); got != "21:9" {
+		t.Fatalf("provider ratio = %q, want declared 21:9", got)
+	}
+	if got := imageSizeValueForDeclaredPreset(profile, "2048x878", "1k"); got != "21:9" {
+		t.Fatalf("pixel alias = %q, want declared 21:9", got)
+	}
+	input := canvasGenerationInput{Mode: "image", Prompt: "a landscape", Config: providerConfig{InterfaceType: "gemini-image", Model: "nano-banana-pro", Size: "21:9", ImageResolution: "1k", Count: "1"}}
+	raw := map[string]any{"config": map[string]any{"size": "21:9", "imageResolution": "1k"}}
+	if err := validateImageTaskWithResolvedSize(raw, &input, profile); err != nil {
+		t.Fatalf("declared 21:9 rejected at task admission: %v", err)
+	}
+	if input.Config.Size != "21:9" {
+		t.Fatalf("outbound ratio = %q, want declared 21:9", input.Config.Size)
 	}
 }
 
@@ -309,77 +349,5 @@ func TestValidateImageTaskAcceptsResolvedPresetPixelSize(t *testing.T) {
 	wrongTier.Config.Size = "2304x1728"
 	if err := validateImageTask(profile, wrongTier); err == nil || !strings.Contains(err.Error(), "图片尺寸") {
 		t.Fatalf("other-tier pixel size should stay rejected, got %v", err)
-	}
-}
-
-func cloudPixelImageCapability() *ImageCapabilityConfig {
-	return &ImageCapabilityConfig{
-		Parameters: []protocolcontract.ImageParameter{
-			{Name: "size", Label: "画幅 / 尺寸", Type: "string", Values: []any{"1:1", "16:9"}, Default: "1:1", Binding: "aspectRatio", Encoding: "pixels", Enabled: nil},
-			{Name: "imageResolution", Label: "分辨率", Type: "string", Enabled: imageSizeTestBool(false)},
-		},
-		Size: ImageSizeConfig{
-			Parameter: "aspect_ratio",
-			Values:    []string{"1:1", "16:9"},
-			Default:   "1:1",
-			Presets: []ImageSizePreset{
-				{Tier: "1k", Ratio: "1:1", Size: "1024x1024", Width: 1024, Height: 1024},
-				{Tier: "1k", Ratio: "16:9", Size: "1824x1024", Width: 1824, Height: 1024},
-				{Tier: "2k", Ratio: "1:1", Size: "2048x2048", Width: 2048, Height: 2048},
-				{Tier: "2k", Ratio: "16:9", Size: "2752x1536", Width: 2752, Height: 1536},
-				{Tier: "4k", Ratio: "1:1", Size: "2880x2880", Width: 2880, Height: 2880},
-				{Tier: "4k", Ratio: "16:9", Size: "3840x2160", Width: 3840, Height: 2160},
-			},
-		},
-		Resolution: ImageResolutionConfig{Supported: false, Default: "auto"},
-		Quality:    ImageQualityConfig{Supported: true, Values: []string{"auto", "low", "medium", "high"}, Default: "auto"},
-	}
-}
-
-func imageSizeTestBool(value bool) *bool { return &value }
-
-func TestCloudPixelImageCapabilityUsesDefaultTierFallback(t *testing.T) {
-	profile := cloudPixelImageCapability()
-	if got := resolveImageTaskSize(profile, "", "16:9", ""); got != "1824x1024" {
-		t.Fatalf("resolved size = %q; want 1824x1024", got)
-	}
-	config := providerConfig{InterfaceType: string(model.ChannelInterfaceOpenAIImage), Size: "16:9", Count: "1"}
-	if err := applyImageParameterValues(&config, profile); err != nil {
-		t.Fatalf("applyImageParameterValues() error = %v", err)
-	}
-	if config.Size != "1824x1024" {
-		t.Fatalf("config.Size = %q; want 1824x1024", config.Size)
-	}
-}
-
-func TestCloudPixelImageCapabilityPrefersDeclaredTier(t *testing.T) {
-	profile := cloudPixelImageCapability()
-	profile.Size.DefaultTier = "2k"
-	if got := resolveImageTaskSize(profile, "", "16:9", ""); got != "2752x1536" {
-		t.Fatalf("defaultTier 2k resolved size = %q; want 2752x1536", got)
-	}
-	profile = cloudPixelImageCapability()
-	profile.Parameters[1].Default = "4k"
-	if got := resolveImageTaskSize(profile, "", "16:9", ""); got != "3840x2160" {
-		t.Fatalf("imageResolution default 4k resolved size = %q; want 3840x2160", got)
-	}
-}
-
-func TestRatioProtocolsKeepRatioAndAuto(t *testing.T) {
-	gemini := &ImageCapabilityConfig{
-		Parameters: []protocolcontract.ImageParameter{
-			{Name: "size", Label: "画幅比例", Type: "string", Values: []any{"1:1", "16:9"}, Binding: "aspectRatio", Encoding: "ratio"},
-			{Name: "imageResolution", Label: "分辨率", Type: "string", Default: "1k"},
-		},
-		Size:       ImageSizeConfig{Parameter: "aspect_ratio", Values: []string{"1:1", "16:9"}, Default: "1:1"},
-		Resolution: ImageResolutionConfig{Supported: false},
-		Quality:    ImageQualityConfig{Supported: true, Default: "auto"},
-	}
-	if got := resolveImageTaskSize(gemini, string(model.ChannelInterfaceGeminiImage), "16:9", "1k"); got != "16:9" {
-		t.Fatalf("gemini size = %q; want 16:9", got)
-	}
-	profile := cloudPixelImageCapability()
-	if got := resolveImageTaskSize(profile, "", "auto", ""); got != "auto" {
-		t.Fatalf("auto size = %q; want auto", got)
 	}
 }

@@ -35,10 +35,18 @@ type Task struct {
 	Operation                    string                   `json:"operation" gorm:"size:64"`
 	Provider                     string                   `json:"provider" gorm:"size:64"`
 	Model                        string                   `json:"model" gorm:"size:120"`
+	SelectedExecutionModelID     string                   `json:"selectedExecutionModelId,omitempty" gorm:"size:120"`
+	ActualExecutionModelID       string                   `json:"actualExecutionModelId,omitempty" gorm:"size:120"`
+	CompatibleModelFallback      bool                     `json:"compatibleModelFallback,omitempty"`
+	RouteAttemptCount            int                      `json:"routeAttemptCount,omitempty" gorm:"-"`
+	AutoSwitchCount              int                      `json:"autoSwitchCount,omitempty" gorm:"-"`
+	RouteAttempts                []TaskRouteAttempt       `json:"routeAttempts,omitempty" gorm:"-"`
+	Billing                      *TaskBillingDetail       `json:"billing,omitempty" gorm:"-"`
 	LogicalModelID               string                   `json:"logicalModelId,omitempty" gorm:"size:36;index"`
 	LogicalModelRevisionID       string                   `json:"logicalModelRevisionId,omitempty" gorm:"size:36;index"`
 	RouteID                      string                   `json:"routeId,omitempty" gorm:"size:36;index"`
 	ChannelModelID               string                   `json:"channelModelId,omitempty" gorm:"size:36;index"`
+	SmartRouteActive             bool                     `json:"-"`
 	ProtocolBindingJSON          string                   `json:"-" gorm:"type:text"`
 	// RouteRun 只在用户主动重试时递增；worker 租约恢复不应创建新的路由选择世代。
 	RouteRun                  int                  `json:"-" gorm:"index"`
@@ -60,6 +68,7 @@ type Task struct {
 	MediaRecoveryJSON string     `json:"-" gorm:"type:text"`
 	MediaStage        string     `json:"mediaStage,omitempty" gorm:"size:24"`
 	CanRecoverMedia   bool       `json:"canRecoverMedia,omitempty" gorm:"-"`
+	PreviewURL        string     `json:"previewUrl,omitempty" gorm:"-"`
 	TextDraft         string     `json:"textDraft,omitempty" gorm:"type:text"`
 	Error             string     `json:"error"`
 	Attempts          int        `json:"attempts"`
@@ -79,6 +88,29 @@ func (t *Task) BeforeCreate(tx *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+// TaskRouteAttempt is a safe task-detail projection, not the provider request.
+type TaskRouteAttempt struct {
+	ID               string     `json:"id"`
+	AttemptNumber    int        `json:"attemptNumber"`
+	ChannelID        string     `json:"channelId"`
+	ChannelName      string     `json:"channelName,omitempty"`
+	ChannelModelID   string     `json:"channelModelId"`
+	ExecutionModelID string     `json:"executionModelId,omitempty"`
+	Status           string     `json:"status"`
+	DispatchState    string     `json:"dispatchState"`
+	HTTPStatus       int        `json:"httpStatus,omitempty"`
+	FailureCode      string     `json:"failureCode,omitempty"`
+	SwitchReason     string     `json:"switchReason,omitempty"`
+	StartedAt        time.Time  `json:"startedAt"`
+	CompletedAt      *time.Time `json:"completedAt,omitempty"`
+	DurationMs       int64      `json:"durationMs,omitempty"`
+}
+
+type TaskBillingDetail struct {
+	AmountMicrocredits int64         `json:"amountMicrocredits"`
+	Status             BillingStatus `json:"status"`
 }
 
 // TaskTextDelta 只保存可回放窗口内的文本增量；最终正文和失败草稿分别归并到 Task.ResultJSON 与 Task.TextDraft。

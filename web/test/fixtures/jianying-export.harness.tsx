@@ -131,7 +131,7 @@ function deferred<T>() {
 }
 
 test("path validation matches desktop path rules and examples remain placeholders", () => {
-    for (const path of ["/Users/作者/Movies/Drafts", "C:\\Users\\Editor\\Drafts", "D:/中文 草稿", "\\\\server\\share\\Drafts"]) expect(exports.jianyingDraftRootProblem(path)).toBe("");
+    for (const path of ["/Users/作者/Movies/Drafts", "C:\\Users\\example-user\\Drafts", "D:/中文 草稿", "\\\\server\\share\\Drafts"]) expect(exports.jianyingDraftRootProblem(path)).toBe("");
     for (const path of [
         "",
         "/",

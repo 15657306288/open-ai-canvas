@@ -96,7 +96,7 @@ func TestOfficialAtlasCloudChatProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := pkg.Manifest.Contributes.Providers[0]
-	if provider.ID != "atlascloud-chat" || provider.BaseURL != "https://api.atlascloud.ai" || provider.Auth.Type != "bearer" {
+	if provider.ID != "atlascloud-chat" || provider.BaseURL != "https://api.atlascloud-ai.relay.example.invalid" || provider.Auth.Type != "bearer" {
 		t.Fatalf("Atlas Cloud provider metadata = %#v", provider)
 	}
 
@@ -131,7 +131,7 @@ func TestOfficialCheaperInferenceChatProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := pkg.Manifest.Contributes.Providers[0]
-	if provider.ID != "cheaperinference-chat" || provider.BaseURL != "https://api.cheaperinference.com" || provider.Auth.Type != "bearer" {
+	if provider.ID != "cheaperinference-chat" || provider.BaseURL != "https://api.cheaperinference-com.relay.example.invalid" || provider.Auth.Type != "bearer" {
 		t.Fatalf("Cheaper Inference provider metadata = %#v", provider)
 	}
 
@@ -166,7 +166,7 @@ func TestOfficialRuncrateChatProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := pkg.Manifest.Contributes.Providers[0]
-	if provider.ID != "runcrate-chat" || provider.BaseURL != "https://api.runcrate.ai" || provider.Auth.Type != "bearer" {
+	if provider.ID != "runcrate-chat" || provider.BaseURL != "https://api-runcrate-ai.relay.example.invalid" || provider.Auth.Type != "bearer" {
 		t.Fatalf("Runcrate provider metadata = %#v", provider)
 	}
 
@@ -201,7 +201,7 @@ func TestOfficialUberLLMChatProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := pkg.Manifest.Contributes.Providers[0]
-	if provider.ID != "uberllm-chat" || provider.BaseURL != "https://api.uberllm.dev" || provider.Auth.Type != "bearer" {
+	if provider.ID != "uberllm-chat" || provider.BaseURL != "https://api.uberllm-dev.relay.example.invalid" || provider.Auth.Type != "bearer" {
 		t.Fatalf("UberLLM provider metadata = %#v", provider)
 	}
 
@@ -258,6 +258,41 @@ func TestOfficialLLMTRChatProfile(t *testing.T) {
 	}
 	if result.Status != StatusSucceeded || result.Result == nil || result.Result.Text != "llmtr ok" {
 		t.Fatalf("LLMTR response = %#v", result)
+	}
+}
+
+func TestOfficialWorldRouterChatProfile(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "plugin-packages", "worldrouter-chat.yingce-plugin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := ParsePluginPackage(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := pkg.Manifest.Contributes.Providers[0]
+	if provider.ID != "worldrouter-chat" || provider.BaseURL != "https://inference-api-worldrouter-ai.relay.example.invalid" || provider.Auth.Type != "bearer" {
+		t.Fatalf("WorldRouter provider metadata = %#v", provider)
+	}
+
+	adapter := officialPackageAdapter(t, "worldrouter-chat.yingce-plugin", "worldrouter-chat")
+	spec, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+		Model:    "deepseek-v4-flash",
+		Messages: []Message{{Role: "user", Content: "hello"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := manifestTestBody(t, spec)
+	if spec.Method != "POST" || spec.Path != "/v1/chat/completions" || body["model"] != "deepseek-v4-flash" {
+		t.Fatalf("WorldRouter request = %#v, body = %#v", spec, body)
+	}
+	result, err := adapter.ParseCreate(context.Background(), []byte(`{"choices":[{"message":{"content":"worldrouter ok"}}],"usage":{"total_tokens":3}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != StatusSucceeded || result.Result == nil || result.Result.Text != "worldrouter ok" {
+		t.Fatalf("WorldRouter response = %#v", result)
 	}
 }
 
@@ -614,6 +649,91 @@ func TestNewAPIVideoGenerationsParsesNestedTaskIDs(t *testing.T) {
 				t.Fatalf("created = %#v, want task ID %q and pending status", created, test.wantID)
 			}
 		})
+	}
+}
+
+func TestOfficialLecVideoPackageUsesDocumentedContract(t *testing.T) {
+	adapter := officialPackageAdapter(t, "lec-video.yingce-plugin", "lec-video")
+	request := GenerationRequest{
+		Model: "lec-vp-seedance-2-5-m2", Prompt: "cinematic scene", Duration: 30,
+		AspectRatio: "9:16", Resolution: "1080P",
+		Images: []MediaReference{{URL: "https://cdn.example/ref.jpg"}},
+		Videos: []MediaReference{{URL: "https://cdn.example/ref.mp4"}},
+		Audios: []MediaReference{{URL: "https://cdn.example/voice.mp3"}},
+	}
+	create, err := adapter.BuildCreate(context.Background(), RequestContext{Request: request})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if create.Method != "POST" || create.Path != "/v1/videos" || create.ContentType != "application/json" {
+		t.Fatalf("Lec create = %#v", create)
+	}
+	body := manifestTestBody(t, create)
+	if body["duration"] != float64(30) || body["aspect_ratio"] != "9:16" || body["resolution"] != "1080p" {
+		t.Fatalf("Lec fields = %#v", body)
+	}
+	for key, want := range map[string]string{"images": request.Images[0].URL, "videos": request.Videos[0].URL, "audios": request.Audios[0].URL} {
+		values, ok := body[key].([]any)
+		if !ok || len(values) != 1 || values[0] != want {
+			t.Fatalf("Lec %s = %#v", key, body[key])
+		}
+	}
+	for _, unexpected := range []string{"seconds", "image_urls", "video_urls", "audio_urls", "input", "parameters"} {
+		if _, exists := body[unexpected]; exists {
+			t.Fatalf("unexpected Lec field %s", unexpected)
+		}
+	}
+	created, err := adapter.ParseCreate(context.Background(), []byte(`{"id":"video-1","status":"queued"}`))
+	if err != nil || created.TaskID != "video-1" || created.Status != StatusPending {
+		t.Fatalf("Lec create result = %#v, %v", created, err)
+	}
+	poll, err := adapter.BuildPoll(context.Background(), PollContext{TaskID: created.TaskID})
+	if err != nil || poll.Method != "GET" || poll.Path != "/v1/videos/video-1" {
+		t.Fatalf("Lec poll = %#v, %v", poll, err)
+	}
+	state, err := adapter.ParsePoll(context.Background(), PollContext{TaskID: created.TaskID}, []byte(`{"id":"video-1","status":"completed","video_url":"https://cdn.example/result.mp4"}`))
+	if err != nil || state.Status != StatusSucceeded || state.Result == nil || len(state.Result.Videos) != 1 || state.Result.Videos[0].URL != "https://cdn.example/result.mp4" {
+		t.Fatalf("Lec poll result = %#v, %v", state, err)
+	}
+	request.Duration = 31
+	if _, err := adapter.BuildCreate(context.Background(), RequestContext{Request: request}); err == nil {
+		t.Fatal("Lec duration over 30 seconds should fail")
+	}
+}
+
+func TestYingceWan3UsesReferenceAudioMediaType(t *testing.T) {
+	adapter := officialPackageAdapter(t, "yingce-wan3-video.yingce-plugin", "yingce-wan3-video")
+	request := GenerationRequest{
+		Model: "wan3.0-video", Prompt: "consistent characters", Duration: 30,
+		AspectRatio: "9:16", Resolution: "480p",
+		Images: []MediaReference{{URL: "https://cdn.example/one.png", Role: "reference_image"}},
+		Audios: []MediaReference{{URL: "https://cdn.example/voice-one.mp3", Role: "reference_audio"}, {URL: "https://cdn.example/voice-two.mp3", Role: "reference_audio"}},
+	}
+	create, err := adapter.BuildCreate(context.Background(), RequestContext{Request: request})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if create.Method != "POST" || create.Path != "/v1/videos" || create.ContentType != "application/json" {
+		t.Fatalf("Yingce Wan 3.0 create = %#v", create)
+	}
+	body := manifestTestBody(t, create)
+	input, _ := body["input"].(map[string]any)
+	media, _ := input["media"].([]any)
+	if len(media) != 3 || media[0].(map[string]any)["type"] != "reference_image" {
+		t.Fatalf("Yingce Wan 3.0 media = %#v", media)
+	}
+	for _, item := range media[1:] {
+		if item.(map[string]any)["type"] != "reference_audio" {
+			t.Fatalf("Wan 3.0 audio must use reference_audio: %#v", item)
+		}
+	}
+	parameters, _ := body["parameters"].(map[string]any)
+	if parameters["resolution"] != "480P" || parameters["duration"] != float64(30) || parameters["ratio"] != "9:16" {
+		t.Fatalf("Yingce Wan 3.0 parameters = %#v", parameters)
+	}
+	poll, err := adapter.BuildPoll(context.Background(), PollContext{TaskID: "wan-task-1"})
+	if err != nil || poll.Path != "/v1/videos/wan-task-1" {
+		t.Fatalf("Yingce Wan 3.0 poll = %#v, %v", poll, err)
 	}
 }
 
@@ -1155,5 +1275,32 @@ func TestOfficialArkSeedreamParsesB64JSONAsDataURL(t *testing.T) {
 				t.Fatalf("DataURL = %q, want jpeg data URL from b64_json + output_format", dataURL)
 			}
 		})
+	}
+}
+
+// 中转站（yueqi.icu，2026-11-09）生成完成后还在转存：status completed + storage_status pending 且没有地址，
+// 要继续轮询；完成后仍没有地址时下载 /v1/videos/{id}/content。
+func TestOfficialLecVideoWaitsForStorageAndDownloadsContent(t *testing.T) {
+	adapter := officialPackageAdapter(t, "lec-video.yingce-plugin", "lec-video")
+	pending, err := adapter.ParsePoll(context.Background(), PollContext{TaskID: "task_1"}, []byte(`{"id":"task_1","status":"completed","progress":100,"storage_status":"pending","storage_message":"Video is being saved to object storage"}`))
+	if err != nil || pending.Status != StatusProcessing {
+		t.Fatalf("storage pending must keep polling: %#v, %v", pending, err)
+	}
+	done, err := adapter.ParsePoll(context.Background(), PollContext{TaskID: "task_1"}, []byte(`{"id":"task_1","status":"completed","storage_status":"completed","video_url":"https://cdn.example/out.mp4"}`))
+	if err != nil || done.Status != StatusSucceeded || done.Result == nil || len(done.Result.Videos) != 1 || done.Result.Videos[0].URL != "https://cdn.example/out.mp4" {
+		t.Fatalf("completed with url = %#v, %v", done, err)
+	}
+	official, err := adapter.ParsePoll(context.Background(), PollContext{TaskID: "video-1"}, []byte(`{"id":"video-1","status":"completed","video_url":"https://cdn.example/lec.mp4"}`))
+	if err != nil || official.Status != StatusSucceeded || len(official.Result.Videos) != 1 {
+		t.Fatalf("official Lec response without storage fields = %#v, %v", official, err)
+	}
+	resultAdapter, ok := adapter.(ResultAdapter)
+	capability, hasCapability := adapter.(ResultCapability)
+	if !ok || !hasCapability || !capability.ResultAvailable() {
+		t.Fatal("Lec package must declare the content download fallback")
+	}
+	spec, err := resultAdapter.BuildResult(context.Background(), PollContext{TaskID: "task_1"})
+	if err != nil || spec.Method != "GET" || spec.Path != "/v1/videos/task_1/content" {
+		t.Fatalf("content request = %#v, %v", spec, err)
 	}
 }

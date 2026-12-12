@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 
@@ -18,6 +20,32 @@ import (
 )
 
 func RegisterUserDataRoutes(r *gin.RouterGroup, svc *service.Service) {
+	r.GET("/public/inspirations/videos/:digest", func(c *gin.Context) {
+		cdnURL, err := svc.InspirationVideoCDNURL(c.Param("digest"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		c.Redirect(http.StatusTemporaryRedirect, cdnURL)
+	})
+	r.POST("/resources/:id/video-poster", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		policy, available := loadRuntimePolicy(c, svc)
+		if !available || !enforceRateLimit(c, "video-poster:"+user.ID, policy.Request.ResourceUploadPerMinute, time.Minute) {
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
+		if err := svc.SaveVideoPoster(user.ID, c.Param("id"), c.Request.Body); err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"saved": true})
+	})
 	registerWorkspaceAssetBatchRoutes(r, svc)
 	registerWorkspaceContentRoutes(r, svc)
 	registerWorkspaceResourceRoutes(r, svc)
@@ -144,6 +172,10 @@ func registerAccountDataRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
+		if err := svc.RequireAdmin(user); err != nil {
+			failService(c, err)
+			return
+		}
 		setting, err := svc.UserOSSSetting(user)
 		if err != nil {
 			failService(c, err)
@@ -154,6 +186,10 @@ func registerAccountDataRoutes(r *gin.RouterGroup, svc *service.Service) {
 	r.PATCH("/settings/oss", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
+			failService(c, err)
+			return
+		}
+		if err := svc.RequireAdmin(user); err != nil {
 			failService(c, err)
 			return
 		}
@@ -173,6 +209,10 @@ func registerAccountDataRoutes(r *gin.RouterGroup, svc *service.Service) {
 	r.POST("/settings/oss/test", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
+			failService(c, err)
+			return
+		}
+		if err := svc.RequireAdmin(user); err != nil {
 			failService(c, err)
 			return
 		}
@@ -249,8 +289,7 @@ func registerAccountResourceExtras(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"sync": result})
 	})
 	publicResourceHandler := func(c *gin.Context) {
-		options := resourceAccessOptions(c)
-		delivery, err := svc.PreparePublicResourceDelivery(c.Param("id"), c.Query("expires"), c.Query("signature"), options, c.GetHeader("Range"))
+		delivery, err := svc.PreparePublicResourceDelivery(c.Param("id"), c.Query("expires"), c.Query("signature"), resourceAccessOptions(c), c.GetHeader("Range"))
 		if err != nil {
 			failService(c, err)
 			return
@@ -365,8 +404,15 @@ func registerWorkspaceResourceFiles(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		cache := workspaceResourceCacheControl(c.Param("teamId"), delivery, options)
-		serveResourceDelivery(c, delivery, cache, "")
+		cache := "private, no-cache"
+		if c.Param("teamId") != "" {
+			cache = "private, no-store"
+		}
+		disposition := ""
+		if options.Purpose == assets.PurposeDownload {
+			disposition = "attachment"
+		}
+		serveResourceDelivery(c, delivery, cache, disposition)
 	}
 	r.GET("/resources/:id/file", fileHandler)
 	r.HEAD("/resources/:id/file", fileHandler)
@@ -607,6 +653,58 @@ func registerWorkspaceContentRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		okCanvasProject(c, project)
+	})
+	r.GET("/canvas-projects/:id/history", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		result, err := svc.CanvasHistory(user.ID, c.Param("id"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	})
+	r.GET("/canvas-projects/:id/history/:snapshotId", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		snapshot, err := svc.CanvasHistorySnapshot(user.ID, c.Param("id"), c.Param("snapshotId"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"snapshot": snapshot, "project": json.RawMessage(snapshot.PayloadJSON)})
+	})
+	r.POST("/canvas-projects/:id/history/:snapshotId/restore", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		policy, available := loadRuntimePolicy(c, svc)
+		if !available || !enforceRateLimit(c, "canvas-write:"+user.ID, policy.Request.CanvasWritePerMinute, time.Minute) {
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+		var req struct {
+			Revision *int64 `json:"revision"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, service.BadAuthRequest("恢复请求格式错误"))
+			return
+		}
+		project, err := svc.RestoreCanvasHistory(user.ID, c.Param("id"), c.Param("snapshotId"), req.Revision)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		slog.Info("canvas_restore", "request_id", RequestID(c), "trace_id", TraceID(c), "actor", user.ID, "canvas", c.Param("id"), "snapshot", c.Param("snapshotId"), "base_revision", *req.Revision, "revision", project.Revision)
+		ok(c, gin.H{"project": project})
 	})
 	r.GET("/canvas-projects/:id/sync-status", func(c *gin.Context) {
 		ownerKey, err := currentContentKey(c, svc)

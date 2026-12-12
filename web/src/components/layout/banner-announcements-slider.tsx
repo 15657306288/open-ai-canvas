@@ -1,28 +1,22 @@
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { X } from "lucide-react";
+import { useReducedMotion } from "motion/react";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "react-router";
-import { useTranslation } from "react-i18next";
 
 import { getActiveBanners, type BannerAnnouncement } from "@/services/api/announcements";
-import {
-    BannerAnnouncementLinkHint,
-    BannerAnnouncementTitle,
-    bannerAnnouncementBarStyle,
-} from "@/components/layout/banner-announcement-content";
+import { BannerAnnouncementBar } from "@/components/layout/banner-announcement-content";
 import { useUserStore } from "@/stores/use-user-store";
 
-const BANNER_AUTO_SLIDE_MS = 4000;
+const BANNER_AUTO_SLIDE_MS = 7000;
 const BANNER_DISMISS_STORAGE_PREFIX = "yingce.banner-announcements.dismissed";
 
 export function BannerAnnouncementsSlider() {
-    const { t } = useTranslation();
-    const navigate = useNavigate();
     const reducedMotion = useReducedMotion();
     const userId = useUserStore((state) => state.user?.id);
     const [currentIndex, setCurrentIndex] = useState(0);
     const [dismissed, setDismissed] = useState(false);
+    const [hovered, setHovered] = useState(false);
+    const [focused, setFocused] = useState(false);
+    const [pageHidden, setPageHidden] = useState(false);
 
     const { data } = useQuery({
         queryKey: ["active-banner-announcements"],
@@ -33,25 +27,20 @@ export function BannerAnnouncementsSlider() {
 
     const banners = data?.banners || [];
     const fingerprint = bannerFeedFingerprint(banners);
-    const hasLink = Boolean(banners[currentIndex % Math.max(banners.length, 1)]?.link);
+    useEffect(() => {
+        const updateVisibility = () => setPageHidden(document.hidden);
+        updateVisibility();
+        document.addEventListener("visibilitychange", updateVisibility);
+        return () => document.removeEventListener("visibilitychange", updateVisibility);
+    }, []);
 
     useEffect(() => {
-        if (banners.length <= 1) return;
-        const timer = window.setInterval(() => {
+        if (banners.length <= 1 || dismissed || hovered || focused || pageHidden || reducedMotion) return;
+        const timer = window.setTimeout(() => {
             setCurrentIndex((prev) => (prev + 1) % banners.length);
         }, BANNER_AUTO_SLIDE_MS);
-        return () => window.clearInterval(timer);
-    }, [banners.length]);
-
-    const handleClick = () => {
-        const current = banners[currentIndex % Math.max(banners.length, 1)];
-        if (!current?.link) return;
-        if (/^https?:\/\//i.test(current.link)) {
-            window.open(current.link, "_blank", "noopener,noreferrer");
-            return;
-        }
-        navigate(current.link);
-    };
+        return () => window.clearTimeout(timer);
+    }, [banners.length, currentIndex, dismissed, fingerprint, focused, hovered, pageHidden, reducedMotion]);
 
     // banners 数量变化时把下标收拢到有效范围，避免残留越界值。
     useEffect(() => {
@@ -68,52 +57,40 @@ export function BannerAnnouncementsSlider() {
     const handleDismiss = () => {
         rememberBannerDismissal(userId, fingerprint);
         setDismissed(true);
+        setHovered(false);
+        setFocused(false);
     };
 
     if (!banners.length || dismissed) return null;
     const currentBanner = banners[currentIndex % banners.length];
 
-    // 底色随每条通知的类型切换：加过渡让不同风格的条目轮播时平滑换色，与标题动画节奏一致。
     return (
         <div
-            className="relative flex min-h-10 w-full shrink-0 items-center justify-center px-4 py-2 text-white transition-colors duration-200 ease-out"
-            style={bannerAnnouncementBarStyle(currentBanner.noticeType)}
+            className="w-full shrink-0"
+            onMouseEnter={() => setHovered(true)}
+            onMouseLeave={() => setHovered(false)}
+            onFocus={() => setFocused(true)}
+            onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+            }}
         >
-            <button
-                type="button"
-                onClick={handleClick}
-                disabled={!hasLink}
-                className="group flex h-full w-full min-w-0 items-center justify-center px-8 transition-opacity enabled:hover:opacity-90 disabled:cursor-default"
-                title={hasLink ? t("account.layout.banner.viewDetails") : undefined}
-            >
-                <span className="flex min-w-0 items-center justify-center gap-2">
-                    {/* 标题内容区：通过外层弹性居中对齐，不用固定高度控制 */}
-                    <span className="relative flex min-w-0 items-center justify-center">
-                        <AnimatePresence mode="wait">
-                            <motion.span
-                                key={currentBanner.id}
-                                initial={reducedMotion ? { opacity: 0, y: 0 } : { opacity: 0, y: 10 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                exit={reducedMotion ? { opacity: 0, y: 0 } : { opacity: 0, y: -10 }}
-                                transition={{ duration: 0.2, ease: "easeOut" }}
-                                className="inline-flex items-center justify-center truncate font-semibold tracking-wide drop-shadow-sm"
-                            >
-                                <BannerAnnouncementTitle runs={currentBanner.titleRuns} fallbackText={currentBanner.title} />
-                            </motion.span>
-                        </AnimatePresence>
-                    </span>
-                    {hasLink ? <BannerAnnouncementLinkHint chevronClassName="size-3.5 opacity-80 transition-opacity duration-150 group-hover:opacity-100" /> : null}
-                </span>
-            </button>
-            <button
-                type="button"
-                onClick={handleDismiss}
-                aria-label={t("account.layout.banner.dismiss")}
-                title={t("common.close")}
-                className="absolute right-3 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-full text-white transition-colors hover:bg-white/20"
-            >
-                <X className="size-3.5" aria-hidden="true" />
-            </button>
+            <BannerAnnouncementBar
+                noticeType={currentBanner.noticeType}
+                title={currentBanner.title}
+                runs={currentBanner.titleRuns}
+                link={currentBanner.link}
+                animationKey={currentBanner.id}
+                onDismiss={handleDismiss}
+                rotation={
+                    banners.length > 1
+                        ? {
+                              index: (currentIndex % banners.length) + 1,
+                              total: banners.length,
+                              onNext: () => setCurrentIndex((current) => (current + 1) % banners.length),
+                          }
+                        : undefined
+                }
+            />
         </div>
     );
 }

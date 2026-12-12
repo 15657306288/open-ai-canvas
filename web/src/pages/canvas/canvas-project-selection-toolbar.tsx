@@ -21,7 +21,12 @@ type CanvasProjectSelectionToolbarProps = {
     onCreateFrame: () => void;
     onCreateReferenceGroup: () => void;
     onBatchConnect: () => void;
+    onGenerateSelection: () => void;
+    onDownloadSelection: () => void;
+    canGenerateSelection: boolean;
+    canDownloadSelection: boolean;
     onCompareImages?: () => void;
+    onCreateImageCollage?: () => void;
     onSendSelectionToAgent: () => void;
 };
 
@@ -37,7 +42,12 @@ export function CanvasProjectSelectionToolbar({
     onCreateFrame,
     onCreateReferenceGroup,
     onBatchConnect,
+    onGenerateSelection,
+    onDownloadSelection,
+    canGenerateSelection,
+    canDownloadSelection,
     onCompareImages,
+    onCreateImageCollage,
     onSendSelectionToAgent,
 }: CanvasProjectSelectionToolbarProps) {
     const { t } = useTranslation();
@@ -50,7 +60,10 @@ export function CanvasProjectSelectionToolbar({
         onCreateFrame,
         onCreateReferenceGroup,
         onBatchConnect,
+        onGenerateSelection,
+        onDownloadSelection,
         onCompareImages,
+        onCreateImageCollage,
         onSendSelectionToAgent,
     } as Partial<ToolbarHandlers> as ToolbarHandlers;
 
@@ -58,6 +71,8 @@ export function CanvasProjectSelectionToolbar({
         selectedCount: count,
         selectedNodeTypes: new Set(),
         selectedVideoCount,
+        canGenerateSelection,
+        canDownloadSelection,
         canvasTool: "move",
         workspaceMode: "professional",
         isProjectLinked: false,

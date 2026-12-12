@@ -1,4 +1,6 @@
 import type { AgentMediaSettings } from "@/services/api/agent";
+import { agentEditableMediaSettings } from "@/lib/canvas/agent-media-settings";
+import type { ModelRequirements } from "@/lib/model-selection";
 import { isCanvasNodeGenerating } from "@/lib/canvas/canvas-node-task-state";
 import type { CanvasNodeData } from "@/types/canvas";
 import { logicalModelIDForConfig, modelOptionName, resolveModelChannel, selectableModelsByCapability, type AiConfig } from "@/stores/use-config-store";
@@ -109,11 +111,39 @@ export function agentApprovalMatchesSettings(argumentsValue: unknown, settings: 
     const detail = { toolName: batch ? "generate_media_batch" : "generate_media", arguments: args };
     const approved = agentImageApproval(detail) || agentVideoApproval(detail);
     if (!approved) return false;
-    return (["logicalModelId", "channelId", "channelModelKey", "size", "quality", "durationSeconds", "videoGenerateAudio", "videoWatermark", "videoArkPrivateAssetUpload"] as const).every((key) => {
+    return (["logicalModelId", "channelId", "channelModelKey", "size", "imageResolution", "imageParameters", "quality", "durationSeconds", "videoGenerateAudio", "videoWatermark", "videoArkPrivateAssetUpload"] as const).every((key) => {
         const left = approved[key];
         const right = settings[key];
         return (left === undefined ? "" : left) === (right === undefined ? "" : right);
     });
+}
+
+// These helpers remain available for callers that prepare image approvals;
+// restoring their exports does not change the current canvas UI.
+export function agentImageApprovalRequirements(settings: AgentMediaSettings, imageCount: number): ModelRequirements {
+    return {
+        capability: "image",
+        input: { textCount: 1, imageCount, videoCount: 0, audioCount: 0, characterCount: 0 },
+        imageSize: settings.size,
+        options: { size: settings.size, ...(settings.imageResolution ? { imageResolution: settings.imageResolution } : {}), ...(settings.quality ? { quality: settings.quality } : {}), count: 1 },
+    };
+}
+
+export function agentImageApprovalSizeSelection(settings: AgentMediaSettings, size: string, quality?: string, imageResolution?: string): AgentMediaSettings {
+    return { ...agentEditableMediaSettings(settings), size, ...(quality !== undefined ? { quality } : {}), ...(imageResolution !== undefined ? { imageResolution } : {}), imageParameters: agentImageApprovalExtraParameters(settings.imageParameters) };
+}
+
+export function agentImageApprovalExtraParameters(raw?: string): string | undefined {
+    if (!raw) return undefined;
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return raw;
+        const extras = { ...parsed } as Record<string, unknown>;
+        for (const key of ["size", "imageResolution", "quality", "count", "transparentBackground"]) delete extras[key];
+        return Object.keys(extras).length ? JSON.stringify(extras) : undefined;
+    } catch {
+        return raw;
+    }
 }
 
 export function agentApprovalModelSelection(config: AiConfig, model: string): Pick<AgentMediaSettings, "logicalModelId" | "channelId" | "channelModelKey"> {

@@ -3,6 +3,7 @@
 // 胶囊是 contentEditable 内的 DOM 节点，序列化时还原成 @[kind:id] 令牌；这里只负责渲染。
 
 import {
+    X,
     Brush,
     Camera,
     Clapperboard,
@@ -32,6 +33,9 @@ import {
 } from "lucide-react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
+import { createPortal } from "react-dom";
+import { useEffect, useState } from "react";
+import { resolveVideoMediaUrl } from "@/services/file-storage";
 import { CanvasImagePreview } from "./canvas-image-preview";
 import { useTranslation } from "react-i18next";
 import { CanvasNodeType } from "@/types/canvas";
@@ -76,7 +80,8 @@ function syncInlineMentionPresentation(chip: HTMLElement, reference: CanvasResou
     else delete chip.dataset.assetKind;
     chip.setAttribute("aria-label", reference.title || reference.displayLabel || reference.label);
     const label = chip.querySelector(".canvas-resource-inline-label");
-    const displayLabel = reference.displayLabel || reference.title || reference.label;
+    // 节点名称由引用构建层写入 displayLabel（上游 #1111）；未提供时回到稳定编号，不拿 title 覆盖编号。
+    const displayLabel = reference.displayLabel || reference.label;
     if (label && label.textContent !== displayLabel) label.textContent = displayLabel;
     let kind = chip.querySelector<HTMLElement>(".canvas-resource-inline-kind");
     if (reference.assetKindLabel) {
@@ -136,21 +141,47 @@ export function skillMentionColor(reference: CanvasResourceReference) {
 export const MEDIA_PREVIEW_KINDS: ReadonlySet<CanvasResourceReference["kind"]> = new Set(["image", "video", "character"]);
 
 export function referencePreviewUrl(reference: CanvasResourceReference) {
-    return reference.previewUrl || (reference.kind === "video" ? reference.mediaUrl : "") || "";
+    return reference.previewUrl || (reference.kind === "video" ? reference.mediaUrl || reference.storageKey : "") || "";
 }
 
 export function InlineReferencePreview({ reference, onClose }: { reference: CanvasResourceReference; onClose: () => void }) {
     const { t } = useTranslation();
-    const url = referencePreviewUrl(reference);
-    return <CanvasImagePreview src={url} alt={reference.label} title={t("canvasB.mention.previewLabel", { label: reference.label })} onClose={onClose} />;
+    const [videoUrl, setVideoUrl] = useState("");
+    useEffect(() => {
+        if (reference.kind !== "video") return;
+        let cancelled = false;
+        setVideoUrl("");
+        void resolveVideoMediaUrl(reference.storageKey, reference.mediaUrl || "")
+            .then((url) => { if (!cancelled) setVideoUrl(url); })
+            .catch(() => { if (!cancelled) setVideoUrl(reference.mediaUrl || ""); });
+        return () => { cancelled = true; };
+    }, [reference.kind, reference.storageKey, reference.mediaUrl]);
+    const hasVideoSource = reference.kind === "video" && Boolean(reference.storageKey || reference.mediaUrl);
+    // 图片沿用统一的图片预览（Esc 关闭并还焦）；视频仍用内联播放器。
+    if (!hasVideoSource) return <CanvasImagePreview src={referencePreviewUrl(reference)} alt={reference.label} title={t("canvasB.mention.previewLabel", { label: reference.label })} onClose={onClose} />;
+    const url = videoUrl;
+    return createPortal(
+        <div className="fixed inset-0 z-[var(--z-dialog-popover)] grid place-items-center bg-black/80 p-6" role="dialog" aria-label={t("canvasB.mention.previewLabel", { label: reference.label })} onClick={onClose}>
+            <div className="relative max-h-[92vh] max-w-[92vw]" onClick={(event) => event.stopPropagation()}>
+                {url ? <video src={url} controls playsInline className="max-h-[88vh] max-w-[88vw] rounded-xl object-contain shadow-2xl" aria-label={reference.label} /> : <div className="rounded-xl bg-black/75 p-6 text-white">视频加载中或暂不可用</div>}
+                <button type="button" className="absolute -right-3 -top-3 rounded-full bg-black/75 p-2 text-white shadow-lg" onClick={onClose} aria-label="关闭预览">
+                    <X className="size-4" />
+                </button>
+            </div>
+        </div>,
+        document.body,
+    );
 }
 
 // 加载失败过的缩略图地址。重绘时直接显示图标，等解析出新地址再换回图片，避免反复请求坏地址。
-const failedPreviewUrls = new Set<string>();
+const failedPreviewUrls = new Map<string, number>();
 
 function usableInlineImageUrl(reference: CanvasResourceReference) {
     if (!["image", "video", "character"].includes(reference.kind) || !reference.previewUrl) return "";
-    return failedPreviewUrls.has(reference.previewUrl) ? "" : reference.previewUrl;
+    const failedAt = failedPreviewUrls.get(reference.previewUrl);
+    if (failedAt && Date.now() - failedAt < 30_000) return "";
+    if (failedAt) failedPreviewUrls.delete(reference.previewUrl);
+    return reference.previewUrl;
 }
 
 export function createInlinePreview(reference: CanvasResourceReference) {
@@ -160,17 +191,11 @@ export function createInlinePreview(reference: CanvasResourceReference) {
         media.className = `canvas-resource-inline-preview is-${reference.kind}`;
         media.setAttribute("src", imageUrl);
         media.setAttribute("alt", "");
-        // 签名地址过期或对象不可读时退回图标，并通知解析层换一个新地址。
-        media.addEventListener(
-            "error",
-            () => {
-                if (failedPreviewUrls.size >= 256) failedPreviewUrls.clear();
-                failedPreviewUrls.add(imageUrl);
-                if (media.isConnected) media.replaceWith(createInlinePreview(reference));
-                reportResourcePreviewFailure(imageUrl);
-            },
-            { once: true },
-        );
+        media.onerror = () => {
+            failedPreviewUrls.set(imageUrl, Date.now());
+            reportResourcePreviewFailure(imageUrl);
+            media.replaceWith(createInlinePreview({ ...reference, previewUrl: "" }));
+        };
         return media;
     }
     if (reference.kind === "video" && reference.mediaUrl) {

@@ -23,6 +23,7 @@ export function Minimap({ nodes, viewport, viewportSize, canvasContainerRef, onV
     const theme = canvasThemes[useActiveTheme()];
     const containerRef = useRef<HTMLDivElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
+    const nodeLayerRef = useRef<HTMLCanvasElement | null>(null);
     const liveViewportRef = useRef(viewport);
     const { t } = useTranslation();
     const [isDragging, setIsDragging] = useState(false);
@@ -65,12 +66,18 @@ export function Minimap({ nodes, viewport, viewportSize, canvasContainerRef, onV
     }, [toMinimap, viewport.k, viewport.x, viewport.y, viewportSize.height, viewportSize.width]);
     const updateViewportRect = useCallback((nextViewport: ViewportTransform) => {
         liveViewportRef.current = nextViewport;
-        drawMinimap(canvasRef.current, displayNodes, toMinimap, nextViewport, viewportSize, theme);
-    }, [displayNodes, theme, toMinimap, viewportSize]);
+        drawMinimapViewport(canvasRef.current, nodeLayerRef.current, toMinimap, nextViewport, viewportSize, theme);
+    }, [theme, toMinimap, viewportSize]);
 
     useEffect(() => {
-        drawMinimap(canvasRef.current, displayNodes, toMinimap, viewport, viewportSize, theme);
-    }, [displayNodes, theme, toMinimap, viewport, viewportSize]);
+        const layer = document.createElement("canvas");
+        layer.width = width;
+        layer.height = height;
+        drawMinimapNodes(layer, displayNodes, toMinimap, theme);
+        nodeLayerRef.current = layer;
+        updateViewportRect(liveViewportRef.current);
+        return () => { nodeLayerRef.current = null; };
+    }, [displayNodes, height, theme, toMinimap, updateViewportRect, width]);
     useEffect(() => updateViewportRect(viewport), [updateViewportRect, viewport]);
     useEffect(() => {
         const canvasContainer = canvasContainerRef?.current;
@@ -118,8 +125,7 @@ export function Minimap({ nodes, viewport, viewportSize, canvasContainerRef, onV
     );
 }
 
-function drawMinimap(canvas: HTMLCanvasElement | null, nodes: CanvasNodeData[], toMinimap: (x: number, y: number) => { x: number; y: number }, viewport: ViewportTransform, viewportSize: { width: number; height: number }, theme: (typeof canvasThemes)[keyof typeof canvasThemes]) {
-    if (!canvas) return;
+function drawMinimapNodes(canvas: HTMLCanvasElement, nodes: CanvasNodeData[], toMinimap: (x: number, y: number) => { x: number; y: number }, theme: (typeof canvasThemes)[keyof typeof canvasThemes]) {
     const context = canvas.getContext("2d");
     if (!context) return;
     context.clearRect(0, 0, canvas.width, canvas.height);
@@ -137,6 +143,14 @@ function drawMinimap(canvas: HTMLCanvasElement | null, nodes: CanvasNodeData[], 
         if (context.fillStyle !== "transparent") context.fillRect(pos.x, pos.y, rectWidth, rectHeight);
         if (frame) context.strokeRect(pos.x, pos.y, rectWidth, rectHeight);
     }
+}
+
+function drawMinimapViewport(canvas: HTMLCanvasElement | null, nodeLayer: HTMLCanvasElement | null, toMinimap: (x: number, y: number) => { x: number; y: number }, viewport: ViewportTransform, viewportSize: { width: number; height: number }, theme: (typeof canvasThemes)[keyof typeof canvasThemes]) {
+    if (!canvas) return;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    if (nodeLayer) context.drawImage(nodeLayer, 0, 0);
     const vx = -viewport.x / viewport.k;
     const vy = -viewport.y / viewport.k;
     const p1 = toMinimap(vx, vy);

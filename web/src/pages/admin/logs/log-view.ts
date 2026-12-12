@@ -1,9 +1,9 @@
 import type { ApiCallLog } from "@/services/api/auth";
 
-export type LogView = "troubleshoot" | "billing" | "all";
+export type LogView = "troubleshoot" | "billing" | "content" | "all";
 
 export function normalizeLogView(value: string | null): LogView {
-    return value === "billing" || value === "all" ? value : "troubleshoot";
+    return value === "billing" || value === "content" || value === "all" ? value : "troubleshoot";
 }
 
 const capabilityLabels: Record<string, string> = { text: "文本", image: "图片", video: "视频", audio: "音频" };
@@ -28,9 +28,21 @@ export function requestKindText(value: ApiCallLog["requestKind"]) {
     return requestKindLabels[value] || "上游请求";
 }
 
-export function logStatus(log: Pick<ApiCallLog, "status" | "providerStatus">) {
+// 后台请求日志的媒体接口支持缩略图档位；外链不能追加参数，原样返回。
+export function adminLogMediaThumbnailUrl(url: string) {
+    if (!url.startsWith("/api/admin/api-logs/")) return url;
+    return `${url}${url.includes("?") ? "&" : "?"}variant=thumbnail`;
+}
+
+export function logStatus(log: Pick<ApiCallLog, "status" | "providerStatus" | "taskStatus">) {
+    // A successful business task can contain failed route attempts. Show the
+    // request's own failure before applying the parent task's final status.
+    if (log.status === "failed") return { label: "失败", tone: "error" as const };
+    if (log.taskStatus === "succeeded") return { label: "成功", tone: "success" as const };
+    if (log.taskStatus === "failed" || log.taskStatus === "cancelled") return { label: "失败", tone: "error" as const };
+    if (log.taskStatus === "queued" || log.taskStatus === "running") return { label: "处理中", tone: "warning" as const };
     const providerStatus = log.providerStatus?.toLowerCase();
-    if (log.status === "failed" || ["failed", "cancelled", "canceled", "expired"].includes(providerStatus || "")) return { label: "失败", tone: "error" as const };
+    if (["failed", "cancelled", "canceled", "expired"].includes(providerStatus || "")) return { label: "失败", tone: "error" as const };
     if (["queued", "pending", "processing", "running", "in_progress"].includes(providerStatus || "")) return { label: "处理中", tone: "warning" as const };
     return { label: "成功", tone: "success" as const };
 }

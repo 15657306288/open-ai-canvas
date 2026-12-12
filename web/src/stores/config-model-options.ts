@@ -68,6 +68,7 @@ export function modelOptionsFromChannels(channels: ModelChannel[]) {
             channel.models
                 .map(normalizeRawModelName)
                 .filter(Boolean)
+                .filter((model) => !channel.modelCosts?.some((item) => item.model === model && (item.managedNodeOnly || item.protocol?.startsWith("bria-"))))
                 .filter((model) => channel.scope !== "system" || hasSystemModelPrice(channel, model))
                 .map((model) => encodeChannelModel(channel.id, model)),
         ),

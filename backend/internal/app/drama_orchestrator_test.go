@@ -11,6 +11,7 @@ import (
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/production"
 	"yingce/backend/internal/protocol"
 )
@@ -101,6 +102,7 @@ func (f *fakeDramaBackend) submit(userID string, req CreateTaskRequest, timeline
 func newDramaTestService(t *testing.T) (*Service, *fakeDramaBackend) {
 	t.Helper()
 	svc, db := newTimelineTaskTestService(t)
+	svc.coordinator = platform.NewCoordinatorWithRedis(nil, t.Name())
 	fake := &fakeDramaBackend{t: t, db: db, byKind: map[string]int{}}
 	svc.dramaTaskHook = fake.submit
 	svc.dramaTailFrameHook = func(userID, resourceID string, _ int64) (string, error) {
@@ -190,6 +192,40 @@ func createTestDramaWithMedia(t *testing.T, svc *Service, review string, media s
 		t.Fatalf("create drama: %v", err)
 	}
 	return summary
+}
+
+func TestDramaScriptAutoRetry(t *testing.T) {
+	svc, fake := newDramaTestService(t)
+	projectID := createTestDrama(t, svc, DramaReviewAuto).Project.ID
+	runDramaTicks(t, svc, projectID, 4)
+	episodes, err := svc.repo.DramaEpisodes(projectID)
+	if err != nil || len(episodes) == 0 {
+		t.Fatalf("episodes: %v %v", episodes, err)
+	}
+	if err := fake.db.Model(&model.DramaEpisode{}).Where("id = ?", episodes[0].ID).Updates(map[string]any{"stage": model.DramaEpisodeScript, "error": "524"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	episode, err := svc.repo.DramaEpisode(projectID, episodes[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := svc.repo.ProjectForUser("usr-drama", projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled := false
+	run := &dramaRun{s: svc, project: project, settings: DramaSettings{AutoRetryScript: &disabled}.normalized(), active: map[string]bool{}}
+	if err := run.advanceEpisode(episode, episode.Stage); err != nil || len(run.newJobs) != 0 {
+		t.Fatalf("disabled retry: %v %+v", err, run.newJobs)
+	}
+	enabled := true
+	run.settings.AutoRetryScript = &enabled
+	if err := run.advanceEpisode(episode, episode.Stage); err != nil || len(run.newJobs) != 1 || run.newJobs[0].Kind != model.DramaJobScript {
+		t.Fatalf("retry script: %v %+v", err, run.newJobs)
+	}
+	if !*parseDramaSettings("{}").AutoRetryScript || *parseDramaSettings(`{"autoRetryScript":false}`).AutoRetryScript {
+		t.Fatal("auto retry default or saved preference")
+	}
 }
 
 func TestDramaChapterGroupingCreatesEpisodesWithoutPlanning(t *testing.T) {

@@ -13,6 +13,16 @@ import (
 )
 
 const creditPolicySettingKey = "credit_policy"
+const dailyCreditMicrocredits int64 = 200_000
+
+var beijingTime = time.FixedZone("Asia/Shanghai", 8*60*60)
+
+func (s *Service) creditNow() time.Time {
+	if s.creditClock != nil {
+		return s.creditClock()
+	}
+	return time.Now()
+}
 
 type CreditPolicy struct {
 	SignupBonusMicrocredits  int64            `json:"signupBonusMicrocredits"`
@@ -22,13 +32,16 @@ type CreditPolicy struct {
 }
 
 type PublicCreditPolicy struct {
-	SignupBonusMicrocredits  int64 `json:"signupBonusMicrocredits"`
-	CheckinBonusMicrocredits int64 `json:"checkinBonusMicrocredits"`
-	CheckedInToday           bool  `json:"checkedInToday"`
+	SignupBonusMicrocredits  int64      `json:"signupBonusMicrocredits"`
+	CheckinBonusMicrocredits int64      `json:"checkinBonusMicrocredits"`
+	CheckedInToday           bool       `json:"checkedInToday"`
+	PendingMicrocredits      int64      `json:"pendingMicrocredits"`
+	OldestExpiresAt          *time.Time `json:"oldestExpiresAt"`
+	NextRefreshAt            time.Time  `json:"nextRefreshAt"`
 }
 
 func defaultCreditPolicy() CreditPolicy {
-	return CreditPolicy{SignupBonusMicrocredits: 0, CheckinBonusMicrocredits: 0, DefaultMultiplierBPS: 10_000, ModelMultiplierBPS: map[string]int64{}}
+	return CreditPolicy{CheckinBonusMicrocredits: dailyCreditMicrocredits, DefaultMultiplierBPS: 10_000, ModelMultiplierBPS: map[string]int64{}}
 }
 
 func validateCreditPolicy(policy CreditPolicy) error {
@@ -49,8 +62,29 @@ func validateCreditPolicy(policy CreditPolicy) error {
 	return nil
 }
 
-// 积分策略直接读取数据库，避免关闭赠送后其他实例继续沿用旧额度。
+const creditPolicyCacheTTL = 5 * time.Minute
+
 func (s *Service) creditPolicy() (CreditPolicy, error) {
+	s.creditPolicyMu.RLock()
+	if s.creditPolicyCache != nil && time.Since(s.creditPolicyAt) < creditPolicyCacheTTL {
+		policy := *s.creditPolicyCache
+		s.creditPolicyMu.RUnlock()
+		return policy, nil
+	}
+	s.creditPolicyMu.RUnlock()
+	policy, err := s.readCreditPolicy()
+	if err != nil {
+		return CreditPolicy{}, err
+	}
+	s.creditPolicyMu.Lock()
+	s.creditPolicyCache = &policy
+	s.creditPolicyAt = time.Now()
+	s.creditPolicyMu.Unlock()
+	return policy, nil
+}
+
+// readCreditPolicy bypasses the local display cache for billing decisions.
+func (s *Service) readCreditPolicy() (CreditPolicy, error) {
 	setting, err := s.repo.SystemSetting(creditPolicySettingKey)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return defaultCreditPolicy(), nil
@@ -65,6 +99,10 @@ func (s *Service) creditPolicy() (CreditPolicy, error) {
 	if policy.ModelMultiplierBPS == nil {
 		policy.ModelMultiplierBPS = map[string]int64{}
 	}
+	// Historical settings may still contain a signup reward. Keep the setting
+	// and past ledger intact while making the effective policy permanently zero.
+	policy.SignupBonusMicrocredits = 0
+	policy.CheckinBonusMicrocredits = dailyCreditMicrocredits
 	if err := validateCreditPolicy(policy); err != nil {
 		return CreditPolicy{}, err
 	}
@@ -75,16 +113,20 @@ func (s *Service) AdminCreditPolicy(actor *model.User) (CreditPolicy, error) {
 	if err := s.RequireAdmin(actor); err != nil {
 		return CreditPolicy{}, err
 	}
-	return s.creditPolicy()
+	return s.readCreditPolicy()
 }
 
 func (s *Service) UpdateCreditPolicy(actor *model.User, policy CreditPolicy) (CreditPolicy, error) {
 	if err := s.RequireAdmin(actor); err != nil {
 		return CreditPolicy{}, err
 	}
+	if policy.SignupBonusMicrocredits != 0 {
+		return CreditPolicy{}, BadAuthRequest("新用户初始积分固定为 0")
+	}
 	if policy.ModelMultiplierBPS == nil {
 		policy.ModelMultiplierBPS = map[string]int64{}
 	}
+	policy.CheckinBonusMicrocredits = dailyCreditMicrocredits
 	if err := validateCreditPolicy(policy); err != nil {
 		return CreditPolicy{}, err
 	}
@@ -102,23 +144,22 @@ func (s *Service) UpdateCreditPolicy(actor *model.User, policy CreditPolicy) (Cr
 	if err := s.repo.SaveSystemSetting(&setting); err != nil {
 		return CreditPolicy{}, err
 	}
+	s.creditPolicyMu.Lock()
+	s.creditPolicyCache = nil
+	s.creditPolicyMu.Unlock()
 	if err := s.appendAdminAudit(actor, "credit_policy.update", "system_setting", creditPolicySettingKey, "更新积分策略", policy); err != nil {
 		return CreditPolicy{}, err
 	}
 	return policy, nil
 }
 
-func (s *Service) ensureSignupBonus(userID string) error {
-	enabled, err := s.FeatureEnabled(FeatureCredits)
-	if err != nil || !enabled {
-		return err
+func dailyCreditDays(now, migratedAt, registeredAt time.Time) ([]string, time.Time) {
+	today := now.In(beijingTime)
+	next := time.Date(today.Year(), today.Month(), today.Day()+1, 0, 0, 0, 0, beijingTime)
+	if now.Before(migratedAt) || (!registeredAt.IsZero() && now.Before(registeredAt)) {
+		return []string{}, next
 	}
-	policy, err := s.creditPolicy()
-	if err != nil || policy.SignupBonusMicrocredits == 0 {
-		return err
-	}
-	_, _, err = s.repo.GrantCreditsOnce(userID, model.CreditLedgerSignupBonus, policy.SignupBonusMicrocredits, "signup:"+userID, "新用户默认积分")
-	return err
+	return []string{today.Format("2006-01-02")}, next
 }
 
 func (s *Service) CheckinCredits(user *model.User) (*model.CreditAccount, bool, error) {
@@ -128,25 +169,50 @@ func (s *Service) CheckinCredits(user *model.User) (*model.CreditAccount, bool, 
 	if err := s.RequireFeature(FeatureCredits); err != nil {
 		return nil, false, err
 	}
-	policy, err := s.creditPolicy()
+	migratedAt, err := s.repo.DailyCreditStartsAt()
 	if err != nil {
 		return nil, false, err
 	}
-	if policy.CheckinBonusMicrocredits == 0 {
-		return nil, false, BadAuthRequest("当前未开启签到奖励")
+	days, _ := dailyCreditDays(s.creditNow(), migratedAt, user.CreatedAt)
+	if len(days) == 0 {
+		return nil, false, BadAuthRequest("每日赠加油尚未开始")
 	}
-	day := time.Now().UTC().Format("2006-01-02")
-	return s.repo.GrantCreditsOnce(user.ID, model.CreditLedgerCheckinBonus, policy.CheckinBonusMicrocredits, "checkin:"+user.ID+":"+day, "每日签到奖励")
+	account, granted, err := s.repo.ClaimDailyCredits(user.ID, days, dailyCreditMicrocredits)
+	return account, granted > 0, err
 }
 
-func (s *Service) publicCreditPolicy(userID string) (PublicCreditPolicy, error) {
+func (s *Service) publicCreditPolicy(user *model.User) (PublicCreditPolicy, error) {
 	policy, err := s.creditPolicy()
 	if err != nil {
 		return PublicCreditPolicy{}, err
 	}
-	reference := "checkin:" + userID + ":" + time.Now().UTC().Format("2006-01-02")
-	checked, err := s.repo.CreditLedgerReferenceExists(reference)
-	return PublicCreditPolicy{SignupBonusMicrocredits: policy.SignupBonusMicrocredits, CheckinBonusMicrocredits: policy.CheckinBonusMicrocredits, CheckedInToday: checked}, err
+	migratedAt, err := s.repo.DailyCreditStartsAt()
+	if err != nil {
+		return PublicCreditPolicy{}, err
+	}
+	days, next := dailyCreditDays(s.creditNow(), migratedAt, user.CreatedAt)
+	pending, err := s.repo.UnclaimedDailyCreditDays(user.ID, days)
+	if err != nil {
+		return PublicCreditPolicy{}, err
+	}
+	var oldestExpiresAt *time.Time
+	if len(pending) > 0 {
+		oldest, parseErr := time.ParseInLocation("2006-01-02", pending[0], beijingTime)
+		if parseErr != nil {
+			return PublicCreditPolicy{}, parseErr
+		}
+		expires := oldest.AddDate(0, 0, 1)
+		oldestExpiresAt = &expires
+	}
+	checked := len(days) > 0 && (len(pending) == 0 || pending[len(pending)-1] != days[len(days)-1])
+	todayAmount := dailyCreditMicrocredits
+	if len(days) == 0 {
+		todayAmount = 0
+	}
+	return PublicCreditPolicy{SignupBonusMicrocredits: policy.SignupBonusMicrocredits,
+		CheckinBonusMicrocredits: todayAmount, CheckedInToday: checked,
+		PendingMicrocredits: int64(len(pending)) * dailyCreditMicrocredits,
+		OldestExpiresAt:     oldestExpiresAt, NextRefreshAt: next}, nil
 }
 
 // 单价、数量和倍率全程使用整数并向上取整，避免浮点误差造成少扣积分。

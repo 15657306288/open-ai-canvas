@@ -189,8 +189,16 @@ export function composeDramaStyleId(formId: DramaStyleFormId, themeId: DramaStyl
 
 export const DEFAULT_DRAMA_STYLE_ID = composeDramaStyleId("realistic", "urban");
 
-export function formatDramaStylePrompt({ medium, look }: Pick<DramaStyle["detail"], "medium" | "look">): string {
-    return `表现形式：${medium}。色彩光影：${look}`;
+export function formatDramaStylePrompt({ medium, world, look, wardrobe, forbid }: DramaStyle["detail"], name?: string): string {
+    return [
+        `选定风格：${name || "自由组合"}`,
+        `表现形式：${medium}`,
+        `色彩光影：${look}`,
+        `世界与环境方向：${world}`,
+        `服饰与道具方向：${wardrobe}`,
+        `避免的视觉偏差：${forbid}`,
+        "执行规则：将以上视觉风格贯穿策划、角色与场景设定、分镜、生图和视频；不因切换生成步骤回退为默认写实。世界与服化道用于补全未明确的设计，具体地点、人物身份、年龄、情节和已确认造型以原文及剧本为准，不把示例元素强塞进每个镜头，不改变角色外貌与场景连续性",
+    ].join("。");
 }
 
 const composedStyles = new Map<string, DramaStyle & { composition: DramaStyleComposition }>();
@@ -207,7 +215,7 @@ for (const form of DRAMA_STYLE_FORMS) {
             palette: theme.palette,
             detail,
             composition: { formId: form.id, themeId: theme.id },
-            prompt: formatDramaStylePrompt(detail),
+            prompt: formatDramaStylePrompt(detail, `${form.name} · ${theme.name}`),
         });
     }
 }

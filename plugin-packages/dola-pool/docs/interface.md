@@ -3,7 +3,7 @@
 ## 协议身份
 
 - 插件 ID / Provider ID：`dola-pool`
-- 默认 Base URL：`https://dolasd.xyz`
+- 默认 Base URL：`https://dolasd-xyz.relay.example.invalid`
 - 鉴权：`Authorization: Bearer <API key>`
 - 创建：`POST /v1/videos/generations`
 - 查询：`GET /v1/videos/{task_id}`
@@ -40,7 +40,7 @@ Dola-pool 的任务按 API Key 隔离；创建与查询必须使用同一把 Key
   "id": "dola-pool",
   "name": "Dola-pool Seedance Video",
   "version": "1.0.0",
-  "author": "Dola-pool / 影策",
+  "author": "Dola-pool / MeiyeAI",
   "description": "Dola-pool Seedance 视频生成任务协议。",
   "permissions": [
     "generation.run",
@@ -71,7 +71,7 @@ Dola-pool 的任务按 API Key 隔离；创建与查询必须使用同一把 Key
           "creation",
           "agent"
         ],
-        "baseUrl": "https://dolasd.xyz",
+        "baseUrl": "https://dolasd-xyz.relay.example.invalid",
         "requiresPublicMediaUrls": true,
         "auth": {
           "type": "bearer",

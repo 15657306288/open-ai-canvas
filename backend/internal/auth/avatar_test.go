@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -35,14 +36,18 @@ func avatarTestService(t *testing.T) (*Service, *gorm.DB, *model.User) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.User{}, &model.UserAvatar{}, &model.UserIdentity{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.UserAvatar{}, &model.UserIdentity{}, &model.ProfileModerationRecord{}); err != nil {
 		t.Fatal(err)
 	}
 	user := &model.User{ID: "avatar-user", Username: "avatar-user", DisplayName: "Before", Role: model.UserRoleUser, Status: model.UserStatusActive, PasswordHash: "preserved-hash"}
 	if err := db.Create(user).Error; err != nil {
 		t.Fatal(err)
 	}
-	return New(repository.New(db), nil, nil), db, user
+	svc := New(repository.New(db), nil, nil)
+	svc.SetProfileAvatarModerator(func(context.Context, []byte) (ProfileAvatarDecision, error) {
+		return ProfileAvatarDecision{Action: "pass"}, nil
+	})
+	return svc, db, user
 }
 
 func avatarFileHeader(t *testing.T, data []byte) *multipart.FileHeader {
@@ -168,6 +173,38 @@ func TestProfileAvatarRequiresActiveAuthenticatedOwner(t *testing.T) {
 	_, err = s.repo.UpdateUserAvatar(actor.ID, []byte("cannot-write"), "version", "", actor.UpdatedAt)
 	if !errors.Is(err, repository.ErrProfileAvatarUserUnavailable) {
 		t.Fatalf("repository permitted disabled user write: %v", err)
+	}
+}
+
+func TestProfileAvatarUsesWhiteImageWhenModerationBlocks(t *testing.T) {
+	s, _, actor := avatarTestService(t)
+	s.SetProfileAvatarModerator(func(context.Context, []byte) (ProfileAvatarDecision, error) {
+		return ProfileAvatarDecision{Action: "block"}, nil
+	})
+	red := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 8; x++ {
+			red.Set(x, y, color.RGBA{R: 200, G: 10, B: 30, A: 255})
+		}
+	}
+	result, err := s.UpdateProfileAvatar(actor, avatarFileHeader(t, avatarPNG(t, red)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := s.ProfileAvatarContent(actor, actor.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, g, b, a := decoded.At(0, 0).RGBA()
+	if r != 0xffff || g != 0xffff || b != 0xffff || a != 0xffff {
+		t.Fatalf("blocked image was not replaced with white: %#v", decoded.At(0, 0))
+	}
+	if result.AvatarVersion == "" {
+		t.Fatal("white replacement was not persisted as the selected avatar")
 	}
 }
 
@@ -306,6 +343,28 @@ func TestProfileAvatarTransactionRollsBackBlobFailures(t *testing.T) {
 				t.Fatalf("avatar blob was not retained after rollback: %v", err)
 			}
 		})
+	}
+}
+
+func TestProfileAvatarModerationAuditFailureRollsBackSelection(t *testing.T) {
+	s, db, actor := avatarTestService(t)
+	if _, err := s.SelectDefaultProfileAvatar(actor, "cat"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE TRIGGER fail_moderation_insert BEFORE INSERT ON profile_moderation_records BEGIN SELECT RAISE(ABORT, 'audit write failed'); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.UpdateProfileAvatar(actor, avatarFileHeader(t, avatarPNG(t, image.NewRGBA(image.Rect(0, 0, 4, 4)))))
+	if err == nil {
+		t.Fatal("audit persistence failure was swallowed")
+	}
+	fresh, err := s.repo.User(actor.ID)
+	if err != nil || fresh.AvatarMode != "default" || fresh.AvatarPreset != "cat" || fresh.AvatarVersion != "" {
+		t.Fatalf("audit failure changed avatar selection: %+v, %v", fresh, err)
+	}
+	var blobs int64
+	if err := db.Model(&model.UserAvatar{}).Count(&blobs).Error; err != nil || blobs != 0 {
+		t.Fatalf("audit failure committed avatar blob: %d, %v", blobs, err)
 	}
 }
 

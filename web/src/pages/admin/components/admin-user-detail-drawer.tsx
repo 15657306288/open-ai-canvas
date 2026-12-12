@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
 
 import { formatCredits } from "@/constant/credits";
 import { IconButton } from "@/pages/admin/ui/controls";
+import { UserAvatar } from "@/components/layout/user-avatar";
 import { AdminDataTable, AdminEmpty, AdminStatusBadge, AdminTableEmpty, PaginationBar, type AdminStatusTone } from "./admin-ui";
 import { AdminUserStoragePanel } from "./admin-user-storage-panel";
 import { clearAdminUserAgentHistory, getAdminUserDetail, listAdminUserAuditEvents, listAdminUserLedger, listAdminUserTasks, type AdminAuditEvent, type AdminUserDetail, type AdminUserTask } from "@/services/api/auth";
@@ -140,6 +141,7 @@ export function AdminUserDetailDrawer({ userId, onClose, previousUserId, nextUse
                                         <AdminRecordFacts
                                             title="账号资料"
                                             entries={[
+                                                ["头像与昵称", <span className="inline-flex items-center gap-2"><UserAvatar user={detail.user} className="size-8 rounded-full" />{detail.user.displayName || detail.user.username}</span>],
                                                 ["用户名", `@${detail.user.username}`],
                                                 ["邮箱", detail.user.email || "未填写"],
                                                 ["角色", <AdminFieldTag>{detail.user.role === "admin" ? "管理员" : "普通用户"}</AdminFieldTag>],

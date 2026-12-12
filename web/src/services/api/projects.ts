@@ -8,6 +8,7 @@ export type Project = {
     name: string;
     type: string;
     aspectRatio: string;
+    videoResolution?: string;
     sourceType: string;
     description: string;
     coverResourceId?: string;
@@ -442,13 +443,24 @@ function normalizeProjectDetail(detail: ProjectDetail): ProjectDetail {
     };
 }
 
-export function createProject(input: { name: string; type: string; aspectRatio: string; sourceType: string; description?: string; stylePresetId?: string; styleProfileJson?: string; defaultImageModel?: string; defaultVideoModel?: string }) {
+export function createProject(input: {
+    name: string;
+    type: string;
+    aspectRatio: string;
+    videoResolution?: string;
+    sourceType: string;
+    description?: string;
+    stylePresetId?: string;
+    styleProfileJson?: string;
+    defaultImageModel?: string;
+    defaultVideoModel?: string;
+}) {
     return http.post<{ project: Project }>("/projects", input);
 }
 
 export function updateProject(
     projectId: string,
-    input: Partial<Pick<Project, "name" | "type" | "aspectRatio" | "sourceType" | "description" | "coverResourceId" | "stylePresetId" | "styleProfileJson" | "defaultImageModel" | "defaultVideoModel" | "status">>,
+    input: Partial<Pick<Project, "name" | "type" | "aspectRatio" | "videoResolution" | "sourceType" | "description" | "coverResourceId" | "stylePresetId" | "styleProfileJson" | "defaultImageModel" | "defaultVideoModel" | "status">>,
 ) {
     return http.patch<{ project: Project }>(`/projects/${encodeURIComponent(projectId)}`, input);
 }

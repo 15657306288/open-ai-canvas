@@ -1,33 +1,59 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
 import { ConfigProvider } from "antd";
 
 import { AppWorkspaceShell } from "@/components/layout/app-top-nav";
 import { useAgentPanelDock } from "@/components/canvas/use-agent-panel-dock";
+import { useAgentLauncherPosition } from "@/components/canvas/use-agent-launcher-position";
 import { cn } from "@/lib/utils";
 import { isSpatialWorkbenchPath, workspacePagePath } from "@/lib/workspace-routes";
 import { getWorkspaceAntThemeConfig } from "@/lib/app-theme";
 import { workspaceAgentPage } from "@/lib/agent-page-context";
 import { useGlobalAgentStore } from "@/stores/use-global-agent-store";
 import { useUserStore } from "@/stores/use-user-store";
+import { YoruWidget } from "@/components/layout/yoru-widget";
+import { modeFromPath, useWorkspaceModeStore } from "@/stores/use-workspace-mode-store";
 import { TeamInvitationCenter } from "@/components/layout/team-invitation-center";
 import { TeamSpaceDirectoryHost } from "@/components/layout/team-space-directory";
 import { AgentPageActivity } from "@/components/layout/agent-page-activity";
 import { getFeatureAvailability } from "@/services/api/auth";
 import "@/styles/workspace-product.css";
 import "@/styles/workspace-menus.css";
+import "@/styles/ecommerce-control-shapes.css";
 
 const workspaceTheme = getWorkspaceAntThemeConfig();
 // 平台唯一的 Agent 面板按需加载，不拖慢首屏；画布编辑器只发布画布上下文，不再自己渲染面板。
 const GlobalAgentPanel = lazy(() => import("@/components/canvas/canvas-cloud-agent-panel").then((module) => ({ default: module.CanvasCloudAgentPanel })));
+const LoginDialogHost = lazy(() => import("@/pages/auth/login-dialog").then((module) => ({ default: module.LoginDialogHost })));
+
+function CanvasAgentLoadingLauncher() {
+    const openAgent = useGlobalAgentStore((state) => state.openAgent);
+    const { position, handlers } = useAgentLauncherPosition(openAgent, 58, 78, true, 0, 80);
+    return (
+        <div className="canvas-agent-orb-launcher" style={position} data-canvas-no-zoom data-agent-loading-launcher>
+            <button type="button" className="canvas-agent-orb-launcher__trigger" aria-label="画布助手加载中，点击后自动打开" aria-busy="true" title="画布助手加载中，点击后自动打开" {...handlers}>
+                <span className="yoru-orb" aria-hidden="true">
+                    <span className="yoru-orb-ring" />
+                    <span className="yoru-orb-core" />
+                    <span className="yoru-orb-glint" />
+                </span>
+                <span className="canvas-agent-orb-launcher__label">正在加载助手</span>
+            </button>
+        </div>
+    );
+}
 
 export default function UserLayout({ children }: { children: ReactNode }) {
     const { pathname, search, state: routeState } = useLocation();
     const adminWorkspace = pathname === "/admin" || pathname.startsWith("/admin/");
     const teamWorkspace = pathname.startsWith("/teams/");
+    const marketingWorkspace = pathname === "/marketing/studio" || pathname === "/marketing" || pathname === "/marketing/";
     const spatialWorkbench = isSpatialWorkbenchPath(pathname);
     const canvasEditor = /^\/canvas\/[^/]+(?:\/|$)/.test(workspacePagePath(pathname));
-    const productWorkspace = !adminWorkspace && !canvasEditor;
+    const shopCanvasEditor = /^\/shop\/canvas\/[^/]+(?:\/|$)/.test(workspacePagePath(pathname));
+    const storedMode = useWorkspaceModeStore((state) => state.mode);
+    const ecommerceMode = !adminWorkspace && (modeFromPath(pathname) || storedMode) === "ecommerce";
+    const productWorkspace = !adminWorkspace && !canvasEditor && !shopCanvasEditor;
     const userId = useUserStore((state) => state.user?.id);
     const admin = useUserStore((state) => state.user?.role === "admin");
     const features = useUserStore((state) => state.features);
@@ -93,10 +119,28 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         };
     }, [adminWorkspace, spatialWorkbench, productWorkspace]);
 
+    // 后台和隐藏助手的电商页不提前下载面板。已打开的助手继续保留，画布编辑器或明确请求时立即挂载。
+    const agentRequested = useGlobalAgentStore((state) => state.open || Boolean(state.prefillRequest));
+    const [agentMountAllowed, setAgentMountAllowed] = useState(false);
+    const agentMountNow = canvasEditor || agentRequested;
+    useEffect(() => {
+        if (!userId || agentMountAllowed) return;
+        if (agentMountNow) {
+            setAgentMountAllowed(true);
+            return;
+        }
+        if (adminWorkspace || ecommerceMode) return;
+        if (typeof window.requestIdleCallback === "function") {
+            const handle = window.requestIdleCallback(() => setAgentMountAllowed(true), { timeout: 4000 });
+            return () => window.cancelIdleCallback(handle);
+        }
+        const timer = window.setTimeout(() => setAgentMountAllowed(true), 1500);
+        return () => window.clearTimeout(timer);
+    }, [userId, agentMountAllowed, agentMountNow, adminWorkspace, ecommerceMode]);
     // 所有登录页面共用同一个面板实例：跨路由不卸载，对话、运行和事件流都不中断。
     const globalAgent =
-        userId && !teamWorkspace ? (
-            <Suspense fallback={null}>
+        userId && !teamWorkspace && (agentMountAllowed || agentMountNow) ? (
+            <Suspense fallback={canvasEditor ? <CanvasAgentLoadingLauncher /> : null}>
                 <GlobalAgentPanel key={userId} />
             </Suspense>
         ) : null;
@@ -119,7 +163,14 @@ export default function UserLayout({ children }: { children: ReactNode }) {
                     <AppWorkspaceShell>{children}</AppWorkspaceShell>
                 </div>
             )}
-            {globalAgent}
+            {!ecommerceMode ? <YoruWidget /> : null}
+            {!userId ? (
+                <Suspense fallback={null}>
+                    <LoginDialogHost />
+                </Suspense>
+            ) : null}
+            {/* 普通画布可从电商工作台或分享链接进入，不能让上次的工作台模式隐藏画布助手。 */}
+            <div hidden={ecommerceMode && !canvasEditor}>{globalAgent}</div>
             {userId ? <AgentPageActivity /> : null}
             {!adminWorkspace && userId && teamsEnabled ? (
                 <>

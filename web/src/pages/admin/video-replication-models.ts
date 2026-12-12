@@ -2,7 +2,7 @@ import type { ModelCatalogResponse, PublicChannelModel } from "@/services/api/lo
 import type { VideoReplicationVoiceOption } from "@/services/api/video-replication";
 import { encodeChannelModel } from "@/stores/config-model-options";
 
-/** 电商视频 Agent 后台的模型选项与推荐：只按目录里声明的能力与近 24 小时可用率排序，不按模型名称猜测。 */
+/** 爆款复刻后台的模型选项与推荐：只按目录里声明的能力与近 24 小时可用率排序，不按模型名称猜测。 */
 export type ReplicationModelOption = { value: string; label: string; disabled?: boolean; score: number; reason: string };
 export type ReplicationTextModelOption = ReplicationModelOption & { pickerValue: string };
 
@@ -21,7 +21,7 @@ function availability(model: PublicChannelModel) {
     return typeof rate === "number" ? rate : 0.8;
 }
 
-/** 视频理解：能读图或读视频即可，不限制 Gemini 协议。声明支持视频的走完整视频，其它多模态模型走抽帧画面。 */
+/** 视频理解：必须能读图；能读视频的优先，其次可读图片多、上下文长、近期可用率高。 */
 export function visionModelOptions(catalog: ModelCatalogResponse): ReplicationTextModelOption[] {
     return channelModels(catalog)
         .filter(({ model }) => model.capability === "text")
@@ -31,9 +31,8 @@ export function visionModelOptions(catalog: ModelCatalogResponse): ReplicationTe
             const videos = Number(refs.maxVideos) || 0;
             const context = Number(model.capabilityConfig?.text?.contextWindowTokens) || 0;
             const score = (videos > 0 ? 1000 : 0) + Math.min(images, 20) * 20 + context / 20000 + availability(model) * 100;
-            const reason = [videos > 0 ? "完整视频理解" : "", images ? `抽帧图片 ≤${images} 张` : "", context ? `上下文 ${Math.round(context / 1000)}k` : ""].filter(Boolean).join(" · ");
-            const multimodal = images > 0 || videos > 0;
-            return { value: `channel:${model.id}`, pickerValue: encodeChannelModel(channelId, model.modelKey), label: `${label(model, channel)} · ${reason || "未配置多模态输入"}`, disabled: !multimodal, score, reason: reason || "未配置多模态输入" };
+            const reason = [videos > 0 ? "支持视频输入" : "", images ? `图片 ≤${images} 张` : "", context ? `上下文 ${Math.round(context / 1000)}k` : ""].filter(Boolean).join(" · ");
+            return { value: `channel:${model.id}`, pickerValue: encodeChannelModel(channelId, model.modelKey), label: `${label(model, channel)} · ${reason || "未配置图片输入"}`, disabled: images < 1, score, reason: reason || "未配置图片输入" };
         })
         .sort((a, b) => Number(a.disabled) - Number(b.disabled) || b.score - a.score);
 }

@@ -33,6 +33,7 @@ const CATALOG_SOURCES: { key: InspirationSourceId; file: string }[] = [
 ];
 
 let pending: Promise<InspirationCatalog> | null = null;
+let videoPending: Promise<CreationInspiration[]> | null = null;
 
 async function fetchJson<T>(url: string): Promise<T> {
     const response = await fetch(url, { headers: { Accept: "application/json" } });
@@ -145,4 +146,40 @@ export function loadInspirationCatalog(): Promise<InspirationCatalog> {
         });
     }
     return pending;
+}
+
+/** 创作首页只需要可播放视频，避免同时下载图片和文本灵感包。 */
+export function loadVideoInspirationCatalog(): Promise<CreationInspiration[]> {
+    if (!videoPending) {
+        videoPending = fetchJson<unknown>("/inspirations/seedance.json")
+            .then((payload) => readEntries(payload, "/inspirations/seedance.json"))
+            .then((entries) => [...curatedInspirations, ...entries].filter((item) => item.mode === "video" && Boolean(item.videoUrl)))
+            .catch((error) => {
+                videoPending = null;
+                throw error;
+            });
+    }
+    return videoPending;
+}
+
+/** 首页画廊的池子：带本地缩略图的精选条目，正文一并带着，点卡片就能直接填词。 */
+const GALLERY_POOL_FILE = "/inspirations/gallery-pool.json";
+
+let galleryPool: Promise<CreationInspiration[]> | null = null;
+
+/**
+ * 池子有几百条、几百 KB，是全量目录之外的单独一份，只服务画廊一处。
+ * 拿不到就退回打包的原创条目——画廊宁可少几张，也不该空着。
+ */
+export function loadGalleryPool(): Promise<CreationInspiration[]> {
+    if (!galleryPool) {
+        galleryPool = fetchJson<unknown>(GALLERY_POOL_FILE)
+            .then((payload) => [...curatedInspirations, ...readEntries(payload, GALLERY_POOL_FILE)])
+            .catch((error) => {
+                console.warn("画廊池加载失败，退回打包的原创条目", error);
+                galleryPool = null;
+                return curatedInspirations;
+            });
+    }
+    return galleryPool;
 }

@@ -80,9 +80,9 @@ describe("通知标题对比度检查", () => {
     });
 
     test("通知条底色 token 的白字对比度必须达到 AA（改 token 时同步更新此处）", () => {
-        // globals.css 的 --palette-banner-notice-500 / -700（「公告」类型）；默认标题为白色 12px 正文，需 >= 4.5:1。
+        // globals.css 的 --palette-banner-notice-500 / -700（「公告」类型）；默认标题需要达到正文的 4.5:1 对比度。
         // 四种类型的完整覆盖见 test/banner-notice.test.ts。
-        expect(bannerTitleContrastRatio("#FFFFFF", "#5C67E2")).toBeGreaterThanOrEqual(4.5);
+        expect(bannerTitleContrastRatio("#FFFFFF", "#4148A7")).toBeGreaterThanOrEqual(4.5);
         expect(bannerTitleContrastRatio("#FFFFFF", "#3F4590")).toBeGreaterThanOrEqual(4.5);
     });
 

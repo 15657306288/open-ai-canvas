@@ -50,12 +50,12 @@ type CloudAgentOperationImpact = {
     items: string[];
     warning?: string;
 };
-export type CloudAgentPlanItem = { id: string; title: string; status: "pending" | "doing" | "done" };
+export type CloudAgentPlanItem = { id: string; title: string; status: "pending" | "doing" | "done"; verified?: boolean };
 export type CloudAgentFormOption = { id?: string; label: string; detail?: string; recommended?: boolean };
 export type CloudAgentFormField = {
     id: string;
     title: string;
-    type: "single_select" | "multi_select" | "segmented" | "text" | "textarea" | "model_picker";
+    type: "single_select" | "multi_select" | "segmented" | "text" | "textarea" | "model_picker" | "image_upload";
     options?: CloudAgentFormOption[];
     defaultValue?: string | string[];
     required?: boolean;
@@ -66,6 +66,7 @@ export type CloudAgentFormField = {
 };
 export type CloudAgentUserQuestion = {
     question: string;
+    presentation?: "pages";
     options: Array<{ label: string; detail?: string }>;
     fields?: CloudAgentFormField[];
     kind?: "choice" | "form";
@@ -214,12 +215,12 @@ function agentFormValueLabel(value: string) {
     return AGENT_FORM_VALUE_LABELS[value] || value.replace(/_/g, " ");
 }
 
-function AgentFormAnswerCard({ answer, theme }: { answer: CloudAgentFormAnswer; theme: (typeof canvasThemes)[keyof typeof canvasThemes] }) {
+function AgentFormAnswerCard({ answer, theme, heading = "已确认创作方向" }: { answer: CloudAgentFormAnswer; theme: (typeof canvasThemes)[keyof typeof canvasThemes]; heading?: string }) {
     const values = answer.displayAnswers && Object.keys(answer.displayAnswers).length ? answer.displayAnswers : answer.answers;
     const entries = Object.entries(values).filter(([, value]) => (Array.isArray(value) ? value.length > 0 : value.trim()));
     return (
         <div className="agent-form-answer-card" style={{ color: theme.node.text }}>
-            <div className="agent-form-answer-heading">已确认创作方向</div>
+            <div className="agent-form-answer-heading">{heading}</div>
             {answer.useRecommendedDefaults ? <div className="agent-form-answer-note">已采用推荐方案</div> : null}
             {entries.length ? (
                 <div className="agent-form-answer-list">
@@ -430,6 +431,7 @@ export const AgentChatMessage = memo(function AgentChatMessage({
     replyOptions,
     onReplyOption,
     replyOptionsDisabled = false,
+    ecommerceMode = false,
 }: {
     item: CloudAgentChatMessage;
     assistantName?: string;
@@ -451,17 +453,23 @@ export const AgentChatMessage = memo(function AgentChatMessage({
     replyOptions?: AgentReplyOptions | null;
     onReplyOption?: (text: string) => void;
     replyOptionsDisabled?: boolean;
+    /** 电商画布不展示服务端返回的技能推荐卡片。 */
+    ecommerceMode?: boolean;
 }) {
     const isUser = item.role === "user";
     const reducedMotion = useReducedMotion();
     const isSystem = item.role === "system";
-    const displayedText = useTypewriterText(item.text, item.role === "assistant" && isStreaming && !reducedMotion);
     const formAnswer = item.formAnswer ?? (isUser ? parseCloudAgentFormAnswer(item.text) : undefined);
     const markdownComponents = useMemo(() => createAgentMessageMarkdownComponents(references, onFocusNode), [onFocusNode, references]);
+    // SSE already batches text updates and yields during canvas gestures. A second
+    // typewriter loop would repeatedly parse Markdown between those batches.
     const showReplyOptions = Boolean(replyOptions && onReplyOption && item.role === "assistant" && !isStreaming);
-    const statusCard = item.role === "assistant" && !isStreaming ? parseAgentStatusCard(item.text) : null;
-    const assistantBody = humanizeAgentText(statusCard ? [statusCard.before, statusCard.after].filter(Boolean).join("\n\n") : displayedText);
-    const agentMarkdownText = rewriteAgentNodeLinks(showReplyOptions && replyOptions ? replyOptions.body : assistantBody, references);
+    const statusCard = useMemo(() => (item.role === "assistant" && !isStreaming ? parseAgentStatusCard(item.text) : null), [item.role, isStreaming, item.text]);
+    const agentMarkdownText = useMemo(() => {
+        if (showReplyOptions && replyOptions) return rewriteAgentNodeLinks(replyOptions.body, references);
+        const assistantBody = humanizeAgentText(statusCard ? [statusCard.before, statusCard.after].filter(Boolean).join("\n\n") : item.text);
+        return rewriteAgentNodeLinks(assistantBody, references);
+    }, [showReplyOptions, replyOptions, statusCard, item.text, references]);
     const canvasReference = item.canvasReferenceNodeId ? references.find((reference) => reference.nodeId === item.canvasReferenceNodeId) : undefined;
     const userCanvasMarkdown = canvasReference ? item.text.replace("此图", createAgentNodeLink(canvasReference.nodeId, canvasReference)) : item.text;
     const errorTone = item.errorSeverity === "warning" ? "warning" : "error";
@@ -499,7 +507,7 @@ export const AgentChatMessage = memo(function AgentChatMessage({
         );
     }
     if (item.memoryUpdate) return <AgentMemoryUpdateCard update={item.memoryUpdate} theme={theme} />;
-    if (item.skillSuggestion) return <AgentSkillSuggestionCard suggestion={item.skillSuggestion} theme={theme} />;
+    if (item.skillSuggestion && !ecommerceMode) return <AgentSkillSuggestionCard suggestion={item.skillSuggestion} theme={theme} />;
     if (isSystem) {
         return (
             <div className="agent-status-message agent-status-message--system flex items-start gap-2 text-xs">
@@ -567,7 +575,7 @@ export const AgentChatMessage = memo(function AgentChatMessage({
     const copyable = !isStreaming && !formAnswer && Boolean(item.text.trim()) && (isUser || item.role === "assistant");
     const author = item.role === "assistant" ? assistantName : undefined;
     return (
-        <div className={`agent-message-row flex items-start gap-3 ${isUser ? "justify-end" : "justify-start"}`} data-agent-role={item.role} data-agent-interjection={item.interjection || undefined} role={author ? "group" : undefined} aria-label={author}>
+        <div className={`agent-message-row flex items-start gap-3 ${isUser ? "justify-end" : "justify-start"}`} data-agent-message-id={item.id} data-agent-role={item.role} data-agent-interjection={item.interjection || undefined} role={author ? "group" : undefined} aria-label={author}>
             <div className={`flex min-w-0 max-w-full flex-col ${isUser ? "items-end" : "flex-1 items-stretch"}`}>
                 <div className={`agent-message-body min-w-0 text-sm leading-6 ${isUser ? "agent-message-user px-3 py-2 text-left" : "max-w-full text-left"}`} style={{ color }}>
                     {item.interjection ? (
@@ -619,7 +627,7 @@ export const AgentChatMessage = memo(function AgentChatMessage({
                             {userCanvasMarkdown}
                         </AIMessageMarkdown>
                     ) : formAnswer ? (
-                        <AgentFormAnswerCard answer={formAnswer} theme={theme} />
+                        <AgentFormAnswerCard answer={formAnswer} theme={theme} heading={item.text === "我已确认以上信息" ? item.text : undefined} />
                     ) : (
                         <AgentMessageText text={item.text} references={references} />
                     )}
@@ -723,78 +731,48 @@ function sameFeedProps<P extends { items: readonly CloudAgentChatMessage[] }>(pr
     });
 }
 
-/**
- * Agent SSE events contain text chunks. Keep the full text in the message
- * state, but reveal it in small batches. A fixed one-code-point delay lets a
- * fast stream build an ever-growing queue, so the batch grows with the
- * backlog and eventually catches up to the latest text in one render.
- */
-function useTypewriterText(targetText: string, shouldAnimate: boolean) {
-    const targetRef = useRef(targetText);
-    const visibleRef = useRef(shouldAnimate ? "" : targetText);
-    const hasAnimatedRef = useRef(shouldAnimate);
-    const runningRef = useRef(false);
-    const timerRef = useRef<number | null>(null);
-    const [visibleText, setVisibleText] = useState(visibleRef.current);
-
-    targetRef.current = targetText;
-
-    const startLoop = useCallback(() => {
-        if (runningRef.current) return;
-        runningRef.current = true;
-
-        const step = () => {
-            const target = targetRef.current;
-            const targetCharacters = Array.from(target);
-            const visibleCharacters = Array.from(visibleRef.current);
-            const visibleIsPrefix = target.startsWith(visibleRef.current);
-
-            if (!visibleIsPrefix || visibleCharacters.length > targetCharacters.length) {
-                visibleRef.current = "";
-                setVisibleText("");
-            }
-
-            const currentCharacters = Array.from(visibleRef.current);
-            const pendingCharacters = targetCharacters.length - currentCharacters.length;
-            if (pendingCharacters <= 0) {
-                runningRef.current = false;
-                timerRef.current = null;
-                return;
-            }
-
-            // Normal output remains visibly animated. Once stream chunks start
-            // outrunning the renderer, increase the batch instead of queuing
-            // every code point behind a fixed 16ms delay.
-            const revealCount = pendingCharacters > 384 ? pendingCharacters : pendingCharacters > 192 ? 32 : pendingCharacters > 96 ? 16 : pendingCharacters > 24 ? 8 : 3;
-            const nextText = targetCharacters.slice(0, currentCharacters.length + revealCount).join("");
-            visibleRef.current = nextText;
-            setVisibleText(nextText);
-            timerRef.current = window.setTimeout(step, 12);
-        };
-
-        step();
-    }, []);
-
-    useEffect(() => {
-        if (shouldAnimate) hasAnimatedRef.current = true;
-        if (!hasAnimatedRef.current && !shouldAnimate) {
-            visibleRef.current = targetText;
-            setVisibleText(targetText);
-            return;
-        }
-        startLoop();
-    }, [shouldAnimate, startLoop, targetText]);
-
-    useEffect(
-        () => () => {
-            if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-            runningRef.current = false;
-        },
-        [],
-    );
-
-    return visibleText;
+/** 最新一段推理的首个非空行，去掉 Markdown 标记，供收起态单行预览。 */
+function agentReasoningPreview(items: readonly CloudAgentChatMessage[]) {
+    for (let index = items.length - 1; index >= 0; index -= 1) {
+        const line = items[index].text
+            .split(/\r?\n/u)
+            .map((value) => value.replace(/^[#>*\-\s]+|\*\*|`/gu, "").trim())
+            .find(Boolean);
+        if (line) return line.length > 160 ? `${line.slice(0, 160)}…` : line;
+    }
+    return "";
 }
+
+/**
+ * 推理是辅助信息，不应与正文和工具输出争夺主视觉。一个事件流里的连续摘要
+ * 合并成一个入口，默认收起；需要排查时再展开查看完整内容。
+ */
+export const AgentReasoningFeed = memo(function AgentReasoningFeed({ items, theme, live = true }: { items: CloudAgentChatMessage[]; theme: (typeof canvasThemes)[keyof typeof canvasThemes]; live?: boolean }) {
+    const streaming = live && items.some((item) => item.streaming);
+    const text = items
+        .map((item) => item.text.trim())
+        .filter(Boolean)
+        .join("\n\n");
+    // 收起态用最新一段思考的首行做预览：一排"模型思考"空标题看不出每次在想什么。
+    const preview = agentReasoningPreview(items);
+    const countLabel = !streaming && items.length > 1 ? `${items.length} 段` : "";
+    return (
+        <details className={`agent-activity agent-reasoning${streaming ? " is-live" : ""}`} data-agent-tone="think" style={{ "--agent-reasoning-accent": theme.accent.primary } as CSSProperties}>
+            <summary className="agent-activity-row">
+                <span className="agent-activity-glyph" aria-hidden="true">
+                    <AgentThinkGlyph />
+                </span>
+                <span className="agent-activity-title">{streaming ? "正在思考" : "思考过程"}</span>
+                {preview ? <span className="agent-activity-detail agent-reasoning-preview">{preview}</span> : null}
+                {countLabel ? <span className="agent-activity-meta">{countLabel}</span> : null}
+                <AgentChevronGlyph className="agent-activity-chevron" />
+            </summary>
+            <div className="agent-activity-body agent-reasoning-content" data-canvas-wheel-scroll>
+                <div className="agent-reasoning-text">{text || (streaming ? "正在整理思路…" : "暂无可展示的推理摘要")}</div>
+            </div>
+        </details>
+    );
+}, sameFeedProps);
 
 function AgentMessageText({ text, references }: { text: string; references: CanvasResourceReference[] }) {
     const parts = splitAgentMessageMentions(text, references);
@@ -1066,6 +1044,7 @@ export const AgentActivityFeed = memo(function AgentActivityFeed({
     onUndo,
     undoStates,
     live = false,
+    ecommerceMode = false,
 }: {
     items: CloudAgentChatMessage[];
     theme: (typeof canvasThemes)[keyof typeof canvasThemes];
@@ -1075,6 +1054,8 @@ export const AgentActivityFeed = memo(function AgentActivityFeed({
     onUndo?: (target: AgentCanvasUndoTarget) => void;
     undoStates?: Record<string, AgentCanvasUndoState>;
     live?: boolean;
+    /** 连续工具记录展开后的消息也必须遵守电商画布的技能推荐隔离。 */
+    ecommerceMode?: boolean;
 }) {
     const [expanded, setExpanded] = useState(false);
     const reducedMotion = useReducedMotion();
@@ -1093,7 +1074,8 @@ export const AgentActivityFeed = memo(function AgentActivityFeed({
     const retry = agentToolRetry(latest.detail);
     const title = thinking ? (active ? "正在思考" : "思考过程") : retry ? "自动纠正" : agentToolCategoryLabel(toolName, category);
     const preview = thinking ? "" : agentOperationSegmentLabel(operations);
-    const counts = [operations.length > 0 && `${operations.length} 步操作`, thoughts > 0 && `${thoughts} 段思考`].filter(Boolean).join(" · ");
+    const searchOnly = !thinking && operations.length > 0 && toolName === "web_search";
+    const counts = [operations.length > 0 && (searchOnly ? `${active ? "已" : "完成 "}${operations.length} 次搜索` : `${operations.length} 步操作`), thoughts > 0 && `${thoughts} 段思考`].filter(Boolean).join(" · ");
     return (
         <div className={`agent-activity${expanded ? " is-open" : ""}${active ? " is-live" : ""}`} data-agent-category={thinking ? "think" : category} data-agent-tone={failed ? "error" : thinking ? "think" : category}>
             <button
@@ -1136,7 +1118,7 @@ export const AgentActivityFeed = memo(function AgentActivityFeed({
                                     </div>
                                 </div>
                             ) : (
-                                <AgentChatMessage item={item} theme={theme} references={references} onFocusNode={onFocusNode} onUndo={onUndo} undoStates={undoStates} />
+                                <AgentChatMessage item={item} theme={theme} references={references} onFocusNode={onFocusNode} onUndo={onUndo} undoStates={undoStates} ecommerceMode={ecommerceMode} />
                             )}
                         </li>
                     ))}

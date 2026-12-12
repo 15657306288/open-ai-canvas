@@ -53,6 +53,12 @@ func (r *Repository) UpsertAsset(asset *model.Asset) error {
 	return r.db.Create(asset).Error
 }
 
+// Generation delivery is idempotent and must not overwrite an existing asset
+// if two workers race between checking and creating it.
+func (r *Repository) CreateAssetIfAbsent(asset *model.Asset) error {
+	return r.db.Clauses(clause.OnConflict{DoNothing: true}).Create(asset).Error
+}
+
 func (r *Repository) DeleteAsset(userID string, id string) error {
 	return r.DeleteAssetAndResources(userID, id, nil, nil, false)
 }

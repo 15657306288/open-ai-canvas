@@ -20,6 +20,11 @@ type LogicalModelGraph struct {
 
 var ErrLogicalModelInUse = errors.New("该模型正在被使用，无法删除或停用")
 var ErrLogicalModelUnavailable = errors.New("所选模型已停用或不可用，请重新选择")
+var ErrLogicalModelCodeInUse = errors.New("模型代码已被其他活动模型使用")
+
+func (r *Repository) HasLogicalModelCatalog() bool {
+	return r.db.Migrator().HasTable(&model.LogicalModel{})
+}
 
 func (r *Repository) LogicalModels(includeDisabled bool) ([]model.LogicalModel, error) {
 	var items []model.LogicalModel
@@ -28,6 +33,11 @@ func (r *Repository) LogicalModels(includeDisabled bool) ([]model.LogicalModel, 
 		query = query.Where("enabled = ?", true)
 	}
 	return items, query.Find(&items).Error
+}
+
+func (r *Repository) ArchivedLogicalModels() ([]model.LogicalModel, error) {
+	items := make([]model.LogicalModel, 0)
+	return items, r.db.Where("archived_at IS NOT NULL").Order("archived_at desc").Find(&items).Error
 }
 
 func (r *Repository) LogicalModel(id string) (*model.LogicalModel, error) {
@@ -82,6 +92,134 @@ func (r *Repository) LogicalModelRoute(id string) (*model.LogicalModelRoute, err
 		return nil, err
 	}
 	return &item, nil
+}
+
+func (r *Repository) SmartRoutePolicy(logicalModelID string) (*model.SmartRoutePolicy, error) {
+	if !r.db.Migrator().HasTable(&model.SmartRoutePolicy{}) {
+		return nil, nil
+	}
+	var item model.SmartRoutePolicy
+	if err := r.db.Where("logical_model_id = ?", logicalModelID).Limit(1).Find(&item).Error; err != nil {
+		return nil, err
+	}
+	if item.LogicalModelID == "" {
+		return nil, nil
+	}
+	return &item, nil
+}
+
+func (r *Repository) SaveSmartRoutePolicy(item *model.SmartRoutePolicy) error {
+	return r.db.Save(item).Error
+}
+
+func (r *Repository) SmartRoutePolicies() ([]model.SmartRoutePolicy, error) {
+	items := make([]model.SmartRoutePolicy, 0)
+	if !r.db.Migrator().HasTable(&model.SmartRoutePolicy{}) {
+		return items, nil
+	}
+	return items, r.db.Order("logical_model_id asc").Find(&items).Error
+}
+
+func (r *Repository) ArchiveSmartRoutePolicy(id string, kind string, audit *model.AdminAuditEvent, now time.Time) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var group model.LogicalModel
+		query := tx.Where("id = ? AND archived_at IS NULL", id)
+		if r.Dialect() == "postgres" {
+			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		if err := query.First(&group).Error; err != nil {
+			return err
+		}
+		var active int64
+		if err := tx.Model(&model.Task{}).Where("logical_model_id = ? AND smart_route_active = ? AND status IN ?", id, true, []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning, model.TaskStatusReconciling}).Count(&active).Error; err != nil {
+			return err
+		}
+		if active > 0 {
+			return ErrLogicalModelInUse
+		}
+		var policy model.SmartRoutePolicy
+		if err := tx.Where("logical_model_id = ?", id).First(&policy).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+			policy = model.SmartRoutePolicy{LogicalModelID: id, Mode: "priority", MaxAttempts: 1, CompatibleChannelModelIDsJSON: "[]", CreatedAt: now}
+		} else if err != nil {
+			return err
+		}
+		if policy.ArchivedAt != nil {
+			return gorm.ErrRecordNotFound
+		}
+		policy.Enabled = false
+		policy.ArchivedAt = &now
+		policy.ArchiveKind = kind
+		policy.UpdatedAt = now
+		if err := tx.Save(&policy).Error; err != nil {
+			return err
+		}
+		if audit != nil {
+			return tx.Create(audit).Error
+		}
+		return nil
+	})
+}
+
+func (r *Repository) RestoreSmartRoutePolicy(id string, audit *model.AdminAuditEvent, now time.Time) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var group model.LogicalModel
+		groupQuery := tx.Where("id = ? AND archived_at IS NULL", id)
+		if r.Dialect() == "postgres" {
+			groupQuery = groupQuery.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		if err := groupQuery.First(&group).Error; err != nil {
+			return err
+		}
+		var policy model.SmartRoutePolicy
+		query := tx.Where("logical_model_id = ? AND archived_at IS NOT NULL", id)
+		if r.Dialect() == "postgres" {
+			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		if err := query.First(&policy).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&policy).Updates(map[string]any{"enabled": false, "archived_at": nil, "archive_kind": "", "updated_at": now}).Error; err != nil {
+			return err
+		}
+		// Previously referenced channel models may have been deleted while the
+		// group was archived. Keep the restored model unavailable until reviewed.
+		if err := tx.Model(&group).Updates(map[string]any{"enabled": false, "updated_at": now}).Error; err != nil {
+			return err
+		}
+		if audit != nil {
+			return tx.Create(audit).Error
+		}
+		return nil
+	})
+}
+
+type SmartRouteAttemptOutcome struct {
+	LogicalModelID string
+	RouteID        string
+	ChannelID      string
+	ChannelModelID string
+	AttemptNumber  int
+	Status         string
+	FailureCode    string
+	TaskStatus     string
+	StartedAt      time.Time
+	CompletedAt    *time.Time
+}
+
+func (r *Repository) RecentSmartRouteAttempts(since time.Time, limit int) ([]SmartRouteAttemptOutcome, error) {
+	items := make([]SmartRouteAttemptOutcome, 0)
+	if !r.db.Migrator().HasTable(&model.RouteAttempt{}) || !r.db.Migrator().HasTable(&model.Task{}) {
+		return items, nil
+	}
+	if limit <= 0 || limit > 10000 {
+		limit = 10000
+	}
+	err := r.db.Table("route_attempts AS attempt").
+		Select("attempt.logical_model_id, attempt.route_id, attempt.channel_id, attempt.channel_model_id, attempt.attempt_number, attempt.status, attempt.failure_code, attempt.started_at, attempt.completed_at, tasks.status AS task_status").
+		Joins("JOIN tasks ON tasks.id = attempt.task_id").
+		Where("attempt.logical_model_id <> '' AND attempt.started_at >= ?", since).
+		Order("attempt.started_at DESC").Limit(limit).Scan(&items).Error
+	return items, err
 }
 
 func (r *Repository) ChannelModelsByIDs(ids []string) ([]model.ChannelModel, error) {
@@ -263,6 +401,36 @@ func (r *Repository) MarkRouteAttemptDispatching(id string) error {
 	return nil
 }
 
+// Persist the exact boundary before the first upstream create request leaves
+// this process. A restarted worker cannot mistake local preparation for an
+// accepted job, or send a second create after this marker was written.
+func (r *Repository) MarkRouteAttemptOutboundStarted(id string) error {
+	now := time.Now()
+	result := r.db.Model(&model.RouteAttempt{}).
+		Where("id = ? AND status = ? AND dispatch_state = ? AND outbound_started_at IS NULL", id, "dispatching", "submission_unknown").
+		Update("outbound_started_at", now)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrCreationConflict
+	}
+	return nil
+}
+
+func (r *Repository) ResetUnsentRouteAttempt(id string) error {
+	result := r.db.Model(&model.RouteAttempt{}).
+		Where("id = ? AND status = ? AND dispatch_state = ? AND outbound_started_at IS NULL", id, "dispatching", "submission_unknown").
+		Updates(map[string]any{"status": "selected", "dispatch_state": "not_sent"})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrCreationConflict
+	}
+	return nil
+}
+
 func (r *Repository) LatestRouteAttempt(taskID string) (*model.RouteAttempt, error) {
 	var item model.RouteAttempt
 	if err := r.db.Where("task_id = ?", taskID).Order("route_run desc, attempt_number desc").First(&item).Error; err != nil {
@@ -281,9 +449,24 @@ func (r *Repository) RouteAttempts(taskID string, routeRun int) ([]model.RouteAt
 // 保证明确未创建上游任务后的故障切线不会沿用上一条线路的价格快照。
 func (r *Repository) SwitchTaskLogicalRoute(taskID string, expectedRouteID string, routeID string, inputJSON string, billingOrderID string, channelID string, channelModelID string, replacement *model.BillingOrder, cost model.BillingCostSnapshot, binding string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		var task model.Task
+		if err := tx.Select("id", "selected_execution_model_id").First(&task, "id = ?", taskID).Error; err != nil {
+			return err
+		}
+		actualModelID := task.SelectedExecutionModelID
+		if tx.Migrator().HasTable(&model.ChannelModel{}) {
+			var selected model.ChannelModel
+			if err := tx.Select("id", "model_key", "provider_model_key").First(&selected, "id = ?", channelModelID).Error; err != nil {
+				return err
+			}
+			actualModelID = selected.ProviderModelKey
+			if actualModelID == "" {
+				actualModelID = selected.ModelKey
+			}
+		}
 		updated := tx.Model(&model.Task{}).
 			Where("id = ? AND status = ? AND route_id = ?", taskID, model.TaskStatusRunning, expectedRouteID).
-			Updates(map[string]any{"route_id": routeID, "channel_model_id": channelModelID, "input_json": inputJSON, "protocol_binding_json": binding, "updated_at": time.Now()})
+			Updates(map[string]any{"route_id": routeID, "channel_model_id": channelModelID, "actual_execution_model_id": actualModelID, "compatible_model_fallback": task.SelectedExecutionModelID != "" && task.SelectedExecutionModelID != actualModelID, "protocol_binding_json": binding, "input_json": inputJSON, "updated_at": time.Now()})
 		if updated.Error != nil {
 			return updated.Error
 		}
@@ -329,7 +512,20 @@ func (r *Repository) SwitchTaskLogicalRoute(taskID string, expectedRouteID strin
 				reserved = order.AmountMicrocredits
 			}
 			delta := replacement.AmountMicrocredits - reserved
-			if delta != 0 {
+			if order.DeductedUpfront {
+				if delta > 0 {
+					var account model.CreditAccount
+					if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&account, "user_id = ?", order.UserID).Error; err != nil {
+						return err
+					}
+					if account.AvailableMicrocredits < delta {
+						return ErrInsufficientCredits
+					}
+				}
+				if err := directBillingAdjustment(tx, &order, -delta, "备用供应线路价格调整"); err != nil {
+					return err
+				}
+			} else if delta != 0 {
 				account, resDelta, newRes, err := adjustOrderReservation(tx, order, reserved, replacement.AmountMicrocredits)
 				if err != nil {
 					return err
@@ -404,24 +600,26 @@ func (r *Repository) SaveLogicalModelBundle(item *model.LogicalModel, revision *
 			}
 		} else {
 			result := tx.Model(&model.LogicalModel{}).Where("id = ?", item.ID).Updates(map[string]any{
-				"code":                           item.Code,
-				"name":                           item.Name,
-				"icon":                           item.Icon,
-				"description":                    item.Description,
-				"capability":                     item.Capability,
-				"enabled":                        item.Enabled,
-				"sort_order":                     item.SortOrder,
-				"source_channel_model_id":        item.SourceChannelModelID,
-				"price_policy":                   item.PricePolicy,
-				"billing_mode":                   item.BillingMode,
-				"unit_price_microcredits":        item.UnitPriceMicrocredits,
-				"input_price_microcredits":       item.InputPriceMicrocredits,
-				"output_price_microcredits":      item.OutputPriceMicrocredits,
-				"cached_price_microcredits":      item.CachedPriceMicrocredits,
-				"cache_write_price_microcredits": item.CacheWritePriceMicrocredits,
-				"image_pricing":                  string(imagePricing),
-				"legacy_model_ids_json":          item.LegacyModelIDsJSON,
-				"updated_at":                     item.UpdatedAt,
+				"code":                            item.Code,
+				"name":                            item.Name,
+				"icon":                            item.Icon,
+				"description":                     item.Description,
+				"capability":                      item.Capability,
+				"enabled":                         item.Enabled,
+				"sort_order":                      item.SortOrder,
+				"publication_scope":               item.PublicationScope,
+				"publication_allow_user_ids_json": item.PublicationAllowUserIDsJSON,
+				"source_channel_model_id":         item.SourceChannelModelID,
+				"price_policy":                    item.PricePolicy,
+				"billing_mode":                    item.BillingMode,
+				"unit_price_microcredits":         item.UnitPriceMicrocredits,
+				"input_price_microcredits":        item.InputPriceMicrocredits,
+				"output_price_microcredits":       item.OutputPriceMicrocredits,
+				"cached_price_microcredits":       item.CachedPriceMicrocredits,
+				"cache_write_price_microcredits":  item.CacheWritePriceMicrocredits,
+				"legacy_model_ids_json":           item.LegacyModelIDsJSON,
+				"updated_at":                      item.UpdatedAt,
+				"image_pricing":                   string(imagePricing),
 			})
 			if result.Error != nil {
 				return result.Error
@@ -468,6 +666,10 @@ func (r *Repository) SaveLogicalModelBundle(item *model.LogicalModel, revision *
 }
 
 func (r *Repository) ArchiveLogicalModel(id string, audit *model.AdminAuditEvent, now time.Time) error {
+	return r.ArchiveLogicalModelWithKind(id, audit, now, "archived")
+}
+
+func (r *Repository) ArchiveLogicalModelWithKind(id string, audit *model.AdminAuditEvent, now time.Time, kind string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		// PostgreSQL 下锁定主体，使任务创建与归档在同一行上串行，避免检查后仍写入新任务。
 		var item model.LogicalModel
@@ -480,7 +682,7 @@ func (r *Repository) ArchiveLogicalModel(id string, audit *model.AdminAuditEvent
 		}
 		var activeTasks int64
 		if err := tx.Model(&model.Task{}).
-			Where("logical_model_id = ? AND status IN ?", id, []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning}).
+			Where("logical_model_id = ? AND status IN ?", id, []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning, model.TaskStatusReconciling}).
 			Count(&activeTasks).Error; err != nil {
 			return err
 		}
@@ -489,7 +691,7 @@ func (r *Repository) ArchiveLogicalModel(id string, audit *model.AdminAuditEvent
 		}
 		archived := tx.Model(&model.LogicalModel{}).
 			Where("id = ? AND archived_at IS NULL", id).
-			Updates(map[string]any{"enabled": false, "archived_at": now, "updated_at": now})
+			Updates(map[string]any{"enabled": false, "archived_at": now, "archive_kind": kind, "updated_at": now})
 		if archived.Error != nil {
 			return archived.Error
 		}
@@ -500,6 +702,33 @@ func (r *Repository) ArchiveLogicalModel(id string, audit *model.AdminAuditEvent
 			if err := tx.Create(audit).Error; err != nil {
 				return err
 			}
+		}
+		return nil
+	})
+}
+
+func (r *Repository) RestoreLogicalModel(id string, audit *model.AdminAuditEvent, now time.Time) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var item model.LogicalModel
+		query := tx.Where("id = ? AND archived_at IS NOT NULL", id)
+		if r.Dialect() == "postgres" {
+			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		if err := query.First(&item).Error; err != nil {
+			return err
+		}
+		var duplicate int64
+		if err := tx.Model(&model.LogicalModel{}).Where("code = ? AND id <> ? AND archived_at IS NULL", item.Code, id).Count(&duplicate).Error; err != nil {
+			return err
+		}
+		if duplicate > 0 {
+			return ErrLogicalModelCodeInUse
+		}
+		if err := tx.Model(&item).Updates(map[string]any{"enabled": false, "archived_at": nil, "archive_kind": "", "updated_at": now}).Error; err != nil {
+			return err
+		}
+		if audit != nil {
+			return tx.Create(audit).Error
 		}
 		return nil
 	})
@@ -525,6 +754,15 @@ func (r *Repository) requireActiveLogicalModelForTask(tx *gorm.DB, task *model.T
 			return ErrLogicalModelUnavailable
 		}
 		return err
+	}
+	if tx.Migrator().HasTable(&model.SmartRoutePolicy{}) {
+		var archived int64
+		if err := tx.Model(&model.SmartRoutePolicy{}).Where("logical_model_id = ? AND archived_at IS NOT NULL", task.LogicalModelID).Count(&archived).Error; err != nil {
+			return err
+		}
+		if archived > 0 {
+			return ErrLogicalModelUnavailable
+		}
 	}
 	return nil
 }

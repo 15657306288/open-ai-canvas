@@ -37,21 +37,31 @@ func protocolRequestFromInput(input canvasGenerationInput) protocol.GenerationRe
 	if input.Mode == "image" && strings.TrimSpace(input.Config.InterfaceType) == string(model.ChannelInterfaceOpenAIImage) {
 		aspectRatio = normalizePixelSize(aspectRatio)
 	}
+	images := protocolImageReferences(input)
+	if input.Mode == "video" && strings.TrimSpace(input.Config.InterfaceType) == string(model.ChannelInterfaceVolcengineArkSeedance25) {
+		for _, image := range images {
+			if image.Role == "first_frame" || image.Role == "last_frame" {
+				aspectRatio = "adaptive"
+				break
+			}
+		}
+	}
 	request := protocol.GenerationRequest{
-		ImageParameters: protocolImageParameterValues(input.Config.ImageParameters),
-		Capability:      protocol.Capability(input.Mode),
-		Model:           input.Config.Model,
-		Prompt:          input.Prompt,
-		Instructions:    strings.TrimSpace(input.Config.SystemPrompt),
-		Images:          protocolImageReferences(input),
-		Videos:          protocolMediaReferences(input.ReferenceVideos, "video"),
-		Audios:          protocolMediaReferences(input.ReferenceAudios, "audio"),
-		AspectRatio:     aspectRatio,
-		Resolution:      resolution,
-		Quality:         input.Config.Quality,
-		GenerateAudio:   parseBool(input.Config.VideoGenerateAudio, false),
-		Watermark:       parseBool(input.Config.VideoWatermark, false),
-		Operation:       input.videoOperation(),
+		ImageParameters:   protocolImageParameterValues(input.Config.ImageParameters),
+		Capability:        protocol.Capability(input.Mode),
+		Model:             input.Config.Model,
+		Prompt:            input.Prompt,
+		Instructions:      strings.TrimSpace(input.Config.SystemPrompt),
+		Images:            images,
+		Videos:            protocolMediaReferences(input.ReferenceVideos, "video"),
+		Audios:            protocolMediaReferences(input.ReferenceAudios, "audio"),
+		AspectRatio:       aspectRatio,
+		Resolution:        resolution,
+		Quality:           input.Config.Quality,
+		GenerateAudio:     parseBool(input.Config.VideoGenerateAudio, false),
+		OmitGenerateAudio: input.Mode == "video" && input.VideoCapability != nil && !input.VideoCapability.GenerateAudio.Supported,
+		Watermark:         parseBool(input.Config.VideoWatermark, false),
+		Operation:         input.videoOperation(),
 		// InterfaceType 让声明式插件宿主按协议线格式适配参考素材内容块
 		// （如 Anthropic Messages 用 type=image + source，不用 OpenAI image_url）。
 		InterfaceType: strings.TrimSpace(input.Config.InterfaceType),
@@ -96,7 +106,9 @@ func protocolRequestFromInput(input canvasGenerationInput) protocol.GenerationRe
 		Watermark: request.Watermark, Format: input.Config.AudioFormat,
 	}
 	request.ProviderOptions = make(map[string]map[string]any)
-	if configured, ok := input.Metadata["providerOptions"].(map[string]any); ok && input.Config.ImageParameters == nil {
+	managedNode := managedCanvasNodeForProtocol(input.Config.InterfaceType)
+	allowManagedOptions := managedNode != "" && managedNode == metadataString(input.Metadata, "canvasNodeId")
+	if configured, ok := input.Metadata["providerOptions"].(map[string]any); ok && (input.Config.ImageParameters == nil || allowManagedOptions) {
 		for namespace, raw := range configured {
 			if options, ok := raw.(map[string]any); ok {
 				request.ProviderOptions[strings.TrimSpace(namespace)] = options

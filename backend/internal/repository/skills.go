@@ -328,3 +328,33 @@ func (r *Repository) SkillOwnerAvatars(ownerIDs []string) (map[string]string, er
 	}
 	return avatars, nil
 }
+
+func (r *Repository) PublicSkillByCoverURL(coverURL string) (*model.Skill, error) {
+	var skill model.Skill
+	if err := r.db.First(&skill, "display_cover_url = ? AND status = ? AND is_private = ?", coverURL, 1, false).Error; err != nil {
+		return nil, err
+	}
+	return &skill, nil
+}
+
+func (r *Repository) SkillsByCoverURLs(coverURLs []string) ([]model.Skill, error) {
+	if len(coverURLs) == 0 {
+		return nil, nil
+	}
+	var skills []model.Skill
+	err := r.db.Where("display_cover_url IN ?", coverURLs).Find(&skills).Error
+	return skills, err
+}
+
+func (r *Repository) UpdateSkillVisual(id, coverURL, tagline, source string) error {
+	result := r.db.Model(&model.Skill{}).Where("id = ? AND status = ?", id, 1).Updates(map[string]any{
+		"display_cover_url": coverURL, "display_tagline": tagline, "display_cover_source": source,
+	})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}

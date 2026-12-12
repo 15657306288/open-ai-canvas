@@ -102,6 +102,9 @@ func (s *Service) mergeAsyncMediaAPICallLog(log model.ApiCallLog) (bool, error) 
 	if log.ProviderStatus != "" {
 		root.ProviderStatus = log.ProviderStatus
 	}
+	if log.MediaCount > 0 {
+		root.MediaCount = log.MediaCount
+	}
 	startedAt := root.StartedAt
 	if startedAt.IsZero() {
 		startedAt = root.CreatedAt.Add(-time.Duration(root.DurationMs) * time.Millisecond)
@@ -110,11 +113,13 @@ func (s *Service) mergeAsyncMediaAPICallLog(log model.ApiCallLog) (bool, error) 
 	root.DurationMs = max(root.DurationMs, log.CreatedAt.Sub(startedAt).Milliseconds())
 	root.StatusCode = log.StatusCode
 	root.ConcurrencyLimit = log.ConcurrencyLimit
-	if log.Status == model.ApiCallStatusFailed {
-		root.Status = log.Status
+	providerFailed := log.ProviderStatus == "failed" || log.ProviderStatus == "cancelled" || log.ProviderStatus == "canceled" || log.ProviderStatus == "expired"
+	providerSucceeded := log.ProviderStatus == "succeeded" || log.ProviderStatus == "completed" || log.ProviderStatus == "success"
+	if providerFailed {
+		root.Status = model.ApiCallStatusFailed
 		root.ErrorCode = log.ErrorCode
 		root.Error = log.Error
-	} else {
+	} else if providerSucceeded {
 		root.Status = model.ApiCallStatusSucceeded
 		root.ErrorCode = ""
 		root.Error = ""
@@ -126,6 +131,7 @@ func (s *Service) mergeAsyncMediaAPICallLog(log model.ApiCallLog) (bool, error) 
 		root.CachedTokens = log.CachedTokens
 		root.CacheWriteTokens = log.CacheWriteTokens
 	}
+	s.estimateCallCost(root)
 	return true, s.repo.Save(root)
 }
 

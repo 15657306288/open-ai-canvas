@@ -6,7 +6,7 @@
 
 ## 文本对话
 
-POST `https://api.a6api.com/chat/completions`
+POST `https://api.a6api-com.relay.example.invalid/chat/completions`
 
 请求体 OpenAI Chat Completions 格式：`model`、`messages`、`temperature`、`max_tokens`、`tools`、`tool_choice`、`response_format`、`stream` 等。
 
@@ -14,7 +14,7 @@ POST `https://api.a6api.com/chat/completions`
 
 ## 图像生成
 
-POST `https://api.a6api.com/images/generations`
+POST `https://api.a6api-com.relay.example.invalid/images/generations`
 
 请求体：`model`、`prompt`、`n`、`size`、`quality`、`response_format`。
 
@@ -22,11 +22,11 @@ POST `https://api.a6api.com/images/generations`
 
 ## 图像编辑
 
-POST `https://api.a6api.com/images/edits`（multipart，带参考图时使用）
+POST `https://api.a6api-com.relay.example.invalid/images/edits`（multipart，带参考图时使用）
 
 ## 模型列表
 
-GET `https://api.a6api.com/models`
+GET `https://api.a6api-com.relay.example.invalid/models`
 
 <!-- YINGCE_MANIFEST_CONTRACT_START -->
 ## Manifest 完整接口定义
@@ -70,7 +70,7 @@ GET `https://api.a6api.com/models`
           "creation",
           "agent"
         ],
-        "baseUrl": "https://api.a6api.com",
+        "baseUrl": "https://api.a6api-com.relay.example.invalid",
         "auth": {
           "type": "bearer",
           "field": "apiKey"
@@ -267,7 +267,7 @@ GET `https://api.a6api.com/models`
           "creation",
           "agent"
         ],
-        "baseUrl": "https://api.a6api.com",
+        "baseUrl": "https://api.a6api-com.relay.example.invalid",
         "auth": {
           "type": "bearer",
           "field": "apiKey"

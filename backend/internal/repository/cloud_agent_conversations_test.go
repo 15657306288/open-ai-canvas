@@ -136,7 +136,7 @@ func testCloudAgentConversationAdmission(t *testing.T, a, b *Repository, billed 
 	if billed {
 		expectedReserve = 100
 	}
-	if orders != expectedReserve/100 || account.AvailableMicrocredits != 1000-expectedReserve || account.ReservedMicrocredits != expectedReserve {
+	if orders != expectedReserve/100 || account.AvailableMicrocredits != 1000-expectedReserve || account.ReservedMicrocredits != 0 {
 		t.Fatalf("duplicate reservation: orders=%d account=%+v", orders, account)
 	}
 	var parent model.CloudAgentExecution

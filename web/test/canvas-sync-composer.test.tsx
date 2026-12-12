@@ -14,16 +14,18 @@ test("unconfirmed sync prevents sending without disabling the real Agent input",
     expect(markup).not.toContain('contenteditable="false"');
 });
 
-test("real sync status has no recovery card, buttons or alternate-canvas actions", () => {
+test("failed sync exposes explicit recovery without automatically replacing either canvas", () => {
     useSyncProgressStore.getState().setProjectProgress("status-test", { phase: "pending", errorKind: "network", message: "画布同步失败：连接中断" });
+    useSyncProgressStore.getInitialState().syncingProjects["status-test"] = useSyncProgressStore.getState().syncingProjects["status-test"];
     try {
         const markup = renderToStaticMarkup(<CanvasSyncStatus projectId="status-test" />);
         expect(markup).toContain('role="status"');
-        expect(markup).not.toContain("<button");
+        expect(markup).toContain("处理画布同步问题");
         expect(markup).not.toContain("采用云端");
         expect(markup).not.toContain("另存");
         expect(markup).not.toContain("导出");
     } finally {
+        delete useSyncProgressStore.getInitialState().syncingProjects["status-test"];
         useSyncProgressStore.getState().setProjectProgress("status-test", null);
     }
 });

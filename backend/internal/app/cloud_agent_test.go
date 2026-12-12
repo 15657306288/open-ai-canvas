@@ -513,7 +513,7 @@ func TestCloudAgentConcurrentIdempotencyReservesOnce(t *testing.T) {
 	}
 	var account model.CreditAccount
 	db.First(&account, "user_id = ?", "user")
-	if account.AvailableMicrocredits != 9900 || account.ReservedMicrocredits != 100 {
+	if account.AvailableMicrocredits != 9900 || account.ReservedMicrocredits != 0 {
 		t.Fatalf("unexpected reservation: %+v", account)
 	}
 }

@@ -83,11 +83,12 @@ type UserGroupRequest struct {
 
 // PublicUserGroup 是用户端会话里的分组展示信息，不含渠道绑定。
 type PublicUserGroup struct {
-	Code             string `json:"code"`
-	Name             string `json:"name"`
-	BadgeLabel       string `json:"badgeLabel"`
-	BadgeStyle       string `json:"badgeStyle"`
-	RatioBasisPoints int64  `json:"ratioBasisPoints"`
+	MembershipEndsAt *time.Time `json:"membershipEndsAt,omitempty"`
+	Code             string     `json:"code"`
+	Name             string     `json:"name"`
+	BadgeLabel       string     `json:"badgeLabel"`
+	BadgeStyle       string     `json:"badgeStyle"`
+	RatioBasisPoints int64      `json:"ratioBasisPoints"`
 }
 
 func normalizeUserGroupCode(code string) string {
@@ -230,16 +231,47 @@ func (s *Service) resolvedUserGroup(code string) (*resolvedUserGroup, error) {
 	return group, nil
 }
 
-// userGroupAccessForUser 构造登录用户的分组上下文。管理员可见全部渠道，但价格仍按自己的分组计算。
+// freshUserGroup reads a committed group and its bindings directly for each
+// authorization or price decision. The UI snapshot cache remains separate.
+func (s *Service) freshUserGroup(code string) (*resolvedUserGroup, error) {
+	code = normalizeUserGroupCode(code)
+	group, channels, err := s.repo.UserGroupAccessSnapshot(code)
+	if errors.Is(err, gorm.ErrRecordNotFound) && code == model.DefaultUserGroupCode {
+		if ensureErr := s.EnsureDefaultUserGroup(); ensureErr != nil {
+			return nil, ensureErr
+		}
+		group, channels, err = s.repo.UserGroupAccessSnapshot(code)
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, Forbidden("当前账号分组配置无效，请联系管理员")
+	}
+	if err != nil {
+		return nil, err
+	}
+	items, err := decodeUserGroupOverrides(group.ModelOverridesJSON)
+	if err != nil {
+		return nil, err
+	}
+	resolved := &resolvedUserGroup{UserGroup: *group, channels: make(map[string]bool, len(channels)), overrides: make(map[string]model.UserGroupModelOverride, len(items))}
+	for _, id := range channels {
+		resolved.channels[id] = true
+	}
+	for _, item := range items {
+		resolved.overrides[item.ModelKey] = item
+	}
+	return resolved, nil
+}
+
+// userGroupAccessForUser enforces the executing user's group, including administrators. Privileged management uses separate endpoints.
 func (s *Service) userGroupAccessForUser(user *model.User) (*userGroupAccess, error) {
 	if user == nil {
 		return nil, Unauthorized("请先登录")
 	}
-	group, err := s.resolvedUserGroup(user.UserGroup)
+	group, _, err := s.effectiveMembershipGroup(user, time.Now())
 	if err != nil {
 		return nil, err
 	}
-	return &userGroupAccess{userID: user.ID, group: group, bypassVisibility: user.Role == model.UserRoleAdmin}, nil
+	return &userGroupAccess{userID: user.ID, group: group}, nil
 }
 
 // userGroupAccess 按用户 ID 读取分组上下文；账单和任务准入使用它，用户不存在时失败关闭。
@@ -387,11 +419,11 @@ func (s *Service) PublicUserGroupFor(user *model.User) *PublicUserGroup {
 	if user == nil {
 		return nil
 	}
-	group, err := s.resolvedUserGroup(user.UserGroup)
+	group, end, err := s.effectiveMembershipGroup(user, time.Now())
 	if err != nil {
 		return nil
 	}
-	return &PublicUserGroup{Code: group.Code, Name: group.Name, BadgeLabel: group.BadgeLabel, BadgeStyle: group.BadgeStyle, RatioBasisPoints: group.RatioBasisPoints}
+	return &PublicUserGroup{MembershipEndsAt: end, Code: group.Code, Name: group.Name, BadgeLabel: group.BadgeLabel, BadgeStyle: group.BadgeStyle, RatioBasisPoints: group.RatioBasisPoints}
 }
 
 // requireExistingUserGroup 校验管理员给用户分配的分组存在，返回写入 users 表的编码。
@@ -523,7 +555,7 @@ func (s *Service) DeleteUserGroup(actor *model.User, id string) error {
 	}
 	if err := s.repo.DeleteUserGroup(group.ID, group.Code); err != nil {
 		if errors.Is(err, repository.ErrUserGroupInUse) {
-			return BadAuthRequest("分组下仍有用户，请先把用户调整到其他分组")
+			return BadAuthRequest("该分组仍有关联用户、会员卡或待履约的会员订单")
 		}
 		return err
 	}
@@ -651,25 +683,12 @@ func (s *Service) ModelCatalogForGuest() (*ModelCatalogResponse, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.ModelCatalog(&userGroupAccess{group: group}, nil)
-}
-
-// ModelCatalogForUser 是 HTTP 目录入口：按登录用户的分组过滤渠道并换算价格。
-func (s *Service) ModelCatalogForUser(user *model.User, intent *ModelRequestIntent) (*ModelCatalogResponse, error) {
-	access, err := s.userGroupAccessForUser(user)
+	catalog, err := s.ModelCatalog(&userGroupAccess{group: group}, nil)
 	if err != nil {
 		return nil, err
 	}
-	return s.ModelCatalog(access, intent)
-}
-
-// PublicLogicalModelsForUser 是前台模型目录的 HTTP 入口。
-func (s *Service) PublicLogicalModelsForUser(user *model.User, intent *ModelRequestIntent) ([]PublicLogicalModel, error) {
-	access, err := s.userGroupAccessForUser(user)
-	if err != nil {
-		return nil, err
-	}
-	return s.PublicLogicalModels(access, intent)
+	redactCatalogChannelIdentity(catalog)
+	return catalog, nil
 }
 
 // RequireUserChannelAccess 供系统渠道中转校验分组权限。

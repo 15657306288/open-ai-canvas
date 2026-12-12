@@ -6,6 +6,18 @@ export type CanvasVideoPreviewReference = {
     storageKey?: string;
 };
 
+/** This configured OSS CDN supports snapshots without opening a browser video decoder. */
+export function canvasDirectVideoPosterUrl(source: string) {
+    const libtv = buildLibTVVideoPreviewUrl(source);
+    if (libtv) return libtv;
+    try {
+        const url = new URL(source);
+        if (url.protocol !== "https:" || url.hostname !== "media.example.invalid" || !/\.(mp4|webm|mov|m4v)$/i.test(url.pathname)) return "";
+        url.searchParams.set("x-oss-process", "video/snapshot,t_0,f_jpg,w_640,m_fast,ar_auto");
+        return url.toString();
+    } catch { return ""; }
+}
+
 /**
  * Returns the passive preview image reference for a video node.
  *

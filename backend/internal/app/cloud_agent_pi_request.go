@@ -108,7 +108,7 @@ func (s *Service) buildProfileConfig(profile cloudAgentProfileSnapshot) map[stri
 func (s *Service) buildFeaturesConfig(state *cloudAgentRuntime) map[string]any {
 	approvalTools := []string{}
 	for _, name := range cloudAgentRegistry().Names() {
-		if cloudAgentToolAllowed(state.Request, name) && agenttool.Of(name).ApprovalRequired(state.Request.PermissionMode) {
+		if cloudAgentToolAllowed(state.Request, name) && agenttool.Of(name).ApprovalRequired(state.Request.PermissionMode) && !cloudAgentOmniMediaAuthorized(state) {
 			approvalTools = append(approvalTools, name)
 		}
 	}

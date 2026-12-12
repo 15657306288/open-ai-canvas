@@ -286,6 +286,24 @@ func TestCloudAgentVisionHydrationPreservesProtocolImages(t *testing.T) {
 	}
 }
 
+func TestOrdinaryTextPlanningHydratesOwnedImagePixels(t *testing.T) {
+	s, _, pixels := cloudAgentVisionFixture(t)
+	input := canvasGenerationInput{
+		Mode: "text", Prompt: "Describe the product",
+		ReferenceImages: []providerMedia{{StorageKey: "resource:ref-one"}},
+		Config: providerConfig{CapabilityConfig: &ModelCapabilityConfig{Text: &TextCapabilityConfig{References: TextReferenceConfig{MaxImages: 1, MaxImageBytes: 1024 * 1024}}}},
+	}
+	// A text gateway's URL preference must not expose a private signed URL
+	// that the gateway may be unable to fetch.
+	if err := s.hydrateGenerationMedia("user", &input, providerMediaHydrationPolicy{preferURL: true, requireURL: true}); err != nil {
+		t.Fatal(err)
+	}
+	want := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pixels)
+	if input.ReferenceImages[0].DataURL != want || input.ReferenceImages[0].URL != "" {
+		t.Fatal("ordinary text planning did not receive stored image pixels")
+	}
+}
+
 func TestCloudAgentVisionUsesStoredPixelsInsteadOfSuppliedData(t *testing.T) {
 	s, _, pixels := cloudAgentVisionFixture(t)
 	input := cloudAgentVisionInput(t, s, "cat")

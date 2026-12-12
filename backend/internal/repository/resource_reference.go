@@ -148,6 +148,11 @@ func (r *Repository) ResourceReferenceSnapshotExcludingAssets(userID string, exc
 		return snapshot, err
 	}
 	snapshot.Direct = append(snapshot.Direct, history...)
+	clipReferences, err := r.ShopClipResourceReferences(userID, resourceIDs)
+	if err != nil {
+		return snapshot, err
+	}
+	snapshot.Direct = append(snapshot.Direct, clipReferences...)
 	var links []model.CreationConversationResource
 	if err := r.db.Where("user_id = ? AND resource_id IN ?", userID, resourceIDs).Find(&links).Error; err != nil {
 		return snapshot, err
@@ -221,6 +226,13 @@ func (r *Repository) ResourceReferenceSnapshotExcludingAssets(userID string, exc
 	}
 	for _, canvas := range canvases {
 		snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "画布", ID: canvas.ID, Title: canvas.Title, PrimaryJSON: canvas.PayloadJSON})
+	}
+	var ecommerceProjects []model.EcommerceProject
+	if err := r.db.Select("id", "name", "draft_json", "plan_json").Where("user_id = ?", userID).Find(&ecommerceProjects).Error; err != nil {
+		return snapshot, err
+	}
+	for _, project := range ecommerceProjects {
+		snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "电商项目", ID: project.ID, Title: project.Name, PrimaryJSON: project.DraftJSON, SecondaryJSON: project.PlanJSON})
 	}
 	if team && len(excludingAssetIDs) != 0 {
 		var snapshots []model.CanvasSnapshot
@@ -319,13 +331,6 @@ func (r *Repository) ResourceReferenceSnapshotExcludingAssets(userID string, exc
 		}
 	}
 
-	var ecommerceProjects []model.EcommerceProject
-	if err := r.db.Where("user_id = ?", userID).Find(&ecommerceProjects).Error; err != nil {
-		return snapshot, err
-	}
-	for _, project := range ecommerceProjects {
-		snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "电商项目", ID: project.ID, Title: project.Name, PrimaryJSON: project.DraftJSON, SecondaryJSON: project.PlanJSON})
-	}
 	var styles []model.StyleProfile
 	if err := r.db.Where("user_id = ?", userID).Find(&styles).Error; err != nil {
 		return snapshot, err
@@ -513,6 +518,13 @@ func (r *Repository) DeleteAssetAndResources(userID string, assetID string, reso
 
 func (r *Repository) DeleteAssetsAndResources(userID string, assetIDs []string, resourceIDs []string, deletionJobs []model.ResourceDeletionJob, deleteReferencedResources bool) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		clipRefs, err := New(tx).ShopClipResourceReferences(userID, resourceIDs)
+		if err != nil {
+			return err
+		}
+		if len(clipRefs) > 0 {
+			return ErrAdminResourceStillReferenced
+		}
 		logReferences, err := New(tx).APICallLogResourceReferences(userID, resourceIDs)
 		if err != nil {
 			return err

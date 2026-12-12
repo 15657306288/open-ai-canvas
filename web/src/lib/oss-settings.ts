@@ -1,4 +1,9 @@
-export type OSSProvider = "aliyun" | "tencent" | "qiniu" | "volcengine" | "s3";
+export type OSSProvider = "aliyun" | "tencent" | "qiniu" | "s3" | "volcengine";
+
+// 火山引擎 TOS 走 S3 兼容域名（仅支持 virtual-hosted 寻址），Endpoint 可由 Region 生成。
+export function volcengineTOSEndpoint(region: string) {
+    return region.trim() ? `https://tos-s3-${region.trim()}.volces.com` : "";
+}
 
 export type S3Preset = "aws" | "r2" | "b2" | "rustfs" | "custom";
 
@@ -10,6 +15,12 @@ export type OSSConnectionTestInput = {
     region: string;
     endpoint: string;
     cdnBaseUrl: string;
+	cdnAuthMode?: string;
+	cdnPrimaryKey?: string;
+	cdnBackupKey?: string;
+	cdnUrlTtlSeconds?: number;
+	cdnSignParam?: string;
+	cdnAuthAlgorithm?: string;
     bucket: string;
     accessKeyId: string;
     accessKeySecret?: string;
@@ -63,7 +74,7 @@ const S3_PRESET_HINTS: Record<S3Preset, { region: string; endpoint: string; help
     },
 };
 
-const CONNECTION_FIELDS = new Set(["provider", "s3Preset", "region", "endpoint", "cdnBaseUrl", "bucket", "accessKeyId", "accessKeySecret", "sessionToken", "pathPrefix", "pathStyle"]);
+const CONNECTION_FIELDS = new Set(["provider", "s3Preset", "region", "endpoint", "cdnBaseUrl", "bucket", "accessKeyId", "accessKeySecret", "sessionToken", "pathPrefix", "pathStyle", "cdnAuthMode", "cdnPrimaryKey", "cdnBackupKey", "cdnUrlTtlSeconds", "cdnSignParam", "cdnAuthAlgorithm"]);
 
 // 火山引擎 TOS 官方地域，见 https://docs.volcengine.com/docs/6349/107356 。
 export const VOLCENGINE_TOS_REGION_HINT = "cn-beijing、cn-shanghai、cn-guangzhou、cn-hongkong、ap-southeast-1、ap-southeast-3";
@@ -127,6 +138,12 @@ export function normalizeOSSConnectionTestInput(input: OSSConnectionTestDraft): 
         region: trimConnectionValue(input.region),
         endpoint: trimConnectionURL(input.endpoint),
         cdnBaseUrl: trimConnectionURL(input.cdnBaseUrl),
+		cdnAuthMode: trimConnectionValue(input.cdnAuthMode),
+		cdnPrimaryKey: trimConnectionValue(input.cdnPrimaryKey),
+		cdnBackupKey: trimConnectionValue(input.cdnBackupKey),
+		cdnUrlTtlSeconds: Number(input.cdnUrlTtlSeconds || 300),
+		cdnSignParam: trimConnectionValue(input.cdnSignParam),
+		cdnAuthAlgorithm: trimConnectionValue(input.cdnAuthAlgorithm),
         bucket: trimConnectionValue(input.bucket),
         accessKeyId: trimConnectionValue(input.accessKeyId),
         accessKeySecret: trimConnectionValue(input.accessKeySecret),

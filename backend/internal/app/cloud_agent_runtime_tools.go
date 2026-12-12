@@ -185,6 +185,9 @@ func cloudAgentToolResult(runID string, state *cloudAgentRuntime, call cloudAgen
 		}
 	}
 	state.event(runID, kind, payload)
+	if err == nil {
+		cloudAgentAdvanceOmniPlan(runID, state, call, result)
+	}
 	state.Canonical.Messages = append(state.Canonical.Messages, map[string]any{"role": "tool", "tool_call_id": call.ID, "content": string(raw)})
 	if err == nil {
 		cloudAgentCompactSupersededReadResult(state, call)
@@ -465,6 +468,9 @@ func (s *Service) advanceCloudAgentReadBatch(run *model.CloudAgentExecution, sta
 }
 
 func (s *Service) advanceCloudAgentTool(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
+	if state != nil && state.OmniPaused {
+		return errCloudAgentAwaitingApproval
+	}
 	if run == nil || state == nil || (run.Status != "running" && run.Status != "queued") {
 		return nil
 	}
@@ -492,6 +498,20 @@ func (s *Service) advanceCloudAgentTool(run *model.CloudAgentExecution, state *c
 	allowed := cloudAgentToolAllowed(state.Request, call.Function.Name)
 	binding, _ := cloudAgentRegistry().Lookup(call.Function.Name)
 	toolPolicy := agenttool.Of(call.Function.Name)
+	if allowed && toolPolicy.Write() && cloudAgentOmniMediaAuthorized(state) && len(state.Plan) == 0 {
+		return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+			cloudAgentRecordToolResult(current, state, call, nil, BadAuthRequest("请先用 plan_update 展示本项目完整执行计划，再创建工作流或提交媒体任务"))
+			return cloudAgentSave(current, state)
+		})
+	}
+	if allowed && toolPolicy.Media() && cloudAgentOmniMediaAuthorized(state) {
+		if state.MediaTaskID == "" && state.AutoPreparedMedia != nil && (!time.Now().Before(state.AutoPreparedMedia.Quote.ExpiresAt) || state.AutoPreparedCallHash != cloudAgentApprovalCallHash(call)) {
+			state.AutoPreparedMedia, state.AutoPreparedCallHash = nil, ""
+		}
+		if state.MediaTaskID != "" || state.AutoPreparedMedia != nil {
+			return s.advanceCloudAgentMedia(run, state, cloudAgentMediaCall(call))
+		}
+	}
 	// 媒体工具在所有模式下都进入审批；其他写入只在 request_approval 下审批。
 	if allowed && toolPolicy.ApprovalRequired(state.Request.PermissionMode) && state.Approval == nil {
 		if call.Function.Name == agenttool.GenerateMediaBatch {
@@ -592,6 +612,12 @@ func (s *Service) advanceCloudAgentTool(run *model.CloudAgentExecution, state *c
 					}
 					return mutationErr
 				}
+			}
+			if preparedMedia != nil && cloudAgentOmniMediaAuthorized(state) {
+				state.AutoPreparedMedia = preparedMedia
+				state.AutoPreparedCallHash = cloudAgentApprovalCallHash(call)
+				state.event(run.ID, "omni_media_admitted", map[string]any{"toolName": call.Function.Name, "modelName": modelName, "prepared": preparedMedia.publicView(), "text": "已按项目授权完成报价和资源校验，准备提交预算内任务"})
+				return cloudAgentSave(current, state)
 			}
 			state.Approval = &cloudAgentApproval{ID: fmt.Sprintf("%s-%d-%d", run.ID, state.Step, state.CallIndex), Call: call, CallHash: cloudAgentApprovalCallHash(call), Preview: preview, ModelName: modelName, Prepared: preparedMedia}
 			if preparedMedia != nil {

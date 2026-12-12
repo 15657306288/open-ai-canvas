@@ -38,6 +38,22 @@ export async function switchUserStorageScope(userId?: string | null, expectedSes
 }
 
 let sessionGeneration = 0;
+let catalogRefreshListenerInstalled = false;
+let lastCatalogRefreshAt = 0;
+
+function installCatalogRefreshOnReturn() {
+    if (catalogRefreshListenerInstalled || typeof window === "undefined") return;
+    catalogRefreshListenerInstalled = true;
+    const refresh = () => {
+        if (document.visibilityState !== "visible" || !useUserStore.getState().user?.id) return;
+        const now = Date.now();
+        if (now - lastCatalogRefreshAt < 15_000) return;
+        lastCatalogRefreshAt = now;
+        void refreshSystemChannels().catch((error) => console.warn("模型目录刷新失败，保留当前配置", error));
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+}
 let catalogRequest: { generation: number; promise: Promise<void> } | undefined;
 let catalogInitialConfig: typeof defaultConfig | undefined;
 
@@ -79,6 +95,7 @@ export async function applyUserSession(payload: AuthSessionPayload, expectedSess
     useUserStore.getState().setRuntimeLimits(payload.runtimeLimits);
     useUserStore.getState().setDrawingEngine(payload.drawingEngine);
     useUserStore.getState().setFeatures(payload.features);
+    installCatalogRefreshOnReturn();
     useUserStore.getState().setReferralAvailable(payload.referralAvailable);
     useUserStore.getState().setUserGroup(payload.userGroup);
     installRemoteUserDataAutoSync();
@@ -210,9 +227,46 @@ export function refreshSystemChannels(): Promise<void> {
 export function modelCatalogChannels(catalog: ModelCatalogResponse): ModelChannel[] {
     if (catalog.source === "system") {
         if (!Array.isArray(catalog.channels)) throw new Error("模型目录响应缺少系统渠道列表");
-        return systemChannelModelChannels(catalog.channels);
+        const channels = systemChannelModelChannels(catalog.channels);
+        if (Array.isArray(catalog.models) && catalog.models.length) channels.push(smartRouteGroupChannel(catalog.models));
+        return channels;
     }
     throw new Error("模型目录响应来源无效");
+}
+
+function smartRouteGroupChannel(groups: PublicLogicalModel[]): ModelChannel {
+    const available = groups.filter((group) => group.available);
+    return {
+        id: "smart-route-groups",
+        name: "智能路由",
+        sortOrder: 10_000,
+        baseUrl: "/api/smart-route-groups",
+        apiKey: "system",
+        apiFormat: "openai",
+        scope: "system",
+        enabled: true,
+        models: available.map((group) => group.code),
+        modelCosts: available.map((group) => ({
+            model: group.code,
+            displayName: group.name,
+            description: group.description,
+            icon: group.icon,
+            capability: group.capability as ModelCapability,
+            pricePolicy: group.pricePolicy,
+            billingMode: group.billingMode,
+            unitPriceMicrocredits: group.unitPriceMicrocredits,
+            inputTokenPriceMicrocredits: group.inputPriceMicrocredits,
+            outputTokenPriceMicrocredits: group.outputPriceMicrocredits,
+            cachedTokenPriceMicrocredits: group.cachedPriceMicrocredits,
+            capabilityConfig: projectLogicalCapability(group.capabilitySpec, group.defaultOptions),
+            logicalModelId: group.id,
+            logicalCapabilitySpec: group.capabilitySpec,
+            logicalCapabilityProfiles: group.capabilityProfiles,
+            logicalPriceTiers: group.priceTiers,
+            defaultOptions: group.defaultOptions,
+            available: group.available,
+        })),
+    };
 }
 
 // 系统渠道模型转换为前端配置格式
@@ -281,6 +335,7 @@ export function systemChannelModelChannels(channels: PublicChannelCatalog[]): Mo
                     logicalPriceTiers,
                     availability: model.availability,
                     available: model.available,
+                    managedNodeOnly: model.managedNodeOnly,
                     referenceVideoBilling: model.capability === "video" && model.referenceVideoBilling === true,
                 };
             }),

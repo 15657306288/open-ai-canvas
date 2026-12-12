@@ -18,6 +18,83 @@ import (
 
 // Agent orchestration is durable; the browser stream never drives execution.
 func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
+	r = r.Group("", agentHandoffMiddleware(svc))
+	r.POST("/agent/omni/quote", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+		var req service.CloudAgentRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		quote, err := svc.CloudAgentOmniQuote(user.ID, req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, quote)
+	})
+	r.POST("/agent/runs/:id/omni-pause", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<10)
+		var req struct {
+			Paused *bool `json:"paused"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil || req.Paused == nil {
+			fail(c, http.StatusBadRequest, errors.New("需要 paused 布尔值"))
+			return
+		}
+		if err := svc.SetCloudAgentOmniPaused(user.ID, c.Param("id"), *req.Paused); err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"paused": *req.Paused})
+	})
+	r.GET("/agent/canvases/:canvasId/conversations", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		view, err := svc.CloudAgentConversationDocument(user.ID, c.Param("canvasId"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, view)
+	})
+	r.PUT("/agent/canvases/:canvasId/conversations", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 12<<20)
+		var request struct {
+			Revision int64           `json:"revision"`
+			Document json.RawMessage `json:"document"`
+		}
+		if err := c.ShouldBindJSON(&request); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		view, err := svc.SaveCloudAgentConversationDocument(user.ID, c.Param("canvasId"), request.Revision, request.Document)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, view)
+	})
 	r.GET("/agent/capabilities", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -30,7 +107,11 @@ func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		capabilities := service.CloudAgentCapabilitySetInfo()
-		ok(c, gin.H{"version": 2, "permissionModes": []string{"read_only", "request_approval", "auto"}, "contextScopes": []string{"canvas"}, "skills": skillsEnabled, "writeTools": true, "billing": "fixed_request", "maxHistoryPairs": 10, "maxHistoryBytes": 64000, "maxSteps": 0, "tools": tools, "capabilitySetVersion": capabilities.Version, "capabilitySetHash": capabilities.Hash, "nodeTypes": capabilities.Nodes})
+		modes := []string{"read_only", "request_approval", "auto"}
+		if svc.CloudAgentOmniAvailable(user.ID) {
+			modes = append(modes, "omni_auto")
+		}
+		ok(c, gin.H{"version": 2, "permissionModes": modes, "contextScopes": []string{"canvas"}, "skills": skillsEnabled, "writeTools": true, "billing": "fixed_request", "maxHistoryPairs": 10, "maxHistoryBytes": 64000, "maxSteps": 0, "tools": tools, "capabilitySetVersion": capabilities.Version, "capabilitySetHash": capabilities.Hash, "nodeTypes": capabilities.Nodes})
 	})
 	// Usage is scoped to the authenticated user's own Agent runs.
 	r.GET("/agent/skills/usage", requireSkillAccess(svc), func(c *gin.Context) {
@@ -498,6 +579,16 @@ func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
 			}
 		}
 	})
+}
+
+func agentHandoffMiddleware(svc *service.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if err := svc.WaitForAgentHandoff(c.Request.Context()); err != nil {
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
 }
 
 func writeAgentSSE(c *gin.Context, event string, id int64, value any) {

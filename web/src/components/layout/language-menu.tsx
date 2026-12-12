@@ -10,8 +10,8 @@ import { useLocaleStore } from "@/stores/use-locale-store";
 import "./language-menu.css";
 
 /**
- * 界面语言入口。顶栏用图标，登录页显示当前语言。
- * 选项显示各语言自称 + 英文名，切换后整页刷新（见 switchLocale）。
+ * 界面语言入口。trigger 决定外观：topbar 与顶栏反馈按钮同款，auth 与登录页「返回首页」同款。
+ * 选项显示各语言自称 + 英文名，切换时不刷新页面，以过渡动画原地更新文案（见 switchLocale）。
  */
 export function LanguageMenu({ variant = "topbar", className }: { variant?: "topbar" | "auth"; className?: string }) {
     const { t } = useTranslation();

@@ -11,9 +11,11 @@ import (
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
+	"yingce/backend/internal/protocol"
 )
 
-const newAPIChannel2TaskSyncMaxAge = 5 * time.Minute
+const newAPIChannel2TaskSyncMaxAge = 2 * time.Hour
+const briaUnknownTaskSyncMaxAge = 2 * time.Minute
 
 // taskWorkerCoordinator 收敛任务领取、租约维护和执行结果落库，避免 Service 同时承担 worker 生命周期与业务命令。
 type taskWorkerCoordinator struct {
@@ -49,7 +51,8 @@ func (s *Service) wakeTaskDispatcher() {
 func (w *taskWorkerCoordinator) start(ctx context.Context) {
 	s := w.service
 	s.startTextReplayCleanup(ctx)
-	s.startCanvasMutationReceiptCleanup(ctx)
+	// Keep durable mutation receipts: an offline canvas journal can be replayed
+	// after the upstream seven-day retention window.
 	s.startSiteTrafficCleanup(ctx)
 	s.startProviderCancellationReconciliation(ctx)
 	s.startBillingReviewAudit(ctx)
@@ -140,7 +143,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), taskExecutionTimeout(task, policy.Task))
+	ctx, cancel := context.WithTimeout(context.Background(), taskAttemptTimeout(task, policy.Task))
 	defer cancel()
 	leaseDone := make(chan struct{})
 	leaseLost := make(chan error, 1)
@@ -171,8 +174,9 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 		}
 	}()
 	defer close(leaseDone)
-	// 回查已提交的上游任务（分离式回查每 15 秒领取一次）不再重复记“开始处理”，避免淹没任务日志。
-	if task.ProviderRequestID == "" || task.PollStage != "poll" {
+	// 回查已提交的上游任务（分离式回查每 15 秒领取一次）和恢复保存作品（等保存名额时每 5 秒领取一次）
+	// 不再重复记“开始处理”，避免淹没任务日志。
+	if task.MediaRecoveryJSON == "" && (task.ProviderRequestID == "" || task.PollStage != "poll") {
 		_ = s.log(task.UserID, task.ID, "info", "后端任务开始处理", "")
 	}
 	s.registerActiveTask(task.ID, cancel)
@@ -190,6 +194,9 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	}
 	if task.Type == model.TaskTypeTimelineRender {
 		return w.processTimelineRender(task, ctx)
+	}
+	if task.Type == model.TaskTypeShopClipAnalysis || task.Type == model.TaskTypeShopClipRender {
+		return w.processShopClip(task, ctx)
 	}
 	if task.MediaRecoveryJSON != "" {
 		result, recoveryErr := s.resumeTaskMedia(ctx, task)
@@ -233,7 +240,22 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 			}
 		}
 	}
-	if err := s.requireCustomChannelsForTaskInput(admissionInput); err != nil {
+	if metadata, ok := admissionInput["metadata"].(map[string]any); ok && metadata["source"] == "drama_production" {
+		// 结果与结算落库后立即推进下一阶段；周期扫描仍负责跨实例通知与恢复。
+		defer s.wakeDramaScheduler()
+	}
+	// A persisted provider ID is a recovery query for an existing paid request;
+	// preserve its completion path even if access is revoked after submission.
+	if task.ProviderRequestID == "" {
+		err = s.requireRetryChannelAccess(task.UserID, task, admissionInput)
+	}
+	if err == nil {
+		err = s.requireCustomChannelsForTaskInput(admissionInput)
+	}
+	if err == nil {
+		err = s.requireAdminForCustomTask(task.UserID, admissionInput)
+	}
+	if err != nil {
 		// A reclaimed task may already have submitted upstream. Keep the existing
 		// review path for that evidence; only an unsent reservation is refundable.
 		attempts, readErr := s.repo.RouteAttempts(task.ID, task.RouteRun)
@@ -248,7 +270,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 		if len(attempts) == 0 && task.RouteRun <= 1 && task.Attempts > 1 {
 			uncertain = true
 		}
-		return terminal.markPreparationFailure(task, "渠道不可用", errors.Join(err, readErr), uncertain, "自定义渠道已关闭，上游请求未发出")
+		return terminal.markPreparationFailure(task, "渠道不可用", errors.Join(err, readErr), uncertain, "个人渠道不可用，上游请求未发出")
 	}
 
 	s.markAgentMemoryCompactRunning(*task)
@@ -273,6 +295,13 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	}
 	routeAttempt, err := s.beginTaskRouteAttempt(task)
 	if err != nil {
+		if task.SmartRouteActive && isRouteDispatchUncertain(err) {
+			if reconcileErr := s.enterSmartRouteReconciliation(task); reconcileErr == nil {
+				return nil
+			} else {
+				return reconcileErr
+			}
+		}
 		return terminal.markPreparationFailure(task, "路由准备失败", err, isRouteDispatchUncertain(err), "路由准备失败，上游请求未发出")
 	}
 	if err := s.taskBilling().MarkBillingRunning(task.BillingOrderID); err != nil {
@@ -304,15 +333,30 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	}
 	providerSucceeded := routeResult.providerSucceeded
 	if err == nil {
-		result, err = s.persistGeneratedMediaResult(task.UserID, result)
+		result, err = s.persistGeneratedTaskMediaResult(task, result)
 	}
 	if err == nil {
 		_, err = s.finalizeCharacterTurnaroundTask(*task, result)
 	}
 	if err != nil {
+		if task.SmartRouteActive && isRouteSubmissionUnknown(err) {
+			if reconcileErr := s.enterSmartRouteReconciliation(task); reconcileErr == nil {
+				return nil
+			} else {
+				return reconcileErr
+			}
+		}
 		channelSlotFailedBeforeRequest := false
 		if code, _ := ChannelSlotFailureDetails(err); code != "" {
 			channelSlotFailedBeforeRequest = true
+		}
+		if task.SmartRouteActive {
+			if attempts, readErr := s.repo.RouteAttempts(task.ID, task.RouteRun); readErr == nil && len(attempts) > 0 {
+				last := attempts[len(attempts)-1]
+				if last.DispatchState == "rejected_no_job" && last.OutboundStartedAt == nil && last.ProviderRequestID == "" {
+					channelSlotFailedBeforeRequest = true
+				}
+			}
 		}
 		// 续租使用独立 context；执行超时不能覆盖真实租约失效，否则旧 worker
 		// 可能在新 worker 接管后继续结算或写入终态。
@@ -443,6 +487,16 @@ func taskExecutionTimeout(task *model.Task, policy RuntimeTaskPolicy) time.Durat
 	return taskExecutionTimeoutWithPolicy(task.Type, policy)
 }
 
+// taskAttemptTimeout 是本次领取的执行时限。恢复保存时生成已经结束，只剩结果下载和入库，
+// 不能再受图片 8 分钟这类生成超时限制，否则慢速结果服务器上仍在传输的作品每次都会被截断。
+func taskAttemptTimeout(task *model.Task, policy RuntimeTaskPolicy) time.Duration {
+	timeout := taskExecutionTimeout(task, policy)
+	if task != nil && task.MediaRecoveryJSON != "" {
+		timeout = max(timeout, mediaRecoveryAttemptTimeout)
+	}
+	return timeout
+}
+
 func taskExecutionTimeoutWithPolicy(taskType string, policy RuntimeTaskPolicy) time.Duration {
 	switch {
 	case strings.HasPrefix(taskType, "canvas_video") || strings.HasPrefix(taskType, "video_"):
@@ -459,6 +513,8 @@ func taskExecutionTimeoutWithPolicy(taskType string, policy RuntimeTaskPolicy) t
 	case taskType == model.TaskTypeTimelineRender:
 		// 渲染是整条时间线的重编码，耗时随长度线性增长。
 		return 60 * time.Minute
+	case taskType == model.TaskTypeShopClipAnalysis || taskType == model.TaskTypeShopClipRender:
+		return 30 * time.Minute
 	default:
 		return time.Duration(policy.DefaultTimeoutMinutes) * time.Minute
 	}
@@ -470,6 +526,12 @@ func (s *Service) shouldDeferProviderTask(task model.Task, decryptedInput string
 		return false
 	}
 	deferSignal := errors.Is(err, context.DeadlineExceeded)
+	if !deferSignal {
+		var upstream providerHTTPError
+		if !errors.As(err, &upstream) || !isProviderTaskNotReadyError(upstream) {
+			deferSignal, _ = retryableVideoPollError(context.Background(), err)
+		}
+	}
 	var pendingErr providerStatePendingError
 	detachedPending := false
 	if errors.As(err, &pendingErr) {
@@ -498,6 +560,21 @@ func (s *Service) shouldDeferProviderTask(task model.Task, decryptedInput string
 	if detachedPending {
 		return false
 	}
+	registry := s.protocolRegistry()
+	if registry != nil {
+		if adapter, ok := declarativeProtocolAdapterForContext(withProtocolRegistry(context.Background(), registry), resolved.InterfaceType); ok {
+			metadata := adapter.Metadata()
+			// A persisted provider ID is recoverable only when the protocol declares
+			// a status query. Synchronous image calls must obey their deadline.
+			if protocolCapabilityMatches(metadata, protocol.Capability(input.Mode)) && strings.TrimSpace(metadata.Poll) != "" {
+				if isVideoTaskType(task.Type) || input.Mode == "video" {
+					// 视频与分离式回查共用总等待上限，上游丢单时不会无限回查。
+					return task.StartedAt == nil || time.Since(*task.StartedAt) < detachedProviderTaskMaxAge
+				}
+				return true
+			}
+		}
+	}
 	if isVideoTaskType(task.Type) || input.Mode == "video" {
 		// 总等待时长与分离式回查共用上限，上游丢单时不会无限回查。
 		canResume := installed && adapter.Metadata().Execution == "declarative" && adapter.Metadata().Poll != "" || !resolved.pinned && resolved.InterfaceType == string(model.ChannelInterfaceNewAPIChannel2)
@@ -506,7 +583,8 @@ func (s *Service) shouldDeferProviderTask(task model.Task, decryptedInput string
 	if input.Mode != "image" && !strings.HasPrefix(task.Type, "canvas_image") {
 		return false
 	}
-	return installed && adapter.Metadata().Poll != "" || !resolved.pinned && (isVolcengineJiMengProtocol(resolved.InterfaceType) || isRunningHubInterface(resolved.InterfaceType))
+	input.Config = resolved
+	return installed && adapter.Metadata().Poll != "" || !resolved.pinned && (isAPIMartGPTImage2(input) || isAPIMartExtImage(input) || isNezhaGateImage(input) || isVolcengineJiMengProtocol(resolved.InterfaceType) || isRunningHubInterface(resolved.InterfaceType))
 }
 
 func providerTaskWaitExpired(task model.Task, now time.Time) bool {
@@ -522,6 +600,36 @@ func (s *Service) shouldDeferVideoProviderTask(task model.Task, decryptedInput s
 	return s.shouldDeferProviderTask(task, decryptedInput, err)
 }
 
+func (s *Service) shouldDeferMediaProviderTask(task model.Task, decryptedInput string, err error) bool {
+	return s.shouldDeferProviderTask(task, decryptedInput, err)
+}
+
+func (s *Service) imageProviderSupportsTaskResume(interfaceType string) bool {
+	interfaceType = strings.TrimSpace(interfaceType)
+	if isVolcengineJiMengProtocol(interfaceType) || isRunningHubInterface(interfaceType) {
+		return true
+	}
+	return s.protocolSupportsTaskResume(interfaceType)
+}
+
+// protocolSupportsTaskResume 判断协议是否声明了按上游任务 ID 回查的 poll 操作。
+func (s *Service) protocolSupportsTaskResume(interfaceType string) bool {
+	metadata, ok := s.protocolMetadata(strings.TrimSpace(interfaceType))
+	return ok && strings.TrimSpace(metadata.Poll) != ""
+}
+
+// videoProviderSupportsTaskResume 决定视频任务超过单次执行时限后能否继续回查原任务。
+// 声明式插件带着上游任务 ID 恢复时只走 poll、不会再次 create（见 runProtocolAdapterTaskWithPolicy），
+// 所以声明了 poll 即可续查；手写协议只保留已核实只读回查的 NewAPI Channel 2。
+func (s *Service) videoProviderSupportsTaskResume(interfaceType string) bool {
+	interfaceType = strings.TrimSpace(interfaceType)
+	metadata, ok := s.protocolMetadata(interfaceType)
+	if ok && metadata.Execution == "declarative" && strings.TrimSpace(metadata.Poll) != "" {
+		return true
+	}
+	return interfaceType == string(model.ChannelInterfaceNewAPIChannel2)
+}
+
 func newAPIChannel2TaskSyncExpired(task model.Task, err error, now time.Time) bool {
 	var pendingErr providerStatePendingError
 	if !errors.As(err, &pendingErr) || strings.TrimSpace(pendingErr.TaskID) == "" || strings.TrimSpace(pendingErr.TaskID) != strings.TrimSpace(task.ProviderRequestID) {
@@ -530,7 +638,12 @@ func newAPIChannel2TaskSyncExpired(task model.Task, err error, now time.Time) bo
 	if task.StartedAt == nil {
 		return true
 	}
-	return !now.Before(task.StartedAt.Add(newAPIChannel2TaskSyncMaxAge))
+	maxAge := newAPIChannel2TaskSyncMaxAge
+	var upstream providerHTTPError
+	if errors.As(pendingErr.Cause, &upstream) && upstream.Status == "Bria status UNKNOWN" {
+		maxAge = briaUnknownTaskSyncMaxAge
+	}
+	return !now.Before(task.StartedAt.Add(maxAge))
 }
 
 func taskTimeoutMessage(taskType string) string {

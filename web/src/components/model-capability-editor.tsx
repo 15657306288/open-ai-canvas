@@ -162,6 +162,7 @@ export function ModelCapabilityEditor({ value, onChange, protocol, definition, c
                             <>
                                 <NumberField label="参考音频最多段数" value={profile.references.maxAudios} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxAudios: value || 0 })} />
                                 <NumberField label="单个音频上限 MB" value={bytesToMB(profile.references.maxAudioBytes)} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxAudioBytes: mbToBytes(value) })} />
+                                <NumberField label="单个音频最长秒数" value={profile.references.maxAudioDurationSeconds} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxAudioDurationSeconds: value || 0 })} />
                                 <NumberField
                                     label="参考音频总时长上限（秒，0 为不限）"
                                     value={profile.references.maxTotalAudioDurationSeconds ?? 0}
@@ -175,6 +176,8 @@ export function ModelCapabilityEditor({ value, onChange, protocol, definition, c
                     <ReferenceCard title="视频引用" description="视频数量、大小与时长限制">
                         <NumberField label="参考视频最多段数" value={profile.references.maxVideos} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxVideos: value || 0 })} />
                         <NumberField label="单个视频上限 MB" value={bytesToMB(profile.references.maxVideoBytes)} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxVideoBytes: mbToBytes(value) })} />
+                        <NumberField label="单个视频最长秒数" value={profile.references.maxVideoDurationSeconds} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxVideoDurationSeconds: value || 0 })} />
+                        <NumberField label="参考视频+输出合计最长秒数" value={profile.references.maxVideoOutputTotalSeconds || 0} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxVideoOutputTotalSeconds: value || 0 })} />
                         <NumberField
                             label="参考视频总时长上限（秒，0 为不限）"
                             value={profile.references.maxTotalVideoDurationSeconds ?? 0}
@@ -308,6 +311,8 @@ export function ModelCapabilityEditor({ value, onChange, protocol, definition, c
                         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                             <NumberField label="参考视频最多段数" value={profile.references.maxVideos} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxVideos: value || 0 })} />
                             <NumberField label="单个视频上限 MB" value={bytesToMB(profile.references.maxVideoBytes)} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxVideoBytes: mbToBytes(value) })} />
+                            <NumberField label="单个视频最长秒数" value={profile.references.maxVideoDurationSeconds} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxVideoDurationSeconds: value || 0 })} />
+                            <NumberField label="参考视频+输出合计最长秒数" value={profile.references.maxVideoOutputTotalSeconds || 0} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxVideoOutputTotalSeconds: value || 0 })} />
                             <NumberField
                                 label="参考视频总时长上限（秒，0 为不限）"
                                 value={profile.references.maxTotalVideoDurationSeconds ?? 0}
@@ -343,6 +348,7 @@ export function ModelCapabilityEditor({ value, onChange, protocol, definition, c
                         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                             <NumberField label="参考音频最多段数" value={profile.references.maxAudios} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxAudios: value || 0 })} />
                             <NumberField label="单个音频上限 MB" value={bytesToMB(profile.references.maxAudioBytes)} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxAudioBytes: mbToBytes(value) })} />
+                            <NumberField label="单个音频最长秒数" value={profile.references.maxAudioDurationSeconds} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxAudioDurationSeconds: value || 0 })} />
                             <NumberField
                                 label="参考音频总时长上限（秒，0 为不限）"
                                 value={profile.references.maxTotalAudioDurationSeconds ?? 0}
@@ -365,6 +371,7 @@ export function ModelCapabilityEditor({ value, onChange, protocol, definition, c
 }
 
 function TextCapabilityEditor({ value, onChange, protocol, disabled, section }: Pick<Props, "value" | "onChange" | "protocol" | "disabled" | "section">) {
+    const nonStreamingAPIMartVision = ["apimart-gemini-vision", "apimart-claude-vision", "apimart-qwen-vision"].includes(protocol || "");
     const profile = normalizeModelCapabilityConfig(value || defaultModelCapabilityConfig(protocol)).text!;
     const update = (patch: Partial<TextCapabilityConfig>) => {
         onChange?.({ version: 1, text: { ...profile, ...patch } });
@@ -402,9 +409,9 @@ function TextCapabilityEditor({ value, onChange, protocol, disabled, section }: 
                 <CapabilityGroup title="输出方式" description="控制向上游文本模型请求的响应方式。">
                     <ParameterField
                         label="SSE 流式输出"
-                        description="启用后发送 stream=true，并实时推送文本增量；关闭时等待完整 JSON 响应。"
-                        supported={profile.streaming !== false}
-                        disabled={Boolean(disabled)}
+                        description={nonStreamingAPIMartVision ? "此协议使用非流式响应，等待完整 JSON 后返回。" : "启用后发送 stream=true，并实时推送文本增量；关闭时等待完整 JSON 响应。"}
+                        supported={!nonStreamingAPIMartVision && profile.streaming !== false}
+                        disabled={Boolean(disabled) || nonStreamingAPIMartVision}
                         onChange={(streaming) => update({ streaming })}
                     />
                 </CapabilityGroup>

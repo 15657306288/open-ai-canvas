@@ -33,6 +33,7 @@ const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query
 const { App, ConfigProvider } = await import("antd");
 const { default: DramaCreatePage } = await import("@/pages/projects/create");
 const { DEFAULT_STORYBOARD } = await import("@/lib/drama/storyboard");
+const { findDramaStyle, DRAMA_STYLES } = await import("@/lib/drama/drama-styles");
 const { apiClient } = await import("@/services/api/request");
 const { useUserStore } = await import("@/stores/use-user-store");
 
@@ -197,4 +198,34 @@ test("首次读取推荐失败可以重试，空白入口也显示推荐名称",
     await click("重新读取");
     expect(host.textContent).toContain(`平台推荐 · ${recommended.name}`);
     expect(fetched.filter((path) => path === recommendedPath)).toHaveLength(2);
+});
+
+test("风格库选择后保存真实风格快照，分类筛选不改变选择", async () => {
+    await openPage();
+    expect(host.querySelectorAll(".drama-style-pick").length).toBe(DRAMA_STYLES.length);
+    await click("3D 材质");
+    await click("毛线小世界");
+    expect(host.querySelector('.drama-style-pick[aria-pressed="true"]')?.textContent).toContain("毛线小世界");
+    await click("电影摄影");
+    expect(host.querySelectorAll(".drama-style-pick").length).toBe(10);
+    expect(host.querySelector(".drama-style-composition-selection")?.textContent).toContain("毛线小世界");
+    await click("保存为草稿");
+    const style = findDramaStyle("mat-knit")!;
+    expect(submitted[0]).toMatchObject({ draft: { styleId: style.id }, settings: { styleName: style.name, stylePrompt: style.prompt } });
+    expect(submitted[0].settings?.stylePrompt).toContain("编织纹理");
+    expect(submitted[0].settings?.stylePrompt).toContain("贯穿策划");
+});
+
+test("恢复草稿后保持选中预设与完整生成提示词", async () => {
+    const previous = draft.form.styleId;
+    draft.form.styleId = "scifi-steam";
+    try {
+        await openPage(true);
+        expect(host.querySelector('.drama-style-pick[aria-pressed="true"]')?.textContent).toContain("蒸汽朋克");
+        await click("保存为草稿");
+        const style = findDramaStyle("scifi-steam")!;
+        expect(submitted[0].settings).toMatchObject({ styleName: style.name, stylePrompt: style.prompt });
+    } finally {
+        draft.form.styleId = previous;
+    }
 });

@@ -30,12 +30,13 @@ func TestAdminAPICallLogDimensionsFollowOwnedPreview(t *testing.T) {
 		if err := db.Create(&task).Error; err != nil {
 			t.Fatal(err)
 		}
-		log := model.ApiCallLog{ID: source, TaskID: source, UserID: "artist", Capability: "image", RequestKind: "create"}
+		// 线上规则：只有成功的请求日志才显示任务媒体（失败的主路由尝试不能继承备用路由的结果）。
+		log := model.ApiCallLog{ID: source, TaskID: source, UserID: "artist", Capability: "image", RequestKind: "create", Status: model.ApiCallStatusSucceeded}
 		if err := db.Create(&log).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := db.Create(&model.ApiCallLog{ID: "other-task-owner", TaskID: "artwork", UserID: "another-artist", Capability: "image", RequestKind: "create"}).Error; err != nil {
+	if err := db.Create(&model.ApiCallLog{ID: "other-task-owner", TaskID: "artwork", UserID: "another-artist", Capability: "image", RequestKind: "create", Status: model.ApiCallStatusSucceeded}).Error; err != nil {
 		t.Fatal(err)
 	}
 	page, err := service.AdminAPICallLogs(&model.User{Role: model.UserRoleAdmin}, APICallLogQuery{})

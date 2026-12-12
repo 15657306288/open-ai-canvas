@@ -321,6 +321,7 @@ func manifestRequestValues(request GenerationRequest) map[string]any {
 	output.Watermark = output.Watermark || request.Watermark
 	outputValue, _ := requestAsManifestValue(output)
 	providerOptionsValue, _ := requestAsManifestValue(request.ProviderOptions)
+	draftValue, _ := requestAsManifestValue(request.VideoDraft)
 	if providerOptionsValue == nil {
 		providerOptionsValue = map[string]any{}
 	}
@@ -330,7 +331,7 @@ func manifestRequestValues(request GenerationRequest) map[string]any {
 	if request.Capability == CapabilityText {
 		textMessages, textInput = manifestTextValues(messages, request)
 	}
-	return map[string]any{
+	values := map[string]any{
 		"textMessages":    textMessages,
 		"textInput":       textInput,
 		"capability":      request.Capability,
@@ -352,8 +353,19 @@ func manifestRequestValues(request GenerationRequest) map[string]any {
 		"operation":       request.Operation,
 		"output":          outputValue,
 		"providerOptions": providerOptionsValue,
+		"videoDraft":      draftValue,
 		"extra":           request.Extra,
 	}
+	if request.OmitGenerateAudio {
+		// A model that does not support audio must not receive this field, even
+		// as false. Missing references evaluate to nil and are omitted by the
+		// manifest renderer for direct and nested request mappings.
+		delete(values, "generateAudio")
+		if outputMap, ok := outputValue.(map[string]any); ok {
+			delete(outputMap, "generateAudio")
+		}
+	}
+	return values
 }
 
 func hasSystemMessage(messages []Message) bool {

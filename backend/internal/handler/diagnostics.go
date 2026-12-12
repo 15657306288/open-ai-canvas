@@ -16,6 +16,10 @@ func RegisterDiagnosticsRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
+		if err := svc.RequireAdmin(user); err != nil {
+			failService(c, err)
+			return
+		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<20)
 		var req service.DiagnosticExportRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
@@ -33,6 +37,10 @@ func RegisterDiagnosticsRoutes(r *gin.RouterGroup, svc *service.Service) {
 	r.POST("/diagnostics/export", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
+			failService(c, err)
+			return
+		}
+		if err := svc.RequireAdmin(user); err != nil {
 			failService(c, err)
 			return
 		}

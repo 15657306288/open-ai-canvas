@@ -28,6 +28,13 @@ function readStorageScope() {
     }
 }
 
+/** 本机上次是否以账号身份使用过工作区。只用作启动预取的提示，不代表登录有效。 */
+export function hasRememberedUserScope() {
+    if (typeof window === "undefined") return false;
+    const scope = readStorageScope();
+    return Boolean(scope && scope !== GUEST_SCOPE);
+}
+
 function advanceSessionVersion() {
     sessionVersion += 1;
     sessionController.abort();

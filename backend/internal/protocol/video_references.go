@@ -3,17 +3,20 @@ package protocol
 import (
 	"errors"
 	"fmt"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
 )
 
 type VideoReferenceContract struct {
-	Layout               string          `json:"layout"`
-	Token                string          `json:"token,omitempty"`
-	Models               map[string]int  `json:"models,omitempty"`
-	MaxImagesByOperation map[string]*int `json:"maxImagesByOperation,omitempty"`
-	DramaTailFrame       string          `json:"dramaTailFrame,omitempty"`
+	Layout                string          `json:"layout"`
+	Token                 string          `json:"token,omitempty"`
+	Models                map[string]int  `json:"models,omitempty"`
+	ModelPatterns         []string        `json:"modelPatterns,omitempty"`
+	AllowUnnumberedImages bool            `json:"allowUnnumberedImages,omitempty"`
+	MaxImagesByOperation  map[string]*int `json:"maxImagesByOperation,omitempty"`
+	DramaTailFrame        string          `json:"dramaTailFrame,omitempty"`
 }
 
 const (
@@ -73,14 +76,34 @@ func (rule VideoReferenceContract) valid() bool {
 			return false
 		}
 	}
+	for _, pattern := range rule.ModelPatterns {
+		if _, err := path.Match(pattern, ""); err != nil || strings.TrimSpace(pattern) == "" || pattern == "*" {
+			return false
+		}
+	}
 	if rule.Layout == "media-tokens" || rule.Layout == "omni-contents" {
 		return rule.Token == ""
 	}
 	return videoReferenceReaders[rule.Layout] != nil && strings.Count(rule.Token, "{n}") == 1
 }
 
+func (rule *VideoReferenceContract) SupportsNumbering(model string) bool {
+	if rule == nil {
+		return false
+	}
+	if rule.Models[model] > 0 || len(rule.Models) == 0 && len(rule.ModelPatterns) == 0 {
+		return true
+	}
+	for _, pattern := range rule.ModelPatterns {
+		if matched, _ := path.Match(pattern, model); matched {
+			return true
+		}
+	}
+	return false
+}
+
 func (rule *VideoReferenceContract) DramaTailFrameMode(model string) string {
-	if rule == nil || len(rule.Models) > 0 && rule.Models[model] == 0 && rule.DramaTailFrame != DramaTailFrameParallel {
+	if rule == nil || !rule.SupportsNumbering(model) && rule.DramaTailFrame != DramaTailFrameParallel {
 		return ""
 	}
 	return rule.DramaTailFrame
@@ -90,7 +113,7 @@ func (rule *VideoReferenceContract) CheckNumbering(provider, model string) error
 	if rule == nil {
 		return fmt.Errorf("视频协议 %s 未声明参考图编号规则，请更换协议或调整本段参考图和正文", provider)
 	}
-	if len(rule.Models) > 0 && rule.Models[model] == 0 {
+	if !rule.SupportsNumbering(model) {
 		return fmt.Errorf("视频协议 %s 的工作流 %s 未声明可编号的参考图，请改选支持多图参考的工作流或调整本段参考图和正文", provider, model)
 	}
 	return nil

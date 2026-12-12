@@ -1,11 +1,11 @@
 import copy from "copy-to-clipboard";
 import { App } from "antd";
-
-const COPIED_HINT = "已复制";
+import { useTranslation } from "react-i18next";
 
 export function useCopyText() {
+    const { t } = useTranslation();
     const feedback = App.useApp().message;
-    return (value: string, successText = COPIED_HINT) => {
+    return (value: string, successText = t("workspace.copy.copied")) => {
         copy(String(value));
         feedback.success(successText);
     };

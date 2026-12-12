@@ -18,6 +18,7 @@ type CreateProjectRequest struct {
 	Name              string `json:"name"`
 	Type              string `json:"type"`
 	AspectRatio       string `json:"aspectRatio"`
+	VideoResolution   string `json:"videoResolution"`
 	SourceType        string `json:"sourceType"`
 	Description       string `json:"description"`
 	StylePresetID     string `json:"stylePresetId"`
@@ -30,6 +31,7 @@ type UpdateProjectRequest struct {
 	Name              string  `json:"name"`
 	Type              string  `json:"type"`
 	AspectRatio       string  `json:"aspectRatio"`
+	VideoResolution   *string `json:"videoResolution"`
 	SourceType        string  `json:"sourceType"`
 	Description       *string `json:"description"`
 	CoverResourceID   *string `json:"coverResourceId"`
@@ -38,6 +40,15 @@ type UpdateProjectRequest struct {
 	DefaultImageModel *string `json:"defaultImageModel"`
 	DefaultVideoModel *string `json:"defaultVideoModel"`
 	Status            string  `json:"status"`
+}
+
+func validProjectVideoResolution(value string) bool {
+	switch value {
+	case "480", "720", "1080", "1440", "2160":
+		return true
+	default:
+		return false
+	}
 }
 
 type CreateProjectUnitRequest struct {
@@ -232,6 +243,13 @@ func (s *Service) CreateProject(userID string, req CreateProjectRequest) (model.
 	if aspectRatio == "" {
 		aspectRatio = "9:16"
 	}
+	videoResolution := strings.TrimSpace(req.VideoResolution)
+	if videoResolution == "" {
+		videoResolution = "720"
+	}
+	if !validProjectVideoResolution(videoResolution) {
+		return model.Project{}, BadAuthRequest("不支持的项目视频分辨率")
+	}
 	sourceType := strings.TrimSpace(req.SourceType)
 	if sourceType == "" {
 		sourceType = "blank"
@@ -253,7 +271,7 @@ func (s *Service) CreateProject(userID string, req CreateProjectRequest) (model.
 	if err != nil {
 		return model.Project{}, err
 	}
-	project := model.Project{ID: newID(), UserID: userID, Name: name, Type: projectType, AspectRatio: aspectRatio, SourceType: sourceType, Description: strings.TrimSpace(req.Description), StylePresetID: stylePresetID, StyleProfileJSON: styleProfileJSON, DefaultImageModel: defaultImageModel, DefaultVideoModel: defaultVideoModel, Status: model.ProjectStatusActive, Revision: 1, CreatedAt: now, UpdatedAt: now}
+	project := model.Project{ID: newID(), UserID: userID, Name: name, Type: projectType, AspectRatio: aspectRatio, VideoResolution: videoResolution, SourceType: sourceType, Description: strings.TrimSpace(req.Description), StylePresetID: stylePresetID, StyleProfileJSON: styleProfileJSON, DefaultImageModel: defaultImageModel, DefaultVideoModel: defaultVideoModel, Status: model.ProjectStatusActive, Revision: 1, CreatedAt: now, UpdatedAt: now}
 	if err := s.repo.CreateProject(&project); err != nil {
 		if errors.Is(err, repository.ErrProjectNameConflict) {
 			// 项目名称冲突需要明确返回 409，页面才能按已有逻辑换一个名称重试。
@@ -287,6 +305,13 @@ func (s *Service) UpdateProject(userID string, id string, req UpdateProjectReque
 	}
 	if value := strings.TrimSpace(req.AspectRatio); value != "" {
 		project.AspectRatio = value
+	}
+	if req.VideoResolution != nil {
+		value := strings.TrimSpace(*req.VideoResolution)
+		if !validProjectVideoResolution(value) {
+			return model.Project{}, BadAuthRequest("不支持的项目视频分辨率")
+		}
+		project.VideoResolution = value
 	}
 	if value := strings.TrimSpace(req.SourceType); value != "" {
 		project.SourceType = value

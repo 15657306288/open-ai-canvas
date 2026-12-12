@@ -16,7 +16,6 @@ function useResourceDisplayUrl(storageKey: string | undefined, variant: "origina
         if (!storageKey) return;
         let cancelled = false;
         getResourceAccess(storageKey, "display", variant)
-            .catch(() => (variant === "thumbnail" ? getResourceAccess(storageKey, "display", "original") : Promise.reject(new Error("resource unavailable"))))
             .then((access) => {
                 if (!cancelled) setResolved({ key, url: resolveResourceAccessURL(access.url), failed: false });
             })

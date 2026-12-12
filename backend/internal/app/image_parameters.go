@@ -265,14 +265,6 @@ func singleImageSizeTier(image *ImageCapabilityConfig) (string, bool) {
 			return fmt.Sprint(field.Default), true
 		}
 	}
-	if image.Resolution.Default != "" && image.Resolution.Default != "auto" {
-		return image.Resolution.Default, true
-	}
-	if image.Quality.Default != "" {
-		if tier := imageResolutionTier(image.Quality.Default); tier != "" {
-			return tier, true
-		}
-	}
 	for _, preset := range image.Size.Presets {
 		if preset.Size == image.Size.Default {
 			return preset.Tier, true
@@ -290,41 +282,13 @@ func singleImageSizeTier(image *ImageCapabilityConfig) (string, bool) {
 	return tier, true
 }
 
-// A pixel outbound contract must not leave a ratio unresolved merely because
-// its independent resolution switch is disabled. Prefer declared defaults, then
-// use a stable 1K tier so 16:9 becomes the configured 1824x1024 preset.
-func pixelOutboundImageSizeTier(image *ImageCapabilityConfig) string {
-	if tier, ok := singleImageSizeTier(image); ok {
-		return tier
-	}
-	tiers := make([]string, 0, len(image.Size.Presets))
-	seen := map[string]bool{}
-	for _, preset := range image.Size.Presets {
-		tier := strings.TrimSpace(preset.Tier)
-		if tier == "" || seen[tier] {
-			continue
-		}
-		seen[tier] = true
-		tiers = append(tiers, tier)
-	}
-	if seen["1k"] {
-		return "1k"
-	}
-	if len(tiers) > 0 {
-		return tiers[0]
-	}
-	return ""
-}
-
 func activeImageSizePresets(image *ImageCapabilityConfig) []ImageSizePreset {
 	if image.Parameters == nil || image.Resolution.Supported {
 		return image.Size.Presets
 	}
 	declaresResolution := false
-	pixelOutbound := false
 	for _, field := range image.Parameters {
 		declaresResolution = declaresResolution || field.Name == "imageResolution"
-		pixelOutbound = pixelOutbound || field.Name == "size" && field.IsEnabled() && field.Encoding == "pixels"
 	}
 	// A model with only exact pixel sizes has no independent resolution switch.
 	// Preserve every configured pixel group; only an explicitly disabled field
@@ -332,16 +296,9 @@ func activeImageSizePresets(image *ImageCapabilityConfig) []ImageSizePreset {
 	if !declaresResolution && image.Size.Parameter == "size" {
 		return image.Size.Presets
 	}
-	var tier string
-	if pixelOutbound {
-		tier = pixelOutboundImageSizeTier(image)
-	} else if selected, ok := singleImageSizeTier(image); ok {
-		tier = selected
-	} else {
+	tier, ok := singleImageSizeTier(image)
+	if !ok {
 		return nil
-	}
-	if tier == "" {
-		return image.Size.Presets
 	}
 	result := make([]ImageSizePreset, 0, len(image.Size.Presets))
 	for _, preset := range image.Size.Presets {
@@ -513,6 +470,15 @@ func validateImageParameterPriceSelector(parameters []protocol.ImageParameter, s
 			}
 			continue
 		}
+		if name == "resolution" {
+			// MeiYeAI stores pixel-tier prices under this legacy selector. It is
+			// billing metadata, never a provider image parameter. Model-specific
+			// preset support is checked when the administrator saves the tier.
+			if value != "" && value != "*" && !isImageResolutionTier(value) {
+				return BadAuthRequest("图片价格分辨率档位无效")
+			}
+			continue
+		}
 		p, ok := allowed[name]
 		if !ok {
 			return BadAuthRequest("当前图片模型未声明此计价参数：" + name)
@@ -625,6 +591,12 @@ func imagePriceSelectorForParameters(parameters []protocol.ImageParameter, inten
 		if value, ok := intent.Options[p.Name]; ok && p.IsEnabled() && p.Pricing && value != nil {
 			selector[p.Name] = fmt.Sprint(value)
 		}
+	}
+	// Existing MeiYeAI prices use a separate resolution tier inferred from
+	// the selected pixel size. Keep it available alongside v1.6.8 parameter
+	// selectors without adding a provider request field.
+	if resolution := skuSelectorForIntent(intent)["resolution"]; resolution != "" {
+		selector["resolution"] = resolution
 	}
 	return selector
 }

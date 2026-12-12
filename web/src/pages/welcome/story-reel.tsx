@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { useEffect, useRef, type RefObject } from "react";
 import * as THREE from "three";
 import { translate } from "@/i18n";
@@ -68,6 +69,7 @@ function imageTexture(image: HTMLImageElement, index: number, type: "film" | "sc
 }
 
 export default function StoryReel({ look, progress, paused, onReady, onError }: Props) {
+    useTranslation();
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const pausedRef = useRef(paused);
     const callbacks = useRef({ onReady, onError });

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -90,11 +91,97 @@ func (a manifestAdapter) ParseUpload(_ context.Context, body []byte) (string, er
 	if err != nil {
 		return "", err
 	}
-	id := manifestResponseString(a.manifest.Upload.ID, map[string]any{"response": payload})
+	env := map[string]any{"response": payload}
+	id := manifestResponseString(a.manifest.Upload.ID, env)
 	if id == "" {
+		if message := manifestResponseString(a.manifest.Upload.Message, env); message != "" {
+			return "", fmt.Errorf("上游素材上传失败：%s", message)
+		}
 		return "", fmt.Errorf("上游素材上传没有返回素材 ID")
 	}
 	return id, nil
+}
+
+func (a manifestAdapter) TransferUploadDeclared() bool {
+	return a.manifest.Upload != nil && a.manifest.Upload.Transfer != nil
+}
+
+func manifestUploadEnv(c RequestContext, media MediaReference, payload map[string]any, uploadID string) map[string]any {
+	env := map[string]any{"request": manifestRequestValues(c.Request), "media": manifestMediaValues([]MediaReference{media})[0]}
+	if payload != nil {
+		env["response"] = payload
+	}
+	if uploadID != "" {
+		env["upload"] = map[string]any{"id": uploadID}
+	}
+	return env
+}
+
+func manifestUploadFailure(message any, env map[string]any, fallback string) error {
+	if text := manifestResponseString(message, env); text != "" {
+		return fmt.Errorf("上游素材上传失败：%s", text)
+	}
+	return fmt.Errorf("上游素材上传失败：%s", fallback)
+}
+
+// ParseUploadTransfer 从申请响应取出素材 ID 与直传地址。直传地址必须是 HTTPS，
+// 宿主只把媒体字节发到这个地址，不附带渠道凭证。
+func (a manifestAdapter) ParseUploadTransfer(_ context.Context, c RequestContext, media MediaReference, body []byte) (MediaUploadTransfer, error) {
+	upload := a.manifest.Upload
+	if upload == nil || upload.Transfer == nil {
+		return MediaUploadTransfer{}, fmt.Errorf("protocol %s has no upload transfer step", a.manifest.Metadata.ID)
+	}
+	payload, err := decodeObject(body)
+	if err != nil {
+		return MediaUploadTransfer{}, err
+	}
+	env := manifestUploadEnv(c, media, payload, "")
+	id := manifestResponseString(upload.ID, env)
+	if id == "" {
+		return MediaUploadTransfer{}, manifestUploadFailure(upload.Message, env, "上游没有返回素材 ID")
+	}
+	target := manifestResponseString(upload.Transfer.URL, env)
+	parsed, err := url.Parse(target)
+	if target == "" || err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Host == "" {
+		return MediaUploadTransfer{}, manifestUploadFailure(upload.Message, env, "上游没有返回有效的 HTTPS 上传地址")
+	}
+	headers, err := evaluateManifestStringMap(upload.Transfer.Headers, env)
+	if err != nil {
+		return MediaUploadTransfer{}, fmt.Errorf("evaluate upload transfer headers: %w", err)
+	}
+	method := strings.ToUpper(strings.TrimSpace(upload.Transfer.Method))
+	if method == "" {
+		method = http.MethodPut
+	}
+	return MediaUploadTransfer{ID: id, Method: method, URL: target, Headers: headers}, nil
+}
+
+func (a manifestAdapter) BuildUploadConfirm(_ context.Context, c RequestContext, media MediaReference, uploadID string) (RequestSpec, bool, error) {
+	if a.manifest.Upload == nil || a.manifest.Upload.Confirm == nil {
+		return RequestSpec{}, false, nil
+	}
+	values := manifestMediaValues([]MediaReference{media})
+	spec, err := buildManifestOperationWithEnv(a.manifest.Upload.Confirm.ManifestOperation, a.manifest.Auth, c.Request, "", map[string]any{"media": values[0], "upload": map[string]any{"id": uploadID}})
+	return spec, true, err
+}
+
+func (a manifestAdapter) ParseUploadConfirm(_ context.Context, c RequestContext, media MediaReference, uploadID string, body []byte) error {
+	if a.manifest.Upload == nil || a.manifest.Upload.Confirm == nil || a.manifest.Upload.Confirm.Assert == nil {
+		return nil
+	}
+	payload, err := decodeObject(body)
+	if err != nil {
+		return err
+	}
+	env := manifestUploadEnv(c, media, payload, uploadID)
+	value, err := evaluateManifestValue(a.manifest.Upload.Confirm.Assert, env)
+	if err != nil {
+		return fmt.Errorf("evaluate upload confirm assert: %w", err)
+	}
+	if !manifestTruthy(value) {
+		return manifestUploadFailure(a.manifest.Upload.Confirm.Message, env, "上游素材校验未通过")
+	}
+	return nil
 }
 
 func (a manifestAdapter) BuildCreate(_ context.Context, c RequestContext) (RequestSpec, error) {
@@ -105,7 +192,13 @@ func (a manifestAdapter) BuildCreate(_ context.Context, c RequestContext) (Reque
 	if err != nil {
 		return RequestSpec{}, err
 	}
-	env := manifestRequestEnv(request, "", nil)
+	finalizing := request.VideoDraft != nil && request.VideoDraft.TaskID != ""
+	operationSpec, sourceTaskID := a.manifest.Create, ""
+	if finalizing && a.manifest.FinalizeDraft != nil {
+		operationSpec = *a.manifest.FinalizeDraft
+		sourceTaskID = request.VideoDraft.TaskID
+	}
+	env := manifestRequestEnv(request, sourceTaskID, nil)
 	bindings := make(map[string]any, len(a.manifest.RequestBindings))
 	env["bindings"] = bindings
 	for _, binding := range a.manifest.RequestBindings {
@@ -118,7 +211,7 @@ func (a manifestAdapter) BuildCreate(_ context.Context, c RequestContext) (Reque
 	if err := validateManifestRequest(a.manifest.Validations, env); err != nil {
 		return RequestSpec{}, err
 	}
-	if modes := a.manifest.Metadata.VideoModes; len(modes) > 0 {
+	if modes := a.manifest.Metadata.VideoModes; !finalizing && len(modes) > 0 {
 		operation := defaultValue(request.Operation, manifestString(bindings["operation"]))
 		limit, ok := modes[request.Model][operation]
 		if !ok {
@@ -145,16 +238,16 @@ func (a manifestAdapter) BuildCreate(_ context.Context, c RequestContext) (Reque
 			return RequestSpec{}, fmt.Errorf("%s 的 %s 模式不支持画幅 %s", request.Model, operation, ratio)
 		}
 	}
-	if request.Capability == "" || request.Capability == CapabilityVideo {
+	if !finalizing && (request.Capability == "" || request.Capability == CapabilityVideo) {
 		if limit, limited := a.manifest.Metadata.VideoReferences.ImageLimit(request.Model, request.Operation); limited && len(request.Images) > limit {
 			return RequestSpec{}, fmt.Errorf("视频协议 %s 的当前工作流和生成方式最多发送 %d 张图片，当前有 %d 张", a.manifest.Metadata.ID, limit, len(request.Images))
 		}
 	}
-	spec, err := renderManifestOperation(a.manifest.Create, a.manifest.Auth, request, "", env)
+	spec, err := renderManifestOperation(operationSpec, a.manifest.Auth, request, sourceTaskID, env)
 	if err != nil {
 		return RequestSpec{}, err
 	}
-	return completeCommonImageRequest(spec, a.manifest.Create, request)
+	return completeCommonImageRequest(spec, operationSpec, request)
 }
 
 func (a manifestAdapter) BuildAgent(_ context.Context, c AgentRequestContext) (RequestSpec, error) {
@@ -545,6 +638,20 @@ func mediaReferencesFromManifestValue(value any, kind string, ephemeral bool) []
 			}
 			result = append(result, reference)
 		case map[string]any:
+			// APIMart task results can put multiple media URLs in one object's
+			// `url` array. Keep each URL as a separate output instead of
+			// serializing the array into a non-downloadable JSON string.
+			if urls, ok := typed["url"].([]any); ok {
+				for _, url := range urls {
+					copy := make(map[string]any, len(typed))
+					for key, value := range typed {
+						copy[key] = value
+					}
+					copy["url"] = url
+					result = append(result, mediaReferencesFromManifestValue(copy, kind, ephemeral)...)
+				}
+				continue
+			}
 			reference := MediaReference{
 				ID: manifestString(typed["id"]), URL: manifestString(typed["url"]), DataURL: manifestString(typed["dataUrl"]),
 				Kind: defaultValue(manifestString(typed["kind"]), kind), Role: manifestString(typed["role"]), MIMEType: manifestString(typed["mimeType"]),
@@ -552,6 +659,9 @@ func mediaReferencesFromManifestValue(value any, kind string, ephemeral bool) []
 			}
 			reference.Metadata = make(map[string]any)
 			metadata, _ := typed["metadata"].(map[string]any)
+			for key, value := range metadata {
+				reference.Metadata[key] = value
+			}
 			for _, key := range []string{"size", "z_index", "bounding_box", "description", "text_recognition", "background", "output_format"} {
 				if value, exists := typed[key]; exists {
 					reference.Metadata[key] = value

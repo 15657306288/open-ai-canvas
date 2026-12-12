@@ -10,6 +10,7 @@ import type { CloudAgentChatMessage, CloudAgentPlanItem } from "@/components/can
 import { AGENT_APPROVAL_SUPERSEDED_BY_NODE } from "@/lib/canvas/agent-media-approval";
 import { agentToolRetry, mergeAgentToolRetry } from "@/lib/canvas/agent-tool-retry";
 import { agentErrorPresentation } from "@/lib/canvas/agent-error-presentation";
+import { advanceOmniPlanFromTool, preserveOmniVerifiedPlan } from "@/lib/canvas/cloud-agent-plan";
 import { mergeAgentMediaBatchProgress } from "@/lib/canvas/cloud-agent-media-batch";
 
 /** 待用户处理的 Agent 审批（面板状态与事件归约共用）。 */
@@ -57,6 +58,7 @@ export function applyAgentEvent(
     setRun: Dispatch<SetStateAction<AgentRun | null>>,
     setApproval: Dispatch<SetStateAction<ApprovalState | null>>,
     requestPreview?: (detail: Record<string, unknown>) => void,
+    omniRun = false,
 ) {
     const payload = event.payload || {};
     const text = String(payload.text || payload.summary || payload.message || "");
@@ -157,7 +159,8 @@ export function applyAgentEvent(
         const planItems = payload.items as CloudAgentPlanItem[];
         setMessages((current) => {
             const index = current.findIndex((entry) => entry.id === id);
-            const message: CloudAgentChatMessage = { id, role: "tool", text: "", planItems };
+            const previous = index >= 0 ? current[index].planItems || [] : [];
+            const message: CloudAgentChatMessage = { id, role: "tool", text: "", planItems: omniRun ? preserveOmniVerifiedPlan(previous, planItems) : planItems };
             if (index < 0) return [...current, message];
             const next = [...current];
             next[index] = message;
@@ -283,8 +286,8 @@ export function applyAgentEvent(
                   .map((field) => ({
                       id: String(field.id || "").trim(),
                       title: String(field.title || field.label || "").trim(),
-                      type: ["single_select", "multi_select", "segmented", "text", "textarea", "model_picker"].includes(String(field.type))
-                          ? (String(field.type) as "single_select" | "multi_select" | "segmented" | "text" | "textarea" | "model_picker")
+                      type: ["single_select", "multi_select", "segmented", "text", "textarea", "model_picker", "image_upload"].includes(String(field.type))
+                          ? (String(field.type) as "single_select" | "multi_select" | "segmented" | "text" | "textarea" | "model_picker" | "image_upload")
                           : "single_select",
                       options: Array.isArray(field.options)
                           ? (field.options as Array<Record<string, unknown>>)
@@ -318,6 +321,7 @@ export function applyAgentEvent(
                     options,
                     fields: isForm ? fields : undefined,
                     kind: isForm ? "form" : "choice",
+                    ...(payload.presentation === "pages" ? { presentation: "pages" as const } : {}),
                     questionId: payload.questionId === undefined ? id : String(payload.questionId),
                     allowFreeform: payload.allowFreeform !== false,
                     round: Number.isFinite(Number(payload.round)) ? Number(payload.round) : undefined,
@@ -411,6 +415,11 @@ export function applyAgentEvent(
             }),
         );
         return;
+    }
+    if (omniRun && event.type === "tool_completed" && (payload.toolName === "canvas_apply_ops" || payload.toolName === "generate_media")) {
+        setMessages((current) => current.map((message) => message.id === `plan-${event.runId}` && message.planItems?.length
+            ? { ...message, planItems: advanceOmniPlanFromTool(message.planItems, payload) }
+            : message));
     }
     if (event.type === "tool_completed" && typeof payload.callId === "string" && CANVAS_MUTATION_TOOLS.has(String(payload.toolName || ""))) {
         const id = `canvas-${event.runId}-${payload.callId}`;

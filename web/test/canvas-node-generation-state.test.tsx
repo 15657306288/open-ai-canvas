@@ -94,12 +94,13 @@ describe("画布节点生成中", () => {
         expect(markup).toContain("任务恢复暂不可用，请到任务中心核对。");
     });
 
-    test("视频有真实进度时显示百分比并提示离开页面也会继续", () => {
+    test("视频有真实进度时显示百分比，阶段指示仍保持流动", () => {
         const markup = renderNode({ status: "loading", taskId: "task", taskStatus: "running", taskStage: "上游生成中", taskProgress: 42, taskCreatedAt: createdAt() }, CanvasNodeType.Video);
         expect(markup).toContain("正在生成视频");
         expect(markup).toContain("42%");
         expect(markup).toContain("离开页面也会继续生成");
-        expect(markup).toContain('data-determinate="true"');
+        expect(markup).toContain('data-state="active"');
+        expect(markup).not.toContain('data-determinate="true"');
     });
 });
 

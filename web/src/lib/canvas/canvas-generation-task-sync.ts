@@ -9,8 +9,9 @@ import { storeGeneratedAudio } from "@/services/api/audio";
 import { storeGeneratedVideo } from "@/services/api/video";
 import { parseBackendGenerationResult } from "@/services/api/generation-task";
 import type { GenerationTask, GenerationTaskOutput } from "@/services/api/task-center";
-import { resolveMediaUrl, resolveVideoMediaUrl, type UploadedFile } from "@/services/file-storage";
+import { resolveMediaUrl, type UploadedFile } from "@/services/file-storage";
 import { resolveImageUrl, uploadImage, type UploadedImage } from "@/services/image-storage";
+import { resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
 import { CanvasGenerationDurableAckError } from "@/services/canvas-generation-consumer";
 import { runGenerationConsumer } from "@/services/generation-consumer-lifecycle";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
@@ -22,15 +23,23 @@ import { composeCanvasImageLayerGroup, decodeAndComposeImageLayers, inspectImage
 import { patchImageLayerBackground } from "@/services/canvas-image-layer-source";
 import { imageLayerTargetName } from "@/lib/canvas/canvas-image-layer-plan";
 import { resetGenerationTaskMetadata } from "@/lib/canvas/canvas-task-state";
+import { formatVideoResolutionLabel } from "@/lib/video-generation-options";
 import { CanvasNodeType, type CanvasGenerationMode, type CanvasNodeData, type CanvasNodeMetadata } from "@/types/canvas";
+import { isCommerceNode, applyCommerceOutput } from "./commerce-workflow";
 
 export function generationTaskInput(task: GenerationTask) {
     if (!task.inputJson) return null;
     try {
-        return JSON.parse(task.inputJson) as { mode?: CanvasGenerationMode; metadata?: { nodeId?: string; sourceNodeId?: string; domainProjectId?: string; layerDecomposition?: boolean; edit?: string }; prompt?: string };
+        return JSON.parse(task.inputJson) as { mode?: CanvasGenerationMode; metadata?: { nodeId?: string; sourceNodeId?: string; domainProjectId?: string; clientOperationId?: string; layerDecomposition?: boolean; edit?: string }; prompt?: string };
     } catch {
         return null;
     }
+}
+
+/** Persisted text tasks carry the operation identity in input metadata. */
+export function generationTaskOperationId(task: GenerationTask) {
+    const operation = task.clientOperationId || generationTaskInput(task)?.metadata?.clientOperationId;
+    return typeof operation === "string" ? operation : "";
 }
 
 export function generationTaskNodeId(task: GenerationTask) {
@@ -237,7 +246,20 @@ export async function buildGenerationTaskNodeResult(node: CanvasNodeData, task: 
 
     if (mode === "video") {
         if (!result.video?.storageKey && !result.video?.dataUrl) throw new Error("后端任务没有返回视频");
-        const video = result.video.storageKey ? await resolveGeneratedStoredVideo({ ...result.video, storageKey: result.video.storageKey }) : await storeGeneratedVideo({ url: result.video.dataUrl, mimeType: result.video.mimeType || "video/mp4" });
+        const video = result.video.storageKey ? prepareGeneratedRemoteVideo({ ...result.video, storageKey: result.video.storageKey }) : await storeGeneratedVideo({ url: result.video.dataUrl, mimeType: result.video.mimeType || "video/mp4" });
+        const completion = completedTaskMetadata(task);
+        if (node.metadata?.videoDraftStage === "draft_generating") {
+            const draftTaskId = task.providerRequestId?.trim();
+            completion.videoDraftStage = "draft_ready";
+            completion.videoDraftSourceTaskId = draftTaskId ? task.id : undefined;
+            completion.videoDraftResolution = node.metadata.vquality;
+            completion.taskStage = draftTaskId ? "样片已完成" : "样片已完成，缺少成片所需的上游任务 ID";
+        } else if (node.metadata?.videoDraftStage === "final_generating") {
+            completion.videoDraftStage = "final_ready";
+            completion.videoDraftSourceTaskId = undefined;
+            completion.videoDraftResolution = undefined;
+            completion.taskStage = `${formatVideoResolutionLabel(node.metadata.vquality)} 成片已完成`;
+        }
         const videoSize = fitNodeSize(video.width || node.width || VIDEO_NODE_MAX_SIZE.width, video.height || node.height || VIDEO_NODE_MAX_SIZE.height, VIDEO_NODE_MAX_SIZE.width, VIDEO_NODE_MAX_SIZE.height);
         const geometry = node.metadata?.locked
             ? {}
@@ -250,7 +272,7 @@ export async function buildGenerationTaskNodeResult(node: CanvasNodeData, task: 
             ...node,
             type: CanvasNodeType.Video,
             ...geometry,
-            metadata: applyGeneratedMediaResultMetadata(node, videoMetadata(video), { prompt, ...completedTaskMetadata(task) }, task.model),
+            metadata: applyGeneratedMediaResultMetadata(node, videoMetadata(video), { prompt, ...completion }, task.model),
         };
     }
 
@@ -263,6 +285,16 @@ export async function buildGenerationTaskNodeResult(node: CanvasNodeData, task: 
     }
 
     if (!result.text) throw new Error("后端任务没有返回文本");
+    if (isCommerceNode(node) && node.metadata?.commerceWorkflow) {
+        const data = node.metadata.commerceWorkflow;
+        if (!data.pending || generationTaskOperationId(task) !== data.pending.operationId) return node;
+        try {
+            const commerceWorkflow = applyCommerceOutput(data, result.text);
+            return { ...node, metadata: { ...node.metadata, ...completedTaskMetadata(task), status: "success", errorDetails: undefined, commerceWorkflow } };
+        } catch (error) {
+            return { ...node, metadata: { ...node.metadata, ...completedTaskMetadata(task), status: "error", errorDetails: error instanceof Error ? error.message : "策划解析失败", commerceWorkflow: { ...data, rawOutput: result.text } } };
+        }
+    }
     return {
         ...node,
         type: CanvasNodeType.Text,
@@ -292,13 +324,13 @@ type GeneratedVideoResult = {
     mimeType?: string;
 };
 
-/**
- * 已持久化的视频通过受鉴权的播放地址交付；整段 Blob 缓存不参与成功判定。
- * 地址解析失败仍向上传播，不能用任务里的旧地址掩盖资源失效或访问失败。
- */
-async function resolveGeneratedStoredVideo(result: GeneratedVideoResult & { storageKey: string }): Promise<UploadedFile> {
-    const url = await resolveVideoMediaUrl(result.storageKey, result.dataUrl || "");
-    if (!url) throw new Error("生成视频资源地址为空，未标记为成功");
+/** 后端已保存的生成视频使用稳定资源地址，浏览器播放和缓存由展示层负责。 */
+function prepareGeneratedRemoteVideo(result: GeneratedVideoResult & { storageKey: string }): UploadedFile {
+    const resourceId = resourceIdFromStorageKey(result.storageKey);
+    if (!resourceId) throw new Error("生成视频缺少已保存的资源标识");
+    // 后端成功任务已持久化媒体。浏览器缓存和播放地址按需加载，不能反过来
+    // 将一次浏览器下载/访问失败判作生成失败并诱导用户重复付费提交。
+    const url = resourceFileUrl(resourceId);
     return {
         url,
         storageKey: result.storageKey,
@@ -383,6 +415,7 @@ export async function applyMaterializedGenerationTaskResultToNodes(nodes: Canvas
 }
 
 export function generationTaskOutputsApplied(node: CanvasNodeData, task: GenerationTask, nodes: CanvasNodeData[] = [node]) {
+    if (generationTaskMode(task) === "text" && isCommerceNode(node) && node.metadata?.commerceWorkflow?.rawOutput && !node.metadata.commerceWorkflow.pending && node.metadata.taskId === task.id) return true;
     if (batchOutputResultPending(node.metadata)) return false;
     if (generationTaskMode(task) !== "text") {
         const assets = useAssetStore.getState().assets;

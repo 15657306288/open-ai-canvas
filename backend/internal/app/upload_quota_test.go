@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -90,5 +91,37 @@ func TestAccountFileStorageUsageUsesStoredFilePolicy(t *testing.T) {
 	}
 	if usage.UsedBytes != 3<<20 || usage.TotalBytes != gigabytes(defaultRuntimePolicy().Resource.StoredFileGB) {
 		t.Fatalf("AccountFileStorageUsage() = %#v", usage)
+	}
+}
+
+func TestUserStorageQuotaOverrideReplacesDefaultBase(t *testing.T) {
+	svc := newResourceTestService(t)
+	raw, _ := json.Marshal(userStorageQuotaValue{BaseBytes: 2 << 30})
+	if err := svc.repo.SaveSystemSetting(&model.SystemSetting{Key: userStorageQuotaKey("user-1"), ValueJSON: string(raw)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.repo.Create(&model.Resource{ID: "resource-1", UserID: "user-1", Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "a.png", Size: 2<<30 - 1}); err != nil {
+		t.Fatal(err)
+	}
+	usage, err := svc.AccountFileStorageUsage("user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if usage.BaseBytes != 2<<30 || usage.TotalBytes != 2<<30 || !usage.CustomBase {
+		t.Fatalf("override not applied: %#v", usage)
+	}
+	if _, err := svc.reserveUserUploadQuota("user-1", 2); err == nil {
+		t.Fatal("upload beyond the per-user quota was accepted")
+	}
+	other, err := svc.AccountFileStorageUsage("user-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.CustomBase || other.BaseBytes != gigabytes(defaultRuntimePolicy().Resource.StoredFileGB) {
+		t.Fatalf("other users must keep the default: %#v", other)
+	}
+	settings, err := svc.repo.SystemSettingsWithPrefix(userStorageQuotaSettingPrefix, 10)
+	if err != nil || len(settings) != 1 {
+		t.Fatalf("prefix listing = %v, %v", settings, err)
 	}
 }

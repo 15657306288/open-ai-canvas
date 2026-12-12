@@ -355,7 +355,7 @@ func newOutboundTransport(resolveHost func(context.Context, string) ([]net.IP, e
 			if err != nil {
 				return nil, err
 			}
-			return dialer.DialContext(ctx, network, net.JoinHostPort(addresses[0].String(), port))
+			return dialResolvedAddresses(ctx, network, port, addresses, dialer.DialContext)
 		},
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          100,
@@ -364,6 +364,31 @@ func newOutboundTransport(resolveHost func(context.Context, string) ([]net.IP, e
 		TLSHandshakeTimeout:   15 * time.Second,
 		ExpectContinueTimeout: time.Second,
 	}
+}
+
+// Resolution has already validated every IP against the outbound policy. Dial
+// these exact addresses without re-resolving, sharing the original 15s budget.
+func dialResolvedAddresses(ctx context.Context, network, port string, addresses []net.IP, dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var failures []error
+	for index, ip := range addresses {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		deadline, _ := ctx.Deadline()
+		attempt, stop := context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(addresses)-index))
+		connection, err := dial(attempt, network, net.JoinHostPort(ip.String(), port))
+		stop()
+		if err == nil {
+			return connection, nil
+		}
+		failures = append(failures, err)
+	}
+	if len(failures) == 0 {
+		return nil, errors.New("upstream DNS returned no addresses")
+	}
+	return nil, errors.Join(failures...)
 }
 
 func outboundProxyFromEnvironment(req *http.Request) (*url.URL, error) {

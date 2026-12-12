@@ -132,7 +132,7 @@ func (r *Repository) FinishEcommerceAgentRun(userID, runID, status, errorCode st
 		}
 		if finished.BillingOrderID != "" {
 			if successes == 0 {
-				if err := (&Repository{db: tx}).RefundBillingOrder(finished.BillingOrderID, status); err != nil {
+				if err := refundBillingOrderTx(tx, finished.BillingOrderID, status); err != nil {
 					return err
 				}
 			} else {
@@ -153,12 +153,22 @@ func settleEcommerceAgentOrder(tx *gorm.DB, run *model.EcommerceAgentRun, succes
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&order, "id = ? AND user_id = ?", run.BillingOrderID, run.UserID).Error; err != nil {
 		return err
 	}
+	if order.Status == model.BillingStatusRefunded {
+		return nil
+	}
 	if order.Scene != "ecommerce_agent" || (order.Status != model.BillingStatusRunning && order.Status != model.BillingStatusReserved) {
 		return ErrBillingStateConflict
 	}
 	reserved, actual, refund, chargeErr := ecommerceagent.Charge(run.UnitMicrocredits, run.PageCount, int(successes))
 	if chargeErr != nil || order.AmountMicrocredits != reserved {
 		return errors.New("ecommerce billing snapshot mismatch")
+	}
+	if order.DeductedUpfront {
+		if err := directBillingAdjustment(tx, &order, refund, "电商出图未成功页面退回"); err != nil {
+			return err
+		}
+		now := time.Now()
+		return tx.Model(&order).Updates(map[string]any{"status": model.BillingStatusSettled, "quantity": successes, "actual_amount_microcredits": actual, "refunded_amount_microcredits": refund, "settled_at": now, "updated_at": now}).Error
 	}
 	settlement, err := settleOrderPools(tx, order, reserved, actual, false, "reserved credit balance is inconsistent", "reserved credit balance is inconsistent")
 	if err != nil {

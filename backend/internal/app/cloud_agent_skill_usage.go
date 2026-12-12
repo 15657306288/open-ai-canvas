@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Skill usage telemetry. Every Agent tool call already lands in the durable
@@ -31,8 +32,9 @@ type CloudAgentSkillUsage struct {
 
 // CloudAgentSkillUsageEntry is one skill's adoption across the scanned runs.
 type CloudAgentSkillUsageEntry struct {
-	SkillID   string `json:"skillId"`
-	SkillName string `json:"skillName,omitempty"`
+	SkillID    string     `json:"skillId"`
+	SkillName  string     `json:"skillName,omitempty"`
+	LastUsedAt *time.Time `json:"lastUsedAt,omitempty"`
 	// RunsEnabled counts runs that loaded this skill.
 	RunsEnabled int `json:"runsEnabled"`
 	// SearchHits counts rounds in which this skill was returned as a match.
@@ -154,6 +156,10 @@ func cloudAgentSkillUsageFromEvents(events []CloudAgentEvent) *CloudAgentSkillUs
 				continue
 			}
 			target.ReadCalls++
+			if !event.CreatedAt.IsZero() && (target.LastUsedAt == nil || event.CreatedAt.After(*target.LastUsedAt)) {
+				usedAt := event.CreatedAt
+				target.LastUsedAt = &usedAt
+			}
 			if label := cloudAgentEventString(payload["skillName"]); label != "" {
 				target.SkillName = label
 			}

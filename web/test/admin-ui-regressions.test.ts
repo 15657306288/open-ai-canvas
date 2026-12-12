@@ -87,7 +87,7 @@ test("channel model fetch requires explicit selection before import", async () =
     expect(apiSource).toContain("http.post<ChannelCatalogDiff>(`/admin/channels/${encodeURIComponent(channelId)}/models/fetch`)");
     expect(apiSource).toContain("http.post<{ models: string[]; added: number }>(`/admin/channels/${encodeURIComponent(channelId)}/models/import`, { models })");
     expect(component).toContain('title="选择要导入的模型"');
-    expect(component).toContain("默认勾选已存在的模型，新模型默认不勾选");
+    expect(component).toContain("默认勾选已存在的项目，新项目默认不勾选");
     expect(component).toContain("setFetchPreviewOpen(true)");
     expect(component).toMatch(/setSelectedFetchModels\(\s*selectExistingImportModels\(\s*result\.models,/);
     expect(component).toContain("已选择 {selectedFetchModels.length} / {fetchPreviewModels.length} 个模型");
@@ -172,8 +172,9 @@ test("admin navigation keeps one sidebar entry per page inside collapsible group
     for (const path of ["/admin/logs", "/admin/login-logs", "/admin/users", "/admin/user-groups", "/admin/agent-lessons", "/admin/settings/system-update"]) {
         expect(compacted).toContain(`path: "${path}"`);
     }
-    // 后台页面代码在进入后台后空闲预取，切换菜单不经过 Suspense 加载态。
-    expect(compacted).toContain("preloadAdminPages();");
+    // 只预取用户打算打开的页面，避免后台全部页面抢占当前导航的带宽。
+    expect(compacted).not.toContain("preloadAdminPages();");
+    expect(compacted).toContain("preloadAdminLink(event.target)");
     expect(router).toContain('const LogsPage = lazyAdminPage(() => import("@/pages/admin/logs/logs-page"));');
 });
 
@@ -226,12 +227,9 @@ test("task-first settings reveal dependent configuration only after the primary 
     expect(accessSource).toContain('title="1. 是否允许创建新账号"');
     expect(accessSource).toContain('title="2. 是否开放 Linux.do 登录"');
 
-    // 功能开放按前台位置分组；子开关在上级关闭时不可切换，跨组依赖在行内提示。
-    expect(featureSource).toContain('title: "创作功能"');
-    expect(featureSource).toContain('title: "插件与记录"');
-    expect(featureSource).toContain('title: "模型与计费"');
-    expect(featureSource).toContain('disabled={savingKey !== null || state === "blocked"}');
-    expect(featureSource).toContain('requires: [{ key: "imageWorkbenchEnabled"');
+    expect(featureSource).toContain('title="1. 用户工作台入口"');
+    expect(featureSource).toContain('title="2. 插件开放范围"');
+    expect(featureSource).toContain('title="3. 用户模型来源"');
     expect(appearanceSource).toContain("<WelcomeSetting />");
     expect(welcomeSource).toContain("<strong>启用欢迎页</strong>");
     expect(welcomeSource).toContain("updateAdminFeatureAvailability({ welcomeEnabled: value })");
@@ -363,7 +361,7 @@ test("banner announcement editor keeps title styles through edit, save and statu
     expect(panel).toContain("<AdminModal");
     expect(panel).not.toContain("<Modal");
     // 非表单控件不能放进 Form.Item（会被注入 value/onChange/ref）。
-    expect(panel).toContain("<BannerNoticePreview runs={titleRuns} hasLink={Boolean(linkValue?.trim())} noticeType={noticeType} />");
+    expect(panel).toContain("<BannerNoticePreview runs={titleRuns} link={linkValue?.trim()} noticeType={noticeType} />");
     // 通知类型在后台要有独立入口；emoji 图标不设独立字段，经编辑器「图标」按钮插入。
     expect(panel).toContain("<BannerNoticeTypeSelector");
     expect(panel).not.toContain("BannerNoticeIconPicker");
@@ -379,21 +377,19 @@ test("banner announcement editor keeps title styles through edit, save and statu
     expect(editorSource).toContain("insertContent(emoji)");
     expect(editorSource).not.toContain("BannerAnnouncementIcon");
     // 预览必须走前台同一份展示单元，否则「预览即前台」不成立。
-    expect(editorSource).toContain("bannerAnnouncementBarStyle(noticeType)");
+    expect(editorSource).toContain("<BannerAnnouncementBar");
 
-    // 前台通知条必须按分段渲染，不能退回纯文本；底色来自当前通知的类型，标题前不再有固定图标。
-    expect(sliderSource).toContain("BannerAnnouncementTitle");
+    // 前台通知条把当前条目的类型和富文本标题都交给共享组件。
+    expect(sliderSource).toContain("<BannerAnnouncementBar");
     expect(sliderSource).toContain("currentBanner.titleRuns");
-    expect(slider).toContain("bannerAnnouncementBarStyle(currentBanner.noticeType)");
-    expect(slider).not.toContain("BannerAnnouncementIcon");
+    expect(slider).toContain("noticeType={currentBanner.noticeType}");
     expect(slider).not.toContain("notice-banner-surface");
 
-    // 展示单元是唯一来源：底色、富文本标题、详情入口都在这里定义，前台与预览共用；
-    // 图标素材是标题文本的一部分，展示单元不再单独处理图标。
+    // 类型图标由共享组件生成，额外插入的 emoji 仍作为富文本标题保存。
     expect(contentSource).toContain("export function bannerAnnouncementBarStyle");
-    expect(contentSource).toContain("export function BannerAnnouncementLinkHint");
-    expect(contentSource).toContain("export function BannerAnnouncementTitle");
-    expect(contentSource).not.toContain("BannerAnnouncementIcon");
+    expect(contentSource).toContain("export function BannerAnnouncementBar");
+    expect(contentSource).toContain("<BannerNoticeIcon type={type}");
+    expect(contentSource).toContain("<BannerAnnouncementTitle runs={runs}");
 
     // emoji 面板：默认收起（Popover 点击触发），插入后不自动关闭，方便连续插入。
     expect(emojiPickerSource).toContain('trigger="click"');

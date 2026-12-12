@@ -129,3 +129,41 @@
         transition: none;
     }
 }
+
+/*
+ * 切换界面语言的过渡（见 i18n/locale-transition.ts）：新语言在点击时已同步渲染完成，这里只是约 0.2 秒的交叉淡入，
+ * 不推迟切换。只在 html.app-locale-transition 期间生效，覆盖主题切换（root 动画为 none）和工作区舞台的默认过渡。
+ */
+html.app-locale-transition::view-transition-old(root),
+html.app-locale-transition::view-transition-old(workspace-stage) {
+    animation: app-locale-old 140ms ease-out both;
+}
+
+html.app-locale-transition::view-transition-new(root),
+html.app-locale-transition::view-transition-new(workspace-stage) {
+    animation: app-locale-new 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes app-locale-old {
+    to {
+        opacity: 0;
+    }
+}
+
+@keyframes app-locale-new {
+    from {
+        opacity: 0;
+        filter: blur(3px);
+    }
+}
+
+/* 不支持 View Transitions 的浏览器：文案已换好，内容区快速淡入。 */
+html.app-locale-refresh #root {
+    animation: app-locale-refresh 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes app-locale-refresh {
+    from {
+        opacity: 0.6;
+    }
+}

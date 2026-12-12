@@ -360,18 +360,21 @@ export function ProviderCatalogWizard({ open, onClose, onCustom, onInstalled }: 
     }
 
     function renderPricing(current: ProviderCatalogProvider) {
+        const fixedPrice = current.models.every((item) => item.priceTiers.every((tier) => tier.fixedSaleMicrocredits !== undefined));
         const totalTiers = chosenModels.reduce((sum, item) => sum + item.priceTiers.length, 0);
         return (
             <div className="pcw-body">
                 <div className="pcw-pricing-bar">
-                    <label className="pcw-markup">
-                        <span>统一加价</span>
-                        <InputNumber aria-label="统一加价率" value={markup} min={0} max={1000} step={5} precision={2} suffix="%" status={validMarkup(markup) ? undefined : "error"} onChange={(value) => setMarkup(value)} />
-                    </label>
-                    <span className="pcw-formula">售价 = 成本 × (1 + 加价率) · 1 元 = 1 积分</span>
+                    {!fixedPrice ? (
+                        <label className="pcw-markup">
+                            <span>统一加价</span>
+                            <InputNumber aria-label="统一加价率" value={markup} min={0} max={1000} step={5} precision={2} suffix="%" status={validMarkup(markup) ? undefined : "error"} onChange={(value) => setMarkup(value)} />
+                        </label>
+                    ) : null}
+                    <span className="pcw-formula">{fixedPrice ? "默认售价 50 积分/秒，接入后可在模型定价中修改；上游成本未配置" : "售价 = 成本 × (1 + 加价率) · 1 元 = 1 积分"}</span>
                     {verified ? (
                         <span className="pcw-verified">
-                            <Check className="size-3.5" /> 连接成功 · 上游可用 {verified.availableModels.length}/{current.models.length} 个推荐模型
+                            <Check className="size-3.5" /> {fixedPrice ? "密钥验证通过，生成仍需模型权限和 API 余额" : `连接成功 · 上游可用 ${verified.availableModels.length}/${current.models.length} 个推荐模型`}
                         </span>
                     ) : (
                         <span className="pcw-unverified">未验证 · 渠道将默认停用</span>
@@ -398,7 +401,7 @@ export function ProviderCatalogWizard({ open, onClose, onCustom, onInstalled }: 
                                         <span className="flex-1" />
                                         {disabledReason ? (
                                             <span className="pcw-model-reason">{disabledReason}</span>
-                                        ) : (
+                                        ) : !fixedPrice ? (
                                             <label className="pcw-override">
                                                 <span>加价</span>
                                                 <InputNumber
@@ -414,7 +417,7 @@ export function ProviderCatalogWizard({ open, onClose, onCustom, onInstalled }: 
                                                     onChange={(value) => setOverrides((state) => ({ ...state, [item.modelKey]: value }))}
                                                 />
                                             </label>
-                                        )}
+                                        ) : null}
                                     </div>
                                     {item.description ? <p className="pcw-model-desc">{item.description}</p> : null}
                                     <table className="pcw-tiers">
@@ -432,7 +435,7 @@ export function ProviderCatalogWizard({ open, onClose, onCustom, onInstalled }: 
                                                     <tr key={`${tierIndex}-${lineIndex}`}>
                                                         <td>{lineIndex === 0 ? tierSpecLabel(tier) : ""}</td>
                                                         <td>{line.label}</td>
-                                                        <td>{formatCredits(line.cost)}</td>
+                                                        <td>{tier.costUnknown ? "未配置" : formatCredits(line.cost)}</td>
                                                         <td className="pcw-sale">{formatCredits(line.sale)}</td>
                                                     </tr>
                                                 )),

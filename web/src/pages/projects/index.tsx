@@ -1,3 +1,4 @@
+import { useNativeDropState } from "@/hooks/use-native-drop-state";
 import { useDeferredValue, useEffect, useRef, useState, type DragEvent } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Button, Dropdown } from "antd";
@@ -36,7 +37,7 @@ export default function DramaListPage() {
     const [pageSize, setPageSize] = useState(PAGE_SIZES[0]);
     const [keyword, setKeyword] = useState("");
     const [status, setStatus] = useState<DramaStatus | "all">("all");
-    const [dragging, setDragging] = useState(false);
+    const [dragging, setDragging] = useNativeDropState();
     const fileRef = useRef<HTMLInputElement>(null);
     const search = useDeferredValue(keyword.trim());
     useEffect(() => setPage(1), [search, status, pageSize]);

@@ -456,11 +456,14 @@ function ArkArchiveSection({ asset, progress, onCertify, onManage }: { asset: Li
 }
 
 export function AssetImageZoom({ asset }: { asset: LibraryAsset & { kind: "image" } }) {
+    useTranslation();
     const [scale, setScale] = useState(1);
+    const [showOriginal, setShowOriginal] = useState(false);
     const [offset, setOffset] = useState({ x: 0, y: 0 });
     const dragRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
     const reset = () => {
         setScale(1);
+        setShowOriginal(false);
         setOffset({ x: 0, y: 0 });
     };
     return (
@@ -487,15 +490,7 @@ export function AssetImageZoom({ asset }: { asset: LibraryAsset & { kind: "image
                 dragRef.current = null;
             }}
         >
-            <CachedResourceImage
-                storageKey={asset.data.storageKey}
-                src={asset.data.dataUrl || asset.coverUrl}
-                alt={asset.title}
-                eager
-                decoding="async"
-                className="asset-archive-preview-media asset-zoom-image"
-                style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})` }}
-            />
+            <CachedResourceImage storageKey={asset.data.storageKey} src={asset.coverUrl || asset.data.dataUrl} variant={showOriginal ? "original" : "thumbnail"} alt={asset.title} loading="lazy" decoding="async" className="asset-archive-preview-media asset-zoom-image" style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})` }} />
             <div className="asset-zoom-controls" data-canvas-no-zoom>
                 <button type="button" title="缩小" aria-label="缩小" onClick={() => setScale((value) => Math.max(0.25, value / 1.25))}>
                     <ZoomOut className="size-4" />
@@ -506,7 +501,7 @@ export function AssetImageZoom({ asset }: { asset: LibraryAsset & { kind: "image
                 <button type="button" title="放大" aria-label="放大" onClick={() => setScale((value) => Math.min(4, value * 1.25))}>
                     <ZoomIn className="size-4" />
                 </button>
-                <button type="button" title="查看原图尺寸" aria-label="查看原图尺寸" onClick={() => setScale(1)}>
+                <button type="button" title="查看原图尺寸" aria-label="查看原图尺寸" onClick={() => { setShowOriginal(true); setScale(1); }}>
                     <Maximize2 className="size-4" />
                 </button>
             </div>

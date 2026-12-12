@@ -3,15 +3,35 @@ package auth
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
 	"strings"
 	"time"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/outbound"
 
 	"gorm.io/gorm"
 )
 
-const libTVSettingKey = "libtv"
+const (
+	libTVSettingKey       = "libtv"
+	libTVDetailURL        = "https://api.liblib.tv/api/canvas/project/detail"
+	libTVMaxResponseBytes = 8 << 20
+	// 缺少、错误或失效的网页 token 都由 LibTV 以 HTTP 200 + code 10001（用户未授权）返回。
+	libTVCodeUnauthorized = 10001
+)
+
+var errLibTVRedirect = errors.New("LibTV API 不允许重定向")
+
+type libTVEnvelope struct {
+	Code int             `json:"code"`
+	Data json.RawMessage `json:"data"`
+	Msg  string          `json:"msg"`
+}
 
 type LibTVSettingRequest struct {
 	Enabled    bool   `json:"enabled"`
@@ -360,6 +380,75 @@ func (s *Service) publicLibTVSetting(setting *model.SystemSetting, value libTVSe
 	return result
 }
 
+func (s *Service) fetchLibTVDetail(projectUUID, token string) (*libTVDetail, error) {
+	projectUUID = strings.TrimSpace(projectUUID)
+	if !isLibTVProjectUUID(projectUUID) {
+		return nil, kernel.BadAuthRequest("LibTV 画布 UUID 格式无效")
+	}
+	u, err := url.Parse(libTVDetailURL)
+	if err != nil {
+		return nil, err
+	}
+	query := u.Query()
+	query.Set("uuid", projectUUID)
+	u.RawQuery = query.Encode()
+	req, err := http.NewRequest(http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("token", token)
+	outbound.ApplyDefaultOutboundHeaders(req)
+	client := outbound.OutboundHTTPClient(20 * time.Second)
+	// Token 是 LibTV 专用凭证，禁止重定向以避免自定义请求头被带到其他主机。
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return errLibTVRedirect
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, libTVTransportError(err, "LibTV 请求失败，请检查服务器到 LibTV 的网络")
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, libTVMaxResponseBytes+1))
+	if err != nil {
+		return nil, libTVTransportError(err, "读取 LibTV 响应失败")
+	}
+	return parseLibTVDetailResponse(projectUUID, resp.StatusCode, body)
+}
+
+// parseLibTVDetailResponse 的失败必须是 AppError：未分类错误会被 failService 折叠成“系统处理失败”，
+// 管理员无法区分 Token 失效、画布权限和网络问题。
+func parseLibTVDetailResponse(projectUUID string, statusCode int, body []byte) (*libTVDetail, error) {
+	if len(body) > libTVMaxResponseBytes {
+		return nil, kernel.NewAppError(http.StatusBadGateway, "LibTV 响应过大")
+	}
+	if statusCode < 200 || statusCode >= 300 {
+		return nil, kernel.NewAppError(http.StatusBadGateway, fmt.Sprintf("LibTV 请求失败（HTTP %d）", statusCode))
+	}
+	var envelope libTVEnvelope
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return nil, kernel.WrapAppError(http.StatusBadGateway, "LibTV 响应格式无效", err)
+	}
+	if envelope.Code != 0 {
+		return nil, libTVBusinessError(envelope.Code, envelope.Msg)
+	}
+	if len(envelope.Data) == 0 || string(envelope.Data) == "null" {
+		// 否则零值 effective 会被误报成“不允许复制”。
+		return nil, kernel.NewAppError(http.StatusBadGateway, "LibTV 未返回画布数据")
+	}
+	var detail libTVDetail
+	if err := json.Unmarshal(envelope.Data, &detail); err != nil {
+		return nil, kernel.WrapAppError(http.StatusBadGateway, "LibTV 画布数据格式无效", err)
+	}
+	if strings.TrimSpace(detail.ProjectMeta.UUID) == "" {
+		detail.ProjectMeta.UUID = projectUUID
+	}
+	if !detail.ProjectMeta.Effective.CanRead || !detail.ProjectMeta.Effective.CanCopy {
+		return nil, kernel.Forbidden("当前 LibTV 画布不允许复制")
+	}
+	return &detail, nil
+}
+
 func libTVSettingConnected(value libTVSettingValue) bool {
 	return strings.TrimSpace(value.RefreshToken) != ""
 }
@@ -377,4 +466,33 @@ func (s *Service) revealLibTVSecret(value string) (string, error) {
 		return "", nil
 	}
 	return s.host.DecryptSecret(value)
+}
+
+// libTVBusinessError 单独说明 Token 失效，避免 LibTV 的“用户未授权”被误读成本站登录失效。
+func libTVBusinessError(code int, msg string) error {
+	if code == libTVCodeUnauthorized {
+		return kernel.NewAppError(http.StatusBadGateway, fmt.Sprintf("平台保存的 LibTV Token 无效或已过期，请管理员在「第三方参数配置」中更新（LibTV code %d）", code))
+	}
+	msg = kernel.TruncateRunes(strings.TrimSpace(msg), 200)
+	if msg == "" {
+		return kernel.NewAppError(http.StatusBadGateway, fmt.Sprintf("LibTV 返回业务错误（code %d）", code))
+	}
+	return kernel.NewAppError(http.StatusBadGateway, fmt.Sprintf("LibTV 返回错误：%s（code %d）", msg, code))
+}
+
+// libTVTransportError 把出站失败投影为 502/504，原始错误只留在 Cause 里供诊断。
+func libTVTransportError(err error, message string) error {
+	var appErr *kernel.AppError
+	if errors.As(err, &appErr) {
+		// 出站拨号层（DNS 解析、内网地址拦截）已给出可公开的原因。
+		return appErr
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return kernel.WrapAppError(http.StatusGatewayTimeout, "LibTV 请求超时，请稍后重试", err)
+	}
+	if errors.Is(err, errLibTVRedirect) {
+		return kernel.WrapAppError(http.StatusBadGateway, "LibTV 接口返回重定向，已拒绝跟随，请确认 Token 仍然有效", err)
+	}
+	return kernel.WrapAppError(http.StatusBadGateway, message, err)
 }

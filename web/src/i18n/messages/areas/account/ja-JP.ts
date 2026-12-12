@@ -4,6 +4,8 @@ import type { zhCN } from "./zh-CN";
 export const jaJP: DeepStringRecord<typeof zhCN> = {
     layout: {
         banner: {
+            next: "次のお知らせ",
+            types: { notice: "お知らせ", activity: "イベント", update: "更新", warning: "警告" },
             details: "詳細",
             viewDetails: "クリックして詳細を表示",
             dismiss: "通知を閉じる",
@@ -128,7 +130,7 @@ export const jaJP: DeepStringRecord<typeof zhCN> = {
         oss: {
             loadFailed: "個人オブジェクトストレージ設定の読み込みに失敗しました",
             loginRequired: "ログインすると個人オブジェクトストレージを設定できます。",
-            s3NotAllowed: "プラットフォーム管理者が個人の S3 互換ストレージを許可していません",
+            s3NotAllowed: "プラットフォーム管理者が個人オブジェクトストレージを許可していません",
             enabledSuccess: "個人オブジェクトストレージを有効にしました。今後のアップロードはこのストレージを優先します",
             disabledSuccess: "個人オブジェクトストレージを無効にしました。今後のアップロードはプラットフォームのストレージを使用します",
             saveFailed: "個人オブジェクトストレージ設定の保存に失敗しました",

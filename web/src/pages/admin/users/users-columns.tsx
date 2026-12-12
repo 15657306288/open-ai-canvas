@@ -3,7 +3,9 @@ import { Coins, Eye, Pencil, Power } from "lucide-react";
 
 import { formatCredits } from "@/constant/credits";
 import { IdentityProviderBadge } from "@/components/layout/identity-provider-badge";
+import { UserAvatar } from "@/components/layout/user-avatar";
 import { AdminRowActions, AdminStatusBadge } from "../components/admin-ui";
+import { AdminCopyableUsername } from "../components/admin-copyable-username";
 import type { AdminUser } from "@/services/api/auth";
 import { UserGroupBadge } from "@/components/layout/user-group-badge";
 import { userGroupCode, type UserGroup } from "@/services/api/user-groups";
@@ -13,7 +15,7 @@ export type UserColumnKey = "user" | "email" | "credits" | "recharged" | "consum
 
 export const userColumnOptions: Array<{ key: UserColumnKey; label: string; locked?: boolean }> = [
     { key: "user", label: "用户", locked: true },
-    { key: "group", label: "分组" },
+    { key: "group", label: "基础分组" },
     { key: "role", label: "角色" },
     { key: "status", label: "状态" },
     { key: "credits", label: "可用积分" },
@@ -33,6 +35,7 @@ export function createUserColumns({
     onEdit,
     onAdjustCredits,
     onToggleStatus,
+    creditSort = "",
 }: {
     actorId?: string;
     visibleColumns: Set<UserColumnKey>;
@@ -41,6 +44,8 @@ export function createUserColumns({
     onEdit: (user: AdminUser) => void;
     onAdjustCredits: (user: AdminUser) => void;
     onToggleStatus: (user: AdminUser) => Promise<void>;
+    /** 服务端排序状态：credits_desc / credits_asc / 空。 */
+    creditSort?: string;
 }): ColumnsType<AdminUser> {
     const columns: Array<ColumnsType<AdminUser>[number] & { key: UserColumnKey }> = [
         {
@@ -50,22 +55,25 @@ export function createUserColumns({
             fixed: "left",
             width: 200,
             render: (_, user) => (
-                <AdminRecordCell
-                    primary={
-                        <div className="flex items-center gap-2">
-                            <button type="button" className="admin-table-primary-link truncate" title={user.displayName || user.username} onClick={() => onView(user)}>
-                                {user.displayName || user.username}
-                            </button>
-                            <IdentityProviderBadge user={user} />
-                        </div>
-                    }
-                    secondary={`@${user.username}`}
-                />
+                <div className="flex min-w-0 items-center gap-2.5">
+                    <UserAvatar user={user} className="size-8 shrink-0 rounded-full" />
+                    <AdminRecordCell
+                        primary={
+                            <div className="flex items-center gap-1.5">
+                                <button type="button" className="admin-table-primary-link truncate" title={user.displayName || user.username} onClick={() => onView(user)}>
+                                    {user.displayName || user.username}
+                                </button>
+                                <IdentityProviderBadge user={user} />
+                            </div>
+                        }
+                        secondary={<AdminCopyableUsername username={user.username} />}
+                    />
+                </div>
             ),
         },
         {
             key: "group",
-            title: "分组",
+            title: "基础分组",
             dataIndex: "userGroup",
             width: 120,
             render: (_, user) => {
@@ -98,6 +106,10 @@ export function createUserColumns({
             dataIndex: "availableMicrocredits",
             width: 150,
             align: "right",
+            sorter: true,
+            sortDirections: ["descend", "ascend"],
+            sortOrder: creditSort === "credits_desc" ? "descend" : creditSort === "credits_asc" ? "ascend" : null,
+            showSorterTooltip: { title: "点击切换：积分多→少 / 少→多" },
             render: (value, user) => {
                 const reservedTotal = user.reservedMicrocredits + (user.imageReservedMicrocredits || 0) + (user.videoReservedMicrocredits || 0);
                 return (

@@ -8,6 +8,7 @@ import { SpotlightSurface } from "@/components/ui/aceternity/spotlight-surface";
 import { CanvasAppearanceControls } from "@/components/canvas/canvas-appearance-controls";
 import { useCanvasOverlayLayer } from "@/components/canvas/canvas-overlay-layer";
 import { CanvasCreateMenu, type CanvasCreateCommand } from "@/components/canvas/canvas-create-menu";
+import { CanvasMediaToolbox } from "@/components/canvas/canvas-media-toolbox";
 import { useCanvasCreateCommands } from "@/components/canvas/use-canvas-create-commands";
 import { ToolbarSettingsModal } from "@/components/canvas/toolbars/toolbar-settings-modal";
 import { CanvasToolbarMoreMenu } from "./toolbars/canvas-toolbar-more-menu";
@@ -18,7 +19,9 @@ import { canvasThemes, type CanvasBackgroundMode, type CanvasTheme } from "@/lib
 import { readToolbarPrefs, resolveMainToolbarLayout, type ToolContext, type ToolbarHandlers, type ToolbarPrefs } from "@/lib/canvas/tool-registry";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { useTranslation } from "react-i18next";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import type { CanvasNodeTypeId, CanvasToolMode, CanvasWorkspaceMode } from "@/types/canvas";
+import type { ManagedMediaNodeId } from "@/lib/media-conversion/managed-nodes";
 import "./canvas-bottom-toolbar.css";
 
 export function CanvasToolbar({
@@ -42,7 +45,10 @@ export function CanvasToolbar({
     onAddFolder,
     onAddDrawing,
     onAddExtensionNode,
+    onAddToolboxPreset,
     onAddWorkflow,
+    onAddEcommerce,
+    onAddClone,
     onOpenPrevis,
     onUndo,
     onRedo,
@@ -58,6 +64,7 @@ export function CanvasToolbar({
     onOpenMyAssets,
     onOpenProjectCharacters,
     onOpenPoseLibrary,
+    onOpenGarmentLibrary,
     compact = false,
 }: {
     selectedCount: number;
@@ -80,7 +87,10 @@ export function CanvasToolbar({
     onAddFolder: () => void;
     onAddDrawing: () => void;
     onAddExtensionNode: (type: CanvasNodeTypeId) => void;
+    onAddToolboxPreset: (id: ManagedMediaNodeId) => void;
     onAddWorkflow: () => void;
+    onAddEcommerce: () => void;
+    onAddClone: () => void;
     onOpenPrevis: () => void;
     onUndo: () => void;
     onRedo: () => void;
@@ -96,6 +106,7 @@ export function CanvasToolbar({
     onOpenMyAssets: () => void;
     onOpenProjectCharacters: () => void;
     onOpenPoseLibrary?: () => void;
+    onOpenGarmentLibrary?: () => void;
     /** 紧凑尺寸：短剧精修画布把视野留给节点。 */
     compact?: boolean;
 }) {
@@ -109,13 +120,14 @@ export function CanvasToolbar({
     const panelAnchor = useRef<HTMLElement | null>(null);
     const moreId = useId();
     const moreLabel = t("canvasC.toolbar.moreTools", "更多工具");
+    const [toolboxOpen, setToolboxOpen] = useState(false);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [panelX, setPanelX] = useState("50%");
     const [prefs, setPrefs] = useState<ToolbarPrefs | null>(() => readToolbarPrefs("main"));
 
     useEffect(() => {
-        if (panel) bringToFront();
-    }, [panel, bringToFront]);
+        if (panel || toolboxOpen) bringToFront();
+    }, [panel, toolboxOpen, bringToFront]);
 
     // 设置面板关闭后重新读取偏好（用户可能调整了排序/显隐）
     useEffect(() => {
@@ -123,6 +135,7 @@ export function CanvasToolbar({
     }, [settingsOpen]);
 
     const togglePanel = (next: NonNullable<typeof panel>, event: ReactMouseEvent<HTMLElement>, width: number) => {
+        setToolboxOpen(false);
         if (dockRef.current?.contains(event.currentTarget)) panelAnchor.current = event.currentTarget;
         if (panelAnchor.current) setPanelX(getPanelX(dockRef.current, panelAnchor.current, width));
         setPanel((current) => (current === next ? null : next));
@@ -134,13 +147,14 @@ export function CanvasToolbar({
 
     // 点击外部关闭浮层面板
     useEffect(() => {
-        if (!panel) return;
+        if (!panel && !toolboxOpen) return;
         const closeFloatingPanels = (event: PointerEvent) => {
             const element = event.target instanceof Element ? event.target : null;
             if (panelAnchor.current?.contains(element)) return;
             if (rootRef.current?.contains(element) && !dockRef.current?.contains(element)) return;
             if (element?.closest(".ant-color-picker,.ant-popover")) return;
             setPanel(null);
+            setToolboxOpen(false);
         };
         document.addEventListener("pointerdown", closeFloatingPanels, true);
         const closeOnEscape = (event: KeyboardEvent) => {
@@ -148,13 +162,14 @@ export function CanvasToolbar({
             event.stopPropagation();
             setPanel(null);
             panelAnchor.current?.focus({ preventScroll: true });
+            setToolboxOpen(false);
         };
         document.addEventListener("keydown", closeOnEscape, true);
         return () => {
             document.removeEventListener("pointerdown", closeFloatingPanels, true);
             document.removeEventListener("keydown", closeOnEscape, true);
         };
-    }, [panel]);
+    }, [panel, toolboxOpen]);
 
     // 构建 handlers（主工具栏只需要部分回调，其余用 no-op 占位满足类型）
     const handlers: ToolbarHandlers = {
@@ -172,7 +187,10 @@ export function CanvasToolbar({
         onAddFolder,
         onAddDrawing,
         onAddExtensionNode,
+        onAddToolboxPreset,
         onAddWorkflow,
+        onAddEcommerce,
+        onAddClone,
         onChooseStyle,
         onOpenPrevis,
         onUpload,
@@ -180,13 +198,20 @@ export function CanvasToolbar({
         onOpenMyAssets,
         onOpenProjectCharacters,
         onOpenPoseLibrary,
+        onOpenGarmentLibrary,
         onBackgroundModeChange,
         onShowImageInfoChange,
         onToggleAddPanel: (event) => togglePanel("add", event, 420),
         onToggleAppearancePanel: (event) => togglePanel("appearance", event, 296),
+        onToggleToolboxPanel: () => {
+            setPanel(null);
+            setSettingsOpen(false);
+            setToolboxOpen((value) => !value);
+        },
         onToggleSettingsPanel: () => {
             setPanel(null);
             setSettingsOpen(true);
+            setToolboxOpen(false);
         },
         onDeleteSelected: onDelete,
         // 以下为多选/节点悬停工具栏回调，主工具栏不使用，用 no-op 占位
@@ -246,11 +271,13 @@ export function CanvasToolbar({
         mergingVideos: false,
         addPanelOpen: panel === "add",
         appearancePanelOpen: panel === "appearance",
+        toolboxPanelOpen: toolboxOpen,
         settingsPanelOpen: settingsOpen,
         handlers,
     };
 
-    const { dock, more, destructive } = resolveMainToolbarLayout(ctx, prefs);
+    const mobile = useMediaQuery("(max-width: 767px)");
+    const { dock, more, destructive } = resolveMainToolbarLayout(ctx, prefs, mobile ? 1 : 4);
     const settingsCommand = { id: "tool-settings", label: t("canvasC.toolbar.settings", "工具栏设置"), icon: <Settings2 />, onClick: handlers.onToggleSettingsPanel };
 
     // 中央空白起点与主工具栏共用同一份命令解析，避免素材类型和插件节点逐渐分叉。
@@ -266,6 +293,26 @@ export function CanvasToolbar({
             onFocusCapture={bringToFront}
         >
             <AnimatePresence>{panel === "add" ? <AddNodeMenu x={panelX} theme={theme} commands={createCommands} /> : null}</AnimatePresence>
+
+            <AnimatePresence>
+                {toolboxOpen ? (
+                    <motion.div
+                        initial={{ opacity: 0, y: 10, scale: 0.98 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 10, scale: 0.98 }}
+                        transition={{ duration: aceternityMotion.duration.panel }}
+                        className="pointer-events-auto absolute bottom-[var(--canvas-dock-popover-offset)] left-1/2 -translate-x-1/2"
+                    >
+                        <CanvasMediaToolbox
+                            onClose={() => setToolboxOpen(false)}
+                            onChoose={(id) => {
+                                onAddToolboxPreset(id);
+                                setToolboxOpen(false);
+                            }}
+                        />
+                    </motion.div>
+                ) : null}
+            </AnimatePresence>
 
             {/* canvas-zoom-controls 按底部同排规则（canvasBottomRowLayout）写入 --canvas-main-toolbar-shift。 */}
             <FloatingDock

@@ -220,6 +220,50 @@ func TestBundledProviderCatalogExposesUpstreamOperation(t *testing.T) {
 	t.Fatal("xAI bundled provider missing from administrator catalog")
 }
 
+func TestLecVideoIsSelectableAndExecutableFromPluginRuntime(t *testing.T) {
+	center, err := newPluginRuntime(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{pluginRuntime: center}
+	for _, item := range svc.PluginProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityVideo), false) {
+		if item.ID != "lec-video" {
+			continue
+		}
+		if !item.Enabled || item.Create != "POST /v1/videos" || item.Poll != "GET /v1/videos/{task_id}" {
+			t.Fatalf("Lec catalog entry = %#v", item)
+		}
+		adapter, ok := svc.protocolRegistry().Resolve("lec-video")
+		if !ok || adapter.Metadata().Execution != "declarative" {
+			t.Fatalf("Lec adapter unavailable from plugin runtime: %#v", adapter)
+		}
+		return
+	}
+	t.Fatal("lec-video missing from administrator protocol catalog")
+}
+
+func TestYingceWan3VideoIsSelectableFromPluginRuntime(t *testing.T) {
+	center, err := newPluginRuntime(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{pluginRuntime: center}
+	for _, item := range svc.PluginProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityVideo), false) {
+		if item.ID != "yingce-wan3-video" {
+			continue
+		}
+		if !item.Enabled || item.Create != "POST /v1/videos" || item.Poll != "GET /v1/videos/{task_id}" {
+			t.Fatalf("Yingce Wan 3.0 catalog entry = %#v", item)
+		}
+		adapter, ok := svc.protocolRegistry().Resolve("yingce-wan3-video")
+		if !ok || adapter.Metadata().Execution != "declarative" {
+			t.Fatalf("Yingce Wan 3.0 adapter unavailable: %#v", adapter)
+		}
+		return
+	}
+	t.Fatal("yingce-wan3-video missing from administrator protocol catalog")
+}
+
 func TestMidjourneyProviderCatalogExposesDeclaredParameters(t *testing.T) {
 	center, err := newPluginRuntime(t.TempDir())
 	if err != nil {
@@ -227,6 +271,7 @@ func TestMidjourneyProviderCatalogExposesDeclaredParameters(t *testing.T) {
 	}
 	catalog := (&Service{pluginRuntime: center}).PluginProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityImage), false)
 	want := map[string]string{
+		"apimart-midjourney":      "providerOptions",
 		"cangyuan-midjourney-v82": "providerOptions",
 		"kacang-midjourney":       "providerOptions",
 	}
@@ -252,6 +297,47 @@ func TestMidjourneyProviderCatalogExposesDeclaredParameters(t *testing.T) {
 			t.Fatalf("provider %q parameters = %#v", providerID, item.Parameters)
 		}
 	}
+}
+
+func TestAPIMartMusicProviderCatalog(t *testing.T) {
+	center, err := newPluginRuntime(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := (&Service{pluginRuntime: center}).PluginProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityAudio), false)
+	for _, providerID := range []string{"apimart-flowmusic", "apimart-suno"} {
+		found := false
+		for _, item := range catalog {
+			if item.ID != providerID {
+				continue
+			}
+			found = true
+			if item.Create != "POST /v1/music/generations" || item.Poll != "GET /v1/music/tasks/{task_id}" {
+				t.Fatalf("%s catalog operations: create=%q poll=%q", providerID, item.Create, item.Poll)
+			}
+			break
+		}
+		if !found {
+			t.Fatalf("APIMart provider %q missing from administrator catalog", providerID)
+		}
+	}
+}
+
+func TestAPIMartSeedanceProviderCatalog(t *testing.T) {
+	center, err := newPluginRuntime(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := (&Service{pluginRuntime: center}).PluginProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityVideo), false)
+	for _, item := range catalog {
+		if item.ID == "apimart-seedance-2" {
+			if item.Create != "POST /v1/videos/generations" || item.Poll != "GET /v1/tasks/{task_id}" {
+				t.Fatalf("Seedance catalog operations: create=%q poll=%q", item.Create, item.Poll)
+			}
+			return
+		}
+	}
+	t.Fatal("APIMart Seedance 2.0 missing from administrator catalog")
 }
 
 func TestPluginRuntimeIsTheProtocolSourceOfTruth(t *testing.T) {
@@ -475,14 +561,75 @@ func TestDeclarativeProtocolWaitsForLateCompletedResult(t *testing.T) {
 }
 
 func TestDeclarativeProtocolPollingPolicyOnlyChangesVideoBehavior(t *testing.T) {
+	t.Setenv(asyncPollTransientRetriesEnv, "")
 	video := declarativeProtocolPollPolicy("video", 0)
-	if video.InitialDelay != defaultVideoPollInterval || !video.RetryTransient {
-		t.Fatalf("video polling policy = %#v, want delayed resilient polling", video)
+	if video.InitialDelay != 0 || video.Interval != defaultVideoPollInterval || !video.RetryTransient {
+		t.Fatalf("video polling policy = %#v, want immediate resilient polling", video)
 	}
 
+	// 非视频任务忽略清单声明的轮询间隔（上游 v1.9.0）。
 	image := declarativeProtocolPollPolicy("image", 5)
-	if image.InitialDelay != 0 || image.Interval != 2500*time.Millisecond || image.RetryTransient {
-		t.Fatalf("image polling policy = %#v, want legacy immediate fail-fast polling", image)
+	if image.InitialDelay != 0 || image.Interval != 2500*time.Millisecond || image.RetryTransient || image.TransientRetryLimit != 0 {
+		t.Fatalf("image polling policy = %#v, want immediate fail-fast polling by default", image)
+	}
+}
+
+func TestBriaUnknownStatusRetriesOnlyWithoutExplicitError(t *testing.T) {
+	if !briaStatusAwaitingRegistration("bria-v2-video-edit-replace-background", []byte(`{"request_id":"job-1","status":"UNKNOWN"}`)) {
+		t.Fatal("a bare Bria UNKNOWN should be retried")
+	}
+	for _, body := range []string{
+		`{"status":"UNKNOWN","error":{"message":"expired"}}`,
+		`{"status":"UNKNOWN","message":"expired"}`,
+		`{"status":"FAILED"}`,
+	} {
+		if briaStatusAwaitingRegistration("bria-v2-video-edit-replace-background", []byte(body)) {
+			t.Fatalf("terminal Bria response treated as transient: %s", body)
+		}
+	}
+	if briaStatusAwaitingRegistration("another-provider", []byte(`{"status":"UNKNOWN"}`)) {
+		t.Fatal("non-Bria status should retain its existing meaning")
+	}
+}
+
+func TestDeclarativeBriaPollRecoversFromEarlyUnknown(t *testing.T) {
+	allowLoopbackProviderTest(t)
+	adapter, err := protocol.LoadManifest([]byte(`{
+		"apiVersion":"yingce.plugin/v1",
+		"id":"test-bria-early-unknown","version":"1.0.0","name":"Test Bria Early Unknown","author":"Test","documentation":"# Test",
+		"contributes":{"providers":[{"id":"bria-v2-video-edit-test","label":"Test Bria Video","capabilities":["video"],"scopes":["canvas"],"create":{"method":"POST","path":"/tasks","fields":{"model":"request.model"}},"poll":{"method":"GET","path":"/tasks/{{taskId}}"},"response":{"taskIdPaths":["request_id"],"statusPaths":["status"],"resultPaths":["result.video_url"],"resultKind":"video"}}]}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pollCalls := 0
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/tasks":
+			_, _ = w.Write([]byte(`{"request_id":"bria-job-1","status":"IN_PROGRESS"}`))
+		case "/v1/tasks/bria-job-1":
+			pollCalls++
+			if pollCalls == 1 {
+				_, _ = w.Write([]byte(`{"request_id":"unrelated-unknown-id","status":"UNKNOWN"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"request_id":"bria-job-1","status":"COMPLETED","result":{"video_url":"` + server.URL + `/media.mp4"}}`))
+		case "/media.mp4":
+			w.Header().Set("Content-Type", "video/mp4")
+			_, _ = w.Write([]byte("video"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	config := providerConfig{BaseURL: server.URL + "/v1", APIKey: "key", Model: "video-model", InterfaceType: "bria-v2-video-edit-test"}
+	result, err := runProtocolAdapterTaskWithPolicy(context.Background(), canvasGenerationInput{Mode: "video", Prompt: "test", Config: config}, adapter, fastVideoPollPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result["mode"] != "video" || pollCalls != 2 {
+		t.Fatalf("result = %#v, poll calls = %d", result, pollCalls)
 	}
 }
 

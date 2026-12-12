@@ -629,7 +629,13 @@ export function applyBatchPrimaryImage(root: CanvasNodeData, primary: CanvasNode
 }
 
 export function removeCanvasNodes(nodes: CanvasNodeData[], requestedIds: Set<string>) {
-    const removedIds = new Set(requestedIds);
+    const removedIds = new Set([...requestedIds].filter((id) => {
+        const node = nodes.find((item) => item.id === id);
+        return node?.metadata?.toolboxRole !== "function" || Boolean(node.parentId && requestedIds.has(node.parentId));
+    }));
+    nodes.forEach((node) => {
+        if (node.parentId && removedIds.has(node.parentId) && node.metadata?.toolboxPresetId) removedIds.add(node.id);
+    });
     nodes.forEach((node) => {
         if (requestedIds.has(node.id)) node.metadata?.batchChildIds?.forEach((childId) => removedIds.add(childId));
         if (requestedIds.has(node.id)) node.metadata?.experimentalLayerPlan?.requests.forEach((request) => removedIds.add(request.nodeId));

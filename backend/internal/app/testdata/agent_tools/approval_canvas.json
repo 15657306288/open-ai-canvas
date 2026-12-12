@@ -1164,7 +1164,7 @@
   },
   {
     "function": {
-      "description": "根据图片节点尺寸和标注点生成透明 PNG 标注参考图。保存到当前用户的资源存储，不修改画布；返回当前运行的临时参考ID与有效期，作为编辑流程的第二参考图。",
+      "description": "按节点尺寸和标注点生成透明 PNG 参考图，保存到用户资源；不改画布。返回本轮临时参考 ID 和有效期，供编辑作第二参考图。",
       "name": "image_annotation_render",
       "parameters": {
         "additionalProperties": false,
@@ -1240,7 +1240,7 @@
   },
   {
     "function": {
-      "description": "把 skill_market_search 返回的技能推荐给用户安装；界面显示安装卡片由用户决定，每轮一次。",
+      "description": "仅推荐本轮 skill_market_search 候选；用户决定安装，每轮一次。",
       "name": "skill_recommend",
       "parameters": {
         "additionalProperties": false,
@@ -1937,7 +1937,7 @@
   },
   {
     "function": {
-      "description": "建空节点、编辑或连线，生成用 generate_media。禁删除、任意 metadata 和媒体 URL。省略 x/y 自动排位，批量排位用 canvas_arrange_nodes。更新按能力填 patch（坐标、视频首尾帧等）。镜头绑定示例：资产→分镜 {\"toHandleId\":\"row:\u003crowId\u003e\"}，输出示例：分镜→图片/视频 {\"fromHandleId\":\"row:\u003crowId\u003e\"}。rowId 取读取结果，不是镜头编号，整表用 storyboard:context。来源须 canSource，目标须 canTarget 并接受来源 inputKind。连线不改变已提交任务。",
+      "description": "建空节点、编辑或连线，生成用 generate_media。媒体草稿按用户指定画幅填写 size。禁删除、任意 metadata 和媒体 URL。省略 x/y 自动排位，批量排位用 canvas_arrange_nodes。更新按能力填 patch（坐标、视频首尾帧等）。镜头绑定示例：资产→分镜 {\"toHandleId\":\"row:\u003crowId\u003e\"}，输出示例：分镜→图片/视频 {\"fromHandleId\":\"row:\u003crowId\u003e\"}。rowId 取读取结果，不是镜头编号，整表用 storyboard:context。来源须 canSource，目标须 canTarget 并接受来源 inputKind。连线不改变已提交任务。",
       "name": "canvas_apply_ops",
       "parameters": {
         "additionalProperties": false,
@@ -2036,6 +2036,10 @@
                     }
                   },
                   "type": "object"
+                },
+                "size": {
+                  "description": "仅图片/视频草稿的目标画幅，如 16:9",
+                  "type": "string"
                 },
                 "title": {
                   "description": "节点标题",
@@ -2286,6 +2290,10 @@
               "tts",
               "unified_edit"
             ],
+            "type": "string"
+          },
+          "audioSpeed": {
+            "description": "仅音频语速倍率，0.5-2；用户指定时按要求传值，普通口播可省略并使用服务端自然语速默认值",
             "type": "string"
           },
           "audioVoiceBindings": {

@@ -64,7 +64,7 @@ export const CANVAS_BUILTIN_PRESETS: CanvasPromptPreset[] = [
 export const IMAGE_PROMPT_REVERSE = `请根据参考图片反推一段适合用于 AI 生图的提示词。
 
 要求：
-1. 只输出提示词正文，不要解释。
+1. 用简体中文写出完整提示词，只输出正文。通用摄影和美术术语也用中文，不要输出标题、解释或 Markdown 代码块。图中必须保留的可见文字可原样引用并放在引号内。
 2. 覆盖主体、构图、风格、光线、色彩、材质、镜头和氛围。
 3. 尽量写成可直接用于生图模型的完整提示词。`;
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -97,6 +98,35 @@ func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvas
 	}, nil
 }
 
+func cloudAgentDraftSize(nodeType, size string, baseWidth, baseHeight float64) (*float64, *float64, error) {
+	if size == "" {
+		return nil, nil, nil
+	}
+	if nodeType != "image" && nodeType != "video" {
+		return nil, nil, fmt.Errorf("只有图片和视频草稿支持目标画幅")
+	}
+	parts := strings.Split(strings.ToLower(size), ":")
+	if len(parts) != 2 {
+		parts = strings.Split(strings.ToLower(size), "x")
+	}
+	if len(parts) != 2 {
+		return nil, nil, fmt.Errorf("画幅应为宽:高，例如 16:9")
+	}
+	w, wErr := strconv.ParseFloat(parts[0], 64)
+	h, hErr := strconv.ParseFloat(parts[1], 64)
+	if wErr != nil || hErr != nil || w <= 0 || h <= 0 || w > 8192 || h > 8192 || w/h < 0.25 || w/h > 4 {
+		return nil, nil, fmt.Errorf("无效的目标画幅")
+	}
+	ratio := w / h
+	width, height := baseWidth, baseHeight
+	if ratio >= width/height {
+		height = width / ratio
+	} else {
+		width = height * ratio
+	}
+	return &width, &height, nil
+}
+
 func applyCloudAgentCanvasPlan(doc map[string]any, ops []agentCanvasOp) ([]cloudAgentApprovalPreviewItem, error) {
 	nodes := creationMaps(doc["nodes"])
 	edges := creationMaps(doc["connections"])
@@ -128,6 +158,10 @@ func applyCloudAgentCanvasPlan(doc map[string]any, ops []agentCanvasOp) ([]cloud
 			if !ok {
 				return nil, BadAuthRequest("不支持的节点类型")
 			}
+			width, height, err := cloudAgentDraftSize(op.NodeType, op.Size, capability.DefaultWidth, capability.DefaultHeight)
+			if err != nil {
+				return nil, cloudAgentFieldError(fmt.Sprintf("ops[%d].size", opIndex), "invalid_value", err.Error())
+			}
 			x, y := op.X, op.Y
 			if x == nil || y == nil {
 				// 没有（完整）坐标时不落到原点：按泳道与依赖关系算一个空位，
@@ -154,7 +188,11 @@ func applyCloudAgentCanvasPlan(doc map[string]any, ops []agentCanvasOp) ([]cloud
 					}
 				}
 			}
-			node := creationAddedNode(CreationCanvasOp{Type: op.Type, ID: op.ID, NodeType: op.NodeType, Title: title, X: x, Y: y, Metadata: capability.Metadata(content)})
+			metadata := capability.Metadata(content)
+			if op.Size != "" {
+				metadata["size"] = op.Size
+			}
+			node := creationAddedNode(CreationCanvasOp{Type: op.Type, ID: op.ID, NodeType: op.NodeType, Title: title, X: x, Y: y, Width: width, Height: height, Metadata: metadata})
 			nodes = append(nodes, node)
 			nodeTitle := cloudAgentApprovalNodeTitle(node, capability.Label)
 			items = append(items, cloudAgentApprovalPreviewItem{

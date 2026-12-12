@@ -1,4 +1,4 @@
-import { canvasNodeToAsset } from "@/lib/canvas/canvas-node-asset";
+import { canvasNodeToAsset, requiresMaterializedCanvasAsset } from "@/lib/canvas/canvas-node-asset";
 import { refreshResource, resourceIdFromStorageKey } from "@/services/api/resources";
 import { ApiError } from "@/services/api/request";
 import { useAssetStore, type Asset, type NewAsset } from "@/stores/use-asset-store";
@@ -11,6 +11,13 @@ export type CanvasAssetRepairResult = {
     createdAssets: number;
     updatedProjects: number;
 };
+
+/** A generated resource can be saved only after its materialized Asset is bound. */
+export function hasPendingGeneratedAssetBinding(project: CanvasProject): boolean {
+    return project.nodes.some((node) =>
+        isCanvasMediaNodeType(node) && !node.metadata?.assetId && requiresMaterializedCanvasAsset(node),
+    );
+}
 
 export function repairMissingCanvasAssets(projectIds?: Set<string>, partialAssets = false): CanvasAssetRepairResult {
     const assetStore = useAssetStore.getState();
@@ -168,7 +175,9 @@ export async function repairMissingCanvasVideoPreviews(projectIds?: Set<string>,
         await Promise.all(ids.slice(offset, offset + 8).map(async (id) => {
             try {
                 const resource = await lookup(id);
-                if (resource.status !== "ready") invalidIds.add(id);
+                // Pending uploads are not proof of absence. Only a definitive
+                // 404 permits removing a regenerable preview reference.
+                if (resource.status !== "ready") throw new Error("视频封面仍在上传，已保留原引用，请稍后重试");
             } catch (error) {
                 if (error instanceof ApiError && error.status === 404) invalidIds.add(id);
                 else throw error;

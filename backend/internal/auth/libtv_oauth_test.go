@@ -219,12 +219,12 @@ func TestPreferredLibTVRedirectUsesLoopbackForAutomaticCallback(t *testing.T) {
 }
 
 func TestPreferredLibTVRedirectFallsBackToPasteForPublicOrigin(t *testing.T) {
-	t.Setenv("CANVAS_PUBLIC_BASE_URL", "http://85.137.240.113:3080")
-	uri, mode := preferredLibTVRedirectURI("http://85.137.240.113:3080")
-	if uri != "http://85.137.240.113:3080/api/admin/settings/libtv/oauth/callback" || mode != libTVCallbackModePaste {
+	t.Setenv("CANVAS_PUBLIC_BASE_URL", "http://192.0.2.42:3080")
+	uri, mode := preferredLibTVRedirectURI("http://192.0.2.42:3080")
+	if uri != "http://192.0.2.42:3080/api/admin/settings/libtv/oauth/callback" || mode != libTVCallbackModePaste {
 		t.Fatalf("first preferred = %q %q", uri, mode)
 	}
-	candidates := libTVRedirectCandidates("http://85.137.240.113:3080")
+	candidates := libTVRedirectCandidates("http://192.0.2.42:3080")
 	if len(candidates) < 2 || candidates[len(candidates)-1].URI != libTVPasteRedirectURI {
 		t.Fatalf("candidates = %#v", candidates)
 	}
@@ -244,9 +244,9 @@ func TestStartLibTVOAuthFallsBackToLoopbackWhenPublicRedirectRejected(t *testing
 	fake := newLibTVFakeServer()
 	server := fake.start(t)
 	svc, _, admin := newLibTVTestService(t, server)
-	t.Setenv("CANVAS_PUBLIC_BASE_URL", "http://85.137.240.113:3080")
+	t.Setenv("CANVAS_PUBLIC_BASE_URL", "http://192.0.2.42:3080")
 
-	result, err := svc.StartLibTVOAuth(admin, LibTVConnectStartRequest{Origin: "http://85.137.240.113:3080"})
+	result, err := svc.StartLibTVOAuth(admin, LibTVConnectStartRequest{Origin: "http://192.0.2.42:3080"})
 	if err != nil {
 		t.Fatalf("StartLibTVOAuth() error = %v", err)
 	}

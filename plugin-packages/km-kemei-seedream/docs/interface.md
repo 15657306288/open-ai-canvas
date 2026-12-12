@@ -2,13 +2,13 @@
 
 ## 来源与范围
 
-- [供应商图像文档](https://token.xinhankr.com/docs/quickstart/doc0002)，公开文档 `volc-image`：OpenAI 兼容端点、Pro 的限制与默认值。
+- [供应商图像文档](https://token.xinhankr-com.relay.example.invalid/docs/quickstart/doc0002)，公开文档 `volc-image`：OpenAI 兼容端点、Pro 的限制与默认值。
 - [火山引擎 Image generation API](https://docs.volcengine.com/docs/ark/image-generation-api?lang=zh&redirect=1)：Pro / Flash 的精确模型 ID、尺寸、参考图、格式和能力限制。
 - 供应商模型市场确认两个精确模型 ID 可用。市场计费档不是参考图或组图数量上限。
 
 ## 请求
 
-`POST https://token.xinhankr.com/v1/images/generations`，JSON，渠道 API Key 作为 Bearer Token。
+`POST https://token.xinhankr-com.relay.example.invalid/v1/images/generations`，JSON，渠道 API Key 作为 Bearer Token。
 
 ```json
 {
@@ -100,7 +100,7 @@ Pro / Flash 不支持 sequential_image_generation、组图、联网搜索、流�
           "creation",
           "agent"
         ],
-        "baseUrl": "https://token.xinhankr.com",
+        "baseUrl": "https://token.xinhankr-com.relay.example.invalid",
         "requiresPublicMediaUrls": false,
         "auth": {
           "type": "bearer",

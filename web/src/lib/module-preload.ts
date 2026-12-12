@@ -1,5 +1,8 @@
-const MAX_ACTIVE_PRELOADS = 4;
-const MAX_BACKGROUND_PRELOADS = MAX_ACTIVE_PRELOADS - 1;
+// HTTP/2 can fetch these independent chunks together. Four slots made large
+// route graphs wait through many RTTs before native import could start.
+const MAX_ACTIVE_PRELOADS = 8;
+// Speculative background prefetch leaves the remaining slots for the page being opened.
+const MAX_BACKGROUND_PRELOADS = 3;
 
 export class PageResourceError extends Error {
     constructor(
@@ -53,12 +56,16 @@ export async function warmPreloadResources(urls: string[]) {
             const promise = new Promise<void>((resolve, reject) => {
                 start = () => {
                     void fetchResource(url, isForeground(download!))
+                        .then(resolve, (error) => {
+                            // Hashed assets are immutable for this document. Keep successful
+                            // warmups so shared dependencies do not block every lazy route again.
+                            if (requests.get(url) === download) requests.delete(url);
+                            reject(error);
+                        })
                         .finally(() => {
                             active.delete(download!);
-                            requests.delete(url);
                             drain();
-                        })
-                        .then(resolve, reject);
+                        });
                 };
             });
             download = { owners: new Set(), start, promise };

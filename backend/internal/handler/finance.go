@@ -65,7 +65,7 @@ func RegisterFinanceRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		if !granted {
-			fail(c, http.StatusConflict, service.BadAuthRequest("今天已经签到过了"))
+			fail(c, http.StatusConflict, service.BadAuthRequest("当前没有待领取积分"))
 			return
 		}
 		ok(c, gin.H{"account": account, "granted": true})

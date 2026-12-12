@@ -20,12 +20,12 @@ func TestCreationHistoryMigration(t *testing.T) {
 	}
 	var migration60 migration
 	for _, step := range schemaMigrations {
-		if step.version == 102 {
+		if step.name == "creation_conversation_history" {
 			migration60 = step
 		}
 	}
 	if migration60.apply == nil {
-		t.Fatal("missing migration 102")
+		t.Fatal("missing creation history migration")
 	}
 	for i := 0; i < 2; i++ {
 		if err := migration60.apply(db); err != nil {

@@ -7,11 +7,17 @@ package app
 import (
 	"bytes"
 	"encoding/csv"
+	"encoding/json"
+	"errors"
 	"maps"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"gorm.io/gorm"
 
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
@@ -37,6 +43,8 @@ func (s *Service) AdminAPICallLogs(actor *model.User, query APICallLogQuery) (*A
 		// 原始报文只允许通过详情接口按单条读取。
 		logs[index].RequestBody = ""
 		logs[index].ResponseBody = ""
+		// 列表只带提示词摘要，全文在详情接口读取，避免长提示词放大分页响应。
+		logs[index].TaskPrompt = adminAPICallLogPromptExcerpt(logs[index].TaskPrompt)
 	}
 	page, limit := query.Page, query.Limit
 	if page <= 0 {
@@ -73,6 +81,12 @@ func (s *Service) decorateAPICallLogs(logs []model.ApiCallLog) error {
 			}
 			log.TaskStatus = task.Status
 			log.MediaStage = task.MediaStage
+			// 提示词与请求结果无关：失败请求（例如被上游审核拒绝）同样需要给管理员识别内容。
+			log.TaskPrompt = strings.TrimSpace(task.Prompt)
+			// A failed primary route attempt must not display the backup's final media.
+			if log.Status != model.ApiCallStatusSucceeded {
+				continue
+			}
 			if resourceID != "" {
 				log.MediaPreviewURL = "/api/admin/api-logs/" + log.ID + "/media"
 				log.MediaPreviewKind = previewKind
@@ -149,6 +163,14 @@ func (s *Service) decorateAPICallLogSummaries(logs []model.ApiCallLog) error {
 		if user, exists := userByID[logs[index].UserID]; exists {
 			logs[index].UserDisplayName = user.DisplayName
 			logs[index].UserAccount = user.Username
+			logs[index].UserAvatarMode = user.AvatarMode
+			logs[index].UserAvatarPreset = user.AvatarPreset
+			switch user.AvatarMode {
+			case "custom":
+				logs[index].UserAvatarURL = "/api/admin/api-log-users/" + url.PathEscape(user.ID) + "/avatar?v=" + url.QueryEscape(user.AvatarVersion)
+			case "":
+				logs[index].UserAvatarURL = user.AvatarURL
+			}
 		}
 		if logs[index].Billable {
 			if order, exists := billingOrderByID[logs[index].BillingOrderID]; exists && order.UserID == logs[index].UserID {
@@ -174,17 +196,39 @@ func (s *Service) decorateAPICallLogSummaries(logs []model.ApiCallLog) error {
 	return nil
 }
 
+func (s *Service) AdminAPICallLogUserAvatar(actor *model.User, userID string) ([]byte, error) {
+	if err := s.RequireAdmin(actor); err != nil {
+		return nil, err
+	}
+	users, err := s.repo.UsersByIDs([]string{userID})
+	if err != nil {
+		return nil, err
+	}
+	if users[userID].AvatarMode != "custom" {
+		return nil, NotFound("用户未设置自定义头像")
+	}
+	avatar, err := s.repo.UserAvatar(userID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, NotFound("头像图片不存在")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return avatar.Data, nil
+}
+
 // 管理员媒体读取必须同时校验日志、任务和资源归属，不能绕过用户资源边界按资源 ID 任意读取。
 func (s *Service) OpenAdminAPICallLogMediaRange(actor *model.User, logID string, rangeHeader string) (*ResourceStream, error) {
-	userID, resource, err := s.adminAPICallLogMediaResource(actor, logID)
+	userID, resource, err := s.adminAPICallLogMediaResource(actor, logID, 0)
 	if err != nil {
 		return nil, err
 	}
 	return s.openResourceRange(userID, resource, rangeHeader)
 }
 
-func (s *Service) PrepareAdminAPICallLogMediaDelivery(actor *model.User, logID string, options ResourceAccessOptions, rangeHeader string) (*ResourceDelivery, error) {
-	userID, resource, err := s.adminAPICallLogMediaResource(actor, logID)
+// mediaIndex 是任务结果中媒体的序号（0 为列表缩略图那一件），与详情接口 mediaItems 的顺序一致。
+func (s *Service) PrepareAdminAPICallLogMediaDelivery(actor *model.User, logID string, mediaIndex int, options ResourceAccessOptions, rangeHeader string) (*ResourceDelivery, error) {
+	userID, resource, err := s.adminAPICallLogMediaResource(actor, logID, mediaIndex)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +238,19 @@ func (s *Service) PrepareAdminAPICallLogMediaDelivery(actor *model.User, logID s
 	return s.prepareResourceDelivery(userID, resource, options, rangeHeader)
 }
 
-func (s *Service) adminAPICallLogMediaResource(actor *model.User, logID string) (string, *model.Resource, error) {
+// PrepareAdminAPICallLogReferenceIndexDelivery 读取任务的第 refIndex 件参考素材（与详情 referenceItems 的顺序一致）。
+func (s *Service) PrepareAdminAPICallLogReferenceIndexDelivery(actor *model.User, logID string, refIndex int, options ResourceAccessOptions, rangeHeader string) (*ResourceDelivery, error) {
+	userID, resource, err := s.adminAPICallLogReferenceResource(actor, logID, refIndex)
+	if err != nil {
+		return nil, err
+	}
+	if options.Purpose == "" {
+		options.Purpose = assets.PurposeDisplay
+	}
+	return s.prepareResourceDelivery(userID, resource, options, rangeHeader)
+}
+
+func (s *Service) adminAPICallLogMediaResource(actor *model.User, logID string, mediaIndex int) (string, *model.Resource, error) {
 	if err := s.RequireAdmin(actor); err != nil {
 		return "", nil, err
 	}
@@ -212,8 +268,13 @@ func (s *Service) adminAPICallLogMediaResource(actor *model.User, logID string) 
 	if task.UserID != log.UserID {
 		return "", nil, BadAuthRequest("请求与媒体归属不一致")
 	}
-	previewURL, _ := taskMediaPreview(task.ResultJSON, task.Type)
-	resourceID := canvasResourceID(previewURL)
+	var mediaURL string
+	if mediaIndex == 0 {
+		mediaURL, _ = taskMediaPreview(task.ResultJSON, task.Type)
+	} else if refs := taskMediaRefs(task.ResultJSON, task.Type, adminAPICallLogMediaItemLimit); mediaIndex > 0 && mediaIndex < len(refs) {
+		mediaURL = refs[mediaIndex].URL
+	}
+	resourceID := canvasResourceID(mediaURL)
 	if resourceID == "" {
 		return "", nil, BadAuthRequest("该请求没有已持久化媒体")
 	}
@@ -236,10 +297,124 @@ func (s *Service) AdminAPICallLog(actor *model.User, id string) (*model.ApiCallL
 	if err := s.decorateAPICallLogs(logs); err != nil {
 		return nil, err
 	}
-	if err := s.decorateAPILogGeneration(&logs[0]); err != nil {
+	detail := &logs[0]
+	// 参考素材与请求成败无关：失败请求同样要能核对带了哪些素材（编号与提示词里的 @视频N / @图片N 对应）。
+	if detail.TaskID != "" {
+		if task, taskErr := s.repo.Task(detail.TaskID); taskErr == nil && task.UserID == detail.UserID {
+			detail.ReferenceItems = s.adminAPICallLogReferenceItems(detail.ID, task)
+		}
+	}
+	// 有缩略图说明任务归属一致且本次请求成功；只在这种情况下列出全部作品，规则与列表缩略图相同。
+	if detail.MediaPreviewURL != "" {
+		tasks, err := s.repo.APICallLogTasks([]string{detail.TaskID})
+		if err != nil {
+			return nil, err
+		}
+		if len(tasks) == 1 && tasks[0].UserID == detail.UserID {
+			detail.MediaItems = adminAPICallLogMediaItems(detail.ID, tasks[0].ResultJSON, tasks[0].Type)
+		}
+	}
+	// 上游 v1.8.4：视频请求日志附带生成内容快照与原始参考媒体引用。
+	if err := s.decorateAPILogGeneration(detail); err != nil {
 		return nil, err
 	}
-	return &logs[0], nil
+	return detail, nil
+}
+
+const (
+	adminAPICallLogPromptExcerptRunes = 300
+	adminAPICallLogMediaItemLimit     = 24
+)
+
+func adminAPICallLogPromptExcerpt(prompt string) string {
+	if utf8.RuneCountInString(prompt) <= adminAPICallLogPromptExcerptRunes {
+		return prompt
+	}
+	return truncateRunes(prompt, adminAPICallLogPromptExcerptRunes) + "…"
+}
+
+// adminAPICallLogMediaItems 把任务结果中的媒体转成管理员读取地址：平台资源走带归属校验的
+// /api/admin/api-logs/{id}/media?index=N，外链与列表缩略图一样原样返回。
+func adminAPICallLogMediaItems(logID string, resultJSON string, taskType string) []model.ApiCallLogMediaItem {
+	refs := taskMediaRefs(resultJSON, taskType, adminAPICallLogMediaItemLimit)
+	items := make([]model.ApiCallLogMediaItem, 0, len(refs))
+	for index, ref := range refs {
+		url := ref.URL
+		if canvasResourceID(url) != "" {
+			url = "/api/admin/api-logs/" + logID + "/media"
+			if index > 0 {
+				url += "?index=" + strconv.Itoa(index)
+			}
+		} else if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
+			continue
+		}
+		items = append(items, model.ApiCallLogMediaItem{URL: url, Kind: ref.Kind})
+	}
+	return items
+}
+
+type taskMediaRef struct {
+	URL  string
+	Kind string
+}
+
+// taskMediaRefs 按 findTaskMediaPreview 的遍历顺序收集任务结果里的全部媒体（去重），
+// 因此第 0 项与列表缩略图、/media 默认读取的那一件相同。
+func taskMediaRefs(raw string, taskType string, limit int) []taskMediaRef {
+	if strings.TrimSpace(raw) == "" || limit <= 0 {
+		return nil
+	}
+	var payload any
+	if json.Unmarshal([]byte(raw), &payload) != nil {
+		return nil
+	}
+	hint := "image"
+	if strings.Contains(strings.ToLower(taskType), "video") {
+		hint = "video"
+	}
+	refs := make([]taskMediaRef, 0, 4)
+	collectTaskMediaRefs(payload, hint, map[string]struct{}{}, &refs, limit)
+	return refs
+}
+
+func collectTaskMediaRefs(value any, hint string, seen map[string]struct{}, refs *[]taskMediaRef, limit int) {
+	if len(*refs) >= limit {
+		return
+	}
+	switch item := value.(type) {
+	case string:
+		url, kind := findTaskMediaPreview(item, hint)
+		if url == "" {
+			return
+		}
+		key := url
+		if resourceID := canvasResourceID(url); resourceID != "" {
+			key = "resource:" + resourceID
+		}
+		if _, exists := seen[key]; exists {
+			return
+		}
+		seen[key] = struct{}{}
+		*refs = append(*refs, taskMediaRef{URL: url, Kind: kind})
+	case []any:
+		for _, child := range item {
+			collectTaskMediaRefs(child, hint, seen, refs, limit)
+		}
+	case map[string]any:
+		for _, key := range []string{"images", "image", "video", "dataUrl", "url", "resultUrl", "outputUrl"} {
+			child, exists := item[key]
+			if !exists {
+				continue
+			}
+			childHint := hint
+			if key == "video" {
+				childHint = "video"
+			} else if key == "images" || key == "image" {
+				childHint = "image"
+			}
+			collectTaskMediaRefs(child, childHint, seen, refs, limit)
+		}
+	}
 }
 
 func (s *Service) AdminAPICallLogsCSV(actor *model.User, query APICallLogQuery) ([]byte, error) {

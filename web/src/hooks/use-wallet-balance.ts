@@ -49,6 +49,14 @@ export function useWalletBalance(userId?: string, enabled = true) {
         if (query.error) console.warn("积分余额刷新失败", query.error);
     }, [query.error]);
 
+    useEffect(() => {
+        const next = query.data?.policy?.nextRefreshAt;
+        if (!activeUserId || !next) return;
+        const delay = Math.max(0, new Date(next).getTime() - Date.now()) + 1000;
+        const timer = window.setTimeout(() => void queryClient.invalidateQueries({ queryKey: walletBalanceQueryKey(activeUserId) }), delay);
+        return () => window.clearTimeout(timer);
+    }, [activeUserId, query.data?.policy?.nextRefreshAt, queryClient]);
+
     return {
         availableMicrocredits: query.data?.availableMicrocredits ?? null,
         account: query.data?.account ?? null,

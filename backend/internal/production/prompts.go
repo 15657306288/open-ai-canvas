@@ -251,6 +251,7 @@ func PlanPrompt(title string, settings Settings, bibleSummary string, batch []Ch
 	settings = settings.Normalized()
 	var b strings.Builder
 	fmt.Fprintf(&b, "作品：%s\n单集时长：约 %d 秒\n下一集编号：%d\n", title, settings.EpisodeSeconds, nextEpisode)
+	fmt.Fprintf(&b, "视觉风格：%s\n", firstNonEmpty(settings.StylePrompt, "写实电影感"))
 	if previousCliffhanger != "" {
 		fmt.Fprintf(&b, "上一集结尾悬念：%s\n", previousCliffhanger)
 	}

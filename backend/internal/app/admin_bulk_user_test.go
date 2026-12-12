@@ -43,14 +43,11 @@ func TestCreateAdminUserCreatesActiveUserWithPasswordAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	if account.AvailableMicrocredits != 0 {
-		t.Fatalf("available credits = %d, want no default signup bonus", account.AvailableMicrocredits)
+		t.Fatalf("new user balance = %d, want zero", account.AvailableMicrocredits)
 	}
-	var bonusCount int64
-	if err := db.Model(&model.CreditLedgerEntry{}).Where("user_id = ? AND type = ?", created.ID, model.CreditLedgerSignupBonus).Count(&bonusCount).Error; err != nil {
-		t.Fatal(err)
-	}
-	if bonusCount != 0 {
-		t.Fatalf("signup bonus entries = %d, want 0", bonusCount)
+	var ledgerCount int64
+	if err := db.Model(&model.CreditLedgerEntry{}).Where("user_id = ?", created.ID).Count(&ledgerCount).Error; err != nil || ledgerCount != 0 {
+		t.Fatalf("new user ledger entries = %d, err=%v", ledgerCount, err)
 	}
 	var audit model.AdminAuditEvent
 	if err := db.Where("action = ? AND target_id = ?", "user.create", created.ID).First(&audit).Error; err != nil {

@@ -19,6 +19,15 @@ export function invalidateAuthSessionCache() {
     authSessionRequest = null;
 }
 
+export async function updateOwnProfile(nickname?: string, avatar?: Blob) {
+    const form = new FormData();
+    if (nickname !== undefined) form.set("nickname", nickname);
+    if (avatar) form.set("avatar", avatar, "avatar.jpg");
+    const result = await http.patch<{ user: LocalUser }>("/profile", form);
+    invalidateAuthSessionCache();
+    return result.user;
+}
+
 export type LocalUser = {
     id: string;
     username: string;
@@ -73,6 +82,11 @@ export type RuntimeLimits = {
     recycleBinRetentionDays?: number;
 };
 
+export type ApiCallLogMediaItem = { url: string; kind: "image" | "video" };
+
+/** 任务带给上游的一件参考素材；label 与提示词里的 @视频N / @图片N / @音频N 编号一致（如「图片1」）。 */
+export type ApiCallLogReferenceItem = { url: string; kind: "image" | "video" | "audio"; label: string; note?: string; role?: string };
+
 export type ApiLogGenerationReference = {
     id: string;
     kind: "image" | "video" | "audio";
@@ -97,11 +111,17 @@ export type ApiCallLog = {
     userId: string;
     userDisplayName?: string;
     userAccount?: string;
+    userAvatarUrl?: string;
+    userAvatarMode?: "custom" | "default" | "";
+    userAvatarPreset?: string;
     channelId: string;
     channelName: string;
     taskId?: string;
+    routeAttemptId?: string;
     taskStatus?: TaskStatus;
     mediaStage?: GenerationTask["mediaStage"];
+    /** 关联生成任务的用户提示词：列表接口为摘要（最多 300 字），详情接口为全文。 */
+    taskPrompt?: string;
     billingOrderId?: string;
     billingStatus?: BillingOrder["status"];
     /** 订单预授权额；与实收分列，未结算时不能当成扣费额。 */
@@ -135,6 +155,10 @@ export type ApiCallLog = {
     mediaCount: number;
     mediaPreviewUrl?: string;
     mediaPreviewKind?: "image" | "video";
+    /** 仅详情接口返回：任务产出的全部可预览作品，首项与 mediaPreviewUrl 相同。 */
+    mediaItems?: ApiCallLogMediaItem[];
+    /** 仅详情接口返回：任务实际带给上游的参考素材。 */
+    referenceItems?: ApiCallLogReferenceItem[];
     mediaWidth?: number;
     mediaHeight?: number;
     videoSeconds: number;
@@ -354,8 +378,17 @@ export type AdminOSSSetting = {
     endpoint: string;
     cdnBaseUrl: string;
     cdnAuthMode: "" | "public" | "qiniu" | string;
+    cdnPrimaryKey?: string;
+    cdnBackupKey?: string;
+    hasCdnPrimaryKey: boolean;
+    hasCdnBackupKey: boolean;
+    cdnUrlTtlSeconds: number;
+    // 火山引擎 CDN A 类型鉴权专用，需与 CDN 控制台「签名参数名」「鉴权算法」一致。
+    cdnSignParam?: string;
+    cdnAuthAlgorithm?: "" | "md5" | "sha256" | string;
     requireCDN: boolean;
     allowPrivateProxy: boolean;
+    privateMediaProxy: boolean;
     bucket: string;
     accessKeyId: string;
     accessKeySecret?: string;
@@ -487,6 +520,10 @@ export type AuthLoginMode = "modal" | "page";
 export type AuthSettings = VerificationPolicy & {
     firstUser: boolean;
     registrationEnabled: boolean;
+    phoneAuthAvailable: boolean;
+    phoneRegistrationEnabled: boolean;
+    wechatAvailable: boolean;
+    wechatRegistrationEnabled: boolean;
     linuxdoEnabled: boolean;
     wechatEnabled?: boolean;
     oidcEnabled?: boolean;
@@ -514,6 +551,19 @@ export function linuxDOLoginURL(next: string, acceptedTerms?: boolean) {
     const base = String(apiBaseURL).replace(/\/$/, "");
     const termsQuery = acceptedTerms === undefined ? "" : `&acceptedTerms=${acceptedTerms ? "true" : "false"}`;
     return `${base}/auth/linuxdo/start?next=${encodeURIComponent(next)}${termsQuery}`;
+}
+
+export function weChatLoginURL(next: string, referralCode?: string) {
+    const base = String(apiBaseURL).replace(/\/$/, "");
+    return `${base}/auth/wechat/start?next=${encodeURIComponent(next)}${referralCode ? `&ref=${encodeURIComponent(referralCode)}` : ""}`;
+}
+
+export function startWeChatBind(password: string) {
+    return http.post<{ url: string }>("/auth/wechat/bind/start", { password });
+}
+
+export function getWeChatBindingStatus() {
+    return http.get<{ bound: boolean }>("/auth/wechat/bind/status");
 }
 
 export function oidcLoginURL(next: string, acceptedTerms: boolean) {
@@ -545,6 +595,10 @@ export function getSystemChannels() {
     return http.get<{ channels: ModelChannel[] }>("/channels/system");
 }
 
+export function getPublicHomeHallConfig() {
+    return http.get<{ homeHallMode: FeatureAvailability["homeHallMode"]; inspirationSourcesVisible: boolean }>("/public/home-hall", { session: "public" });
+}
+
 export function getFeatureAvailability() {
     return http.get<{ features: FeatureAvailability }>("/features");
 }
@@ -569,8 +623,12 @@ export function updateAdminFeatureAvailability(
             | "inspirationSourcesVisible"
             | "imageWorkbenchEnabled"
             | "videoWorkbenchEnabled"
+            | "canvasNodesEnabled"
             | "ecommerceEnabled"
             | "ecommerceVideoEnabled"
+            | "ecommerceTryOnFunctions"
+            | "siteAssistantEnabled"
+            | "homeHallMode"
         >
     >,
 ) {
@@ -621,7 +679,7 @@ export async function logout() {
     return result;
 }
 
-export type AdminListParams = { keyword?: string; status?: string; role?: string; group?: string; page?: number; pageSize?: number };
+export type AdminListParams = { keyword?: string; status?: string; role?: string; group?: string; sort?: string; page?: number; pageSize?: number };
 
 export function listAdminUsers(params: AdminListParams = {}) {
     return http.get<{ users: AdminUser[]; total: number; page: number; pageSize: number }>("/admin/users", { params });

@@ -1,5 +1,6 @@
 import type { CanvasNodeData, CanvasNodeMetadata } from "@/types/canvas";
 import type { GenerationTask } from "@/services/api/task-center";
+import { isCommerceNode } from "@/lib/canvas/commerce-workflow";
 import { batchOutputResultPending } from "@/lib/canvas/canvas-batch-references";
 import { isMissingVideoResult } from "@/lib/creation-message-recovery";
 
@@ -7,6 +8,7 @@ import { isMissingVideoResult } from "@/lib/creation-message-recovery";
 export function canvasTaskBindingStatus(node: CanvasNodeData, task: Pick<GenerationTask, "id" | "status">): CanvasNodeMetadata["status"] {
     const extraction = node.metadata?.layerExtraction;
     if (task.status === "failed" || task.status === "cancelled" || extraction?.rejectedTaskId === task.id) return "error";
+    if (task.status === "succeeded" && node.metadata?.taskId === task.id && isCommerceNode(node) && node.metadata.commerceWorkflow?.rawOutput && !node.metadata.commerceWorkflow.pending) return "success";
     if (batchOutputResultPending(node.metadata)) return "loading";
     if (task.status === "succeeded" && Boolean(node.metadata?.content || node.metadata?.storageKey)) {
         if (!extraction || (extraction.phase === "complete" && node.metadata?.taskId === task.id)) return "success";
@@ -25,6 +27,18 @@ export function canvasNodeCanResyncTask(metadata: CanvasNodeMetadata | undefined
     if (metadata.resourceReloadAvailable) return true;
     if (nodeType === "video" && metadata.taskStatus === "failed" && !metadata.taskCanRecoverMedia) return isMissingVideoResult(metadata.errorDetails);
     return metadata.taskStatus === "queued" || metadata.taskStatus === "running";
+}
+
+export function restoreVideoDraftAfterUpgradeFailure(metadata: CanvasNodeMetadata, details: string): CanvasNodeMetadata {
+    return {
+        ...metadata,
+        status: "success",
+        videoDraftStage: "draft_ready",
+        videoDraftError: details,
+        vquality: metadata.videoDraftResolution ?? metadata.vquality,
+        taskStage: "样片已保留，可重试生成成片",
+        errorDetails: undefined,
+    };
 }
 
 /** 查询/消费异常不是任务终态。只标记恢复诊断，不覆盖成功结果或新的任务绑定。 */

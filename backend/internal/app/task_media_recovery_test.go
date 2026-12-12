@@ -64,6 +64,9 @@ func TestMediaRecoveryDownloadFailureResumesSameTaskAfterRestart(t *testing.T) {
 		if r.Method != http.MethodGet {
 			t.Errorf("recovery submitted generation: %s", r.Method)
 		}
+		if r.URL.Path != "/result" || r.Header.Get("Authorization") != "Bearer channel-key" {
+			t.Error("expected authenticated channel result download")
+		}
 		if downloads.Add(1) == 1 {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -72,14 +75,14 @@ func TestMediaRecoveryDownloadFailureResumesSameTaskAfterRestart(t *testing.T) {
 		_, _ = w.Write(picture)
 	}))
 	defer server.Close()
-	config := providerConfig{BaseURL: server.URL}
+	config := providerConfig{BaseURL: server.URL, APIKey: "channel-key"}
 	task := seedMediaTask(t, db, config)
 	task.Prompt = "雨夜车站，主角回头"
 	if err := db.Model(task).Update("prompt", task.Prompt).Error; err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.WithValue(withProviderAnalytics(context.Background(), s, *task), mediaExecutionTaskKey{}, *task)
-	_, handled, failure := recoverProtocolMedia(ctx, config, "image", []protocol.MediaReference{{URL: server.URL + "/result?token=private-test-token"}})
+	_, handled, failure := recoverProtocolMedia(ctx, config, "image", []protocol.MediaReference{{URL: "/result?token=private-test-token"}})
 	if !handled || failure == nil {
 		t.Fatalf("handled=%v failure=%v", handled, failure)
 	}
@@ -154,6 +157,55 @@ func TestMediaRecoveryDownloadFailureResumesSameTaskAfterRestart(t *testing.T) {
 	}
 }
 
+func TestMediaRecoveryEmptySuccessfulResponseRetriesWithoutRegeneration(t *testing.T) {
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	s, db := newMediaRecoveryTestService(t)
+	picture := mediaTestPNG(t)
+	var downloads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("recovery submitted generation: %s", r.Method)
+		}
+		w.Header().Set("Content-Type", "image/png")
+		if downloads.Add(1) > 1 {
+			_, _ = w.Write(picture)
+		}
+	}))
+	defer server.Close()
+	config := providerConfig{BaseURL: server.URL}
+	task := seedMediaTask(t, db, config)
+	ctx := context.WithValue(withProviderAnalytics(context.Background(), s, *task), mediaExecutionTaskKey{}, *task)
+	_, handled, failure := recoverProtocolMedia(ctx, config, "image", []protocol.MediaReference{{URL: server.URL + "/result"}})
+	var recovery *mediaRecoveryError
+	if !handled || !errors.As(failure, &recovery) || !recovery.retryable || !errors.Is(failure, errTaskMediaEmpty) {
+		t.Fatalf("empty HTTP 200 response did not schedule recovery: handled=%v failure=%v", handled, failure)
+	}
+	if err := s.handleMediaRecoveryFailure(task, failure); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.repo.Task(task.ID)
+	if err != nil || saved.Status != model.TaskStatusRunning || saved.NextPollAt == nil {
+		t.Fatalf("download was not automatically deferred: task=%+v err=%v", saved, err)
+	}
+	if downloads.Load() != 1 {
+		t.Fatalf("expected one download before retry, got %d", downloads.Load())
+	}
+	if err := db.Model(&model.Task{}).Where("id = ?", task.ID).Update("next_poll_at", time.Now().Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := s.repo.ClaimNextTask("worker-b", time.Minute)
+	if err != nil || claimed == nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if err := s.taskWorker().processClaimedTask(claimed, nil); err != nil {
+		t.Fatal(err)
+	}
+	completed, err := s.repo.Task(task.ID)
+	if err != nil || completed == nil || completed.Status != model.TaskStatusSucceeded || downloads.Load() != 2 {
+		t.Fatalf("retry did not deliver original generation: task=%+v downloads=%d err=%v", completed, downloads.Load(), err)
+	}
+}
+
 func TestMediaRecoveryUploadFailureReusesStagedFileAndResource(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
 	s, db := newMediaRecoveryTestService(t)
@@ -199,6 +251,38 @@ func TestMediaRecoveryUploadFailureReusesStagedFileAndResource(t *testing.T) {
 	db.Model(&model.Resource{}).Where("user_id = ?", task.UserID).Count(&count)
 	if count != 1 {
 		t.Fatalf("duplicate resource count=%d", count)
+	}
+}
+
+func TestMediaRecoveryShowsActionableQuotaFailure(t *testing.T) {
+	failure := &mediaRecoveryError{stage: "register", cause: QuotaExceeded("账号素材数量已达到 2000 个上限")}
+	if got := failure.Error(); got != "作品已生成，但保存未完成：账号素材数量已达到 2000 个上限" {
+		t.Fatalf("quota failure lost its actionable reason: %q", got)
+	}
+	other := &mediaRecoveryError{stage: "register", cause: errors.New("internal database detail")}
+	if got := other.Error(); got != "作品已生成，但保存未完成：登记作品失败" {
+		t.Fatalf("internal failure leaked details: %q", got)
+	}
+}
+
+func TestAcceptedMediaRegistersAfterAssetCountFills(t *testing.T) {
+	s, db := newMediaRecoveryTestService(t)
+	task := seedMediaTask(t, db, providerConfig{})
+	resource := &model.Resource{ID: newID(), UserID: task.UserID, Kind: "image", Status: model.ResourceStatusReady, MimeType: "image/png", Size: 12}
+	if err := db.Create(resource).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Asset{ID: newID(), UserID: task.UserID, PayloadJSON: `{}`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	policy := defaultRuntimePolicy()
+	policy.Resource.AssetCount = 1
+	if _, err := registerTaskMediaAsset(s.repo, *task, resource, 0, 1, "image", "", policy); err != nil {
+		t.Fatalf("accepted media could not be delivered after capacity filled: %v", err)
+	}
+	var count int64
+	if err := db.Model(&model.Asset{}).Where("user_id = ?", task.UserID).Count(&count).Error; err != nil || count != 2 {
+		t.Fatalf("registered asset count=%d err=%v", count, err)
 	}
 }
 

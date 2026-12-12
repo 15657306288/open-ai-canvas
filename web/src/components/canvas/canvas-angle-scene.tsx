@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
 
@@ -59,6 +60,7 @@ export function CanvasAngleScene({
     onRotateChange: (value: number) => void;
     onTiltChange: (value: number) => void;
 }) {
+    useTranslation();
     const scale = visualScale(distance);
     const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
     const [dragging, setDragging] = useState(false);

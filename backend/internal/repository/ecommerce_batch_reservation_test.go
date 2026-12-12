@@ -112,7 +112,7 @@ func testEcommerceBatchReservationsCompete(t *testing.T, db *gorm.DB) {
 		t.Fatalf("expected exactly one complete batch; got %d", successes)
 	}
 	var account model.CreditAccount
-	if err := db.First(&account, "user_id = ?", "user").Error; err != nil || account.AvailableMicrocredits != 600 || account.ReservedMicrocredits != 900 {
+	if err := db.First(&account, "user_id = ?", "user").Error; err != nil || account.AvailableMicrocredits != 600 || account.ReservedMicrocredits != 0 {
 		t.Fatalf("incorrect account: %+v %v", account, err)
 	}
 	var orders, entries int64
@@ -124,5 +124,37 @@ func testEcommerceBatchReservationsCompete(t *testing.T, db *gorm.DB) {
 	}
 	if orders != 9 || entries != 9 {
 		t.Fatalf("partial batch committed: orders=%d entries=%d", orders, entries)
+	}
+}
+
+func TestGeneratedAssetInsertNeverOverwritesExisting(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			var db *gorm.DB
+			if driver == "postgres" {
+				db = ecommerceBatchTestPostgres(t)
+			} else {
+				var err error
+				db, err = gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "asset.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				conn, _ := db.DB()
+				t.Cleanup(func() { _ = conn.Close() })
+			}
+			if err := db.AutoMigrate(&model.Asset{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Create(&model.Asset{ID: "asset", UserID: "user", Title: "用户修改"}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := New(db).CreateAssetIfAbsent(&model.Asset{ID: "asset", UserID: "user", Title: "生成图片"}); err != nil {
+				t.Fatal(err)
+			}
+			var existing model.Asset
+			if err := db.First(&existing, "id = ?", "asset").Error; err != nil || existing.Title != "用户修改" {
+				t.Fatalf("existing asset overwritten: %+v %v", existing, err)
+			}
+		})
 	}
 }

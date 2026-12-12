@@ -28,9 +28,9 @@ const (
 )
 
 var xunhupayGatewayHosts = map[string]struct{}{
-	"api.xunhupay.com": {},
-	"api.dpweixin.com": {},
-	"api.diypc.com.cn": {},
+	"api.xunhupay.com":                       {},
+	"api.dpweixin-com.relay.example.invalid": {},
+	"api.diypc.com.cn":                       {},
 }
 
 type XunHuPayProvider struct {

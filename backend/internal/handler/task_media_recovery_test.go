@@ -60,5 +60,14 @@ func TestTaskMediaRecoveryHTTPAuthenticationAndOwnership(t *testing.T) {
 		if w.Code != tc.want {
 			t.Fatalf("%s auth=%v: %d %s", tc.id, tc.auth, w.Code, w.Body.String())
 		}
+		preview := httptest.NewRequest(http.MethodGet, "/api/tasks/"+tc.id+"/image-preview", nil)
+		if tc.auth {
+			preview.AddCookie(&http.Cookie{Name: service.SessionCookieName, Value: "media-session.test-token"})
+		}
+		pw := httptest.NewRecorder()
+		router.ServeHTTP(pw, preview)
+		if pw.Code != tc.want {
+			t.Fatalf("preview %s auth=%v: %d %s", tc.id, tc.auth, pw.Code, pw.Body.String())
+		}
 	}
 }

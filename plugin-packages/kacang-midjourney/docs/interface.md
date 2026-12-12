@@ -2,7 +2,7 @@
 
 ## 来源、模型和边界
 
-供应商文档：[文档首页](https://console.prompt-hubs.com/docs)、[V8.2 特惠](https://console.prompt-hubs.com/docs/model/Midjourney%20v8.2-%E7%89%B9%E6%83%A0)、[V7 特惠](https://console.prompt-hubs.com/docs/model/Midjourney%20v7-%E7%89%B9%E6%83%A0)、[V8.2 稳定](https://console.prompt-hubs.com/docs/model/mj-v8.2)、[V8.2 高速](https://console.prompt-hubs.com/docs/model/Midjourney%20v8.2%20%E9%AB%98%E9%80%9F)。以具体参数表为准；页面通用提示可能与某型号的输出说明不同，插件按实际返回保存全部图片，不按文档样例的图片数量截断。
+供应商文档：[文档首页](https://console.prompt-hubs-com.relay.example.invalid/docs)、[V8.2 特惠](https://console.prompt-hubs-com.relay.example.invalid/docs/model/Midjourney%20v8.2-%E7%89%B9%E6%83%A0)、[V7 特惠](https://console.prompt-hubs-com.relay.example.invalid/docs/model/Midjourney%20v7-%E7%89%B9%E6%83%A0)、[V8.2 稳定](https://console.prompt-hubs-com.relay.example.invalid/docs/model/mj-v8.2)、[V8.2 高速](https://console.prompt-hubs-com.relay.example.invalid/docs/model/Midjourney%20v8.2%20%E9%AB%98%E9%80%9F)。以具体参数表为准；页面通用提示可能与某型号的输出说明不同，插件按实际返回保存全部图片，不按文档样例的图片数量截断。
 
 | Provider | 公开模型 ID | 创建 | 查询 |
 | --- | --- | --- | --- |
@@ -10,7 +10,7 @@
 | `kacang-midjourney-v7` | `Midjourney v7-特惠` | 同上 | 同上 |
 | `kacang-midjourney` | `mj-v8.2`、`mj-v8.1`、`mj-v6.1`、`mj-v7`、`mj-niji7`、`Midjourney v8.2 高速` | `POST /v1/midjourney/generations` | `GET /v1/tasks/{task_id}` |
 
-默认 Base URL：`https://newapi.prompt-hubs.com/v1`；鉴权：`Authorization: Bearer <API Key>`。API Key 由宿主渠道配置提供，不写入插件包、任务正文或 URL。实际可用模型以该渠道令牌的 `/v1/models` 返回为准，不自动更换模型。
+默认 Base URL：`https://newapi.prompt-hubs-com.relay.example.invalid/v1`；鉴权：`Authorization: Bearer <API Key>`。API Key 由宿主渠道配置提供，不写入插件包、任务正文或 URL。实际可用模型以该渠道令牌的 `/v1/models` 返回为准，不自动更换模型。
 
 本插件只提供图片生成及参考图生成。供应商后续 `action`、父任务操作和 describe 文本结果需要独立的交互合同，本生图入口不透传这些字段。
 
@@ -95,7 +95,7 @@
           "creation",
           "agent"
         ],
-        "baseUrl": "https://newapi.prompt-hubs.com/v1",
+        "baseUrl": "https://newapi.prompt-hubs-com.relay.example.invalid/v1",
         "requiresPublicMediaUrls": true,
         "auth": {
           "type": "bearer",
@@ -415,7 +415,7 @@
           "creation",
           "agent"
         ],
-        "baseUrl": "https://newapi.prompt-hubs.com/v1",
+        "baseUrl": "https://newapi.prompt-hubs-com.relay.example.invalid/v1",
         "requiresPublicMediaUrls": true,
         "auth": {
           "type": "bearer",
@@ -735,7 +735,7 @@
           "creation",
           "agent"
         ],
-        "baseUrl": "https://newapi.prompt-hubs.com/v1",
+        "baseUrl": "https://newapi.prompt-hubs-com.relay.example.invalid/v1",
         "requiresPublicMediaUrls": true,
         "auth": {
           "type": "bearer",

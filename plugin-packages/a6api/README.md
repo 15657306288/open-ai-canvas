@@ -1,6 +1,6 @@
 # A6api
 
-A6api 模型网关协议插件。统一入口 `https://api.a6api.com`，OpenAI 兼容（`Authorization: Bearer <api_key>`）。
+A6api 模型网关协议插件。统一入口 `https://api.a6api-com.relay.example.invalid`，OpenAI 兼容（`Authorization: Bearer <api_key>`）。
 
 ## Providers
 
@@ -11,7 +11,7 @@ A6api 模型网关协议插件。统一入口 `https://api.a6api.com`，OpenAI �
 
 ## 配置
 
-在渠道中填写 API Key（A6api 控制台创建，形如 `sk-xxxxxxxx`），baseUrl 使用 `https://api.a6api.com`。
+在渠道中填写 API Key（A6api 控制台创建，形如 `sk-xxxxxxxx`），baseUrl 使用 `https://api.a6api-com.relay.example.invalid`。
 
 ## 说明
 

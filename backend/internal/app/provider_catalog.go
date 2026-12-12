@@ -58,6 +58,8 @@ type ProviderCatalogModel struct {
 
 // ProviderCatalogPriceTier 的成本已按 1 元 = 1 积分换算为 microcredits。
 type ProviderCatalogPriceTier struct {
+	FixedSaleMicrocredits  *int64            `json:"fixedSaleMicrocredits,omitempty"`
+	CostUnknown            bool              `json:"costUnknown,omitempty"`
 	Selector               map[string]string `json:"selector,omitempty"`
 	BillingMode            string            `json:"billingMode"`
 	CostUnitMicrocredits   int64             `json:"costUnitMicrocredits"`
@@ -122,6 +124,9 @@ func (s *Service) AdminProviderCatalog(ctx context.Context, actor *model.User, r
 	} else if snapshot.State == providercatalog.SourceCache {
 		view.Notice = "远程目录暂不可用，正在使用本地缓存。"
 	}
+	if snapshot.State != providercatalog.SourceDisabled {
+		snapshot.Catalog = providercatalog.WithBundled(snapshot.Catalog)
+	}
 	if snapshot.Catalog == nil {
 		return view, nil
 	}
@@ -163,11 +168,17 @@ func (s *Service) providerCatalogItem(provider providercatalog.Provider, install
 		}
 		for _, tier := range entry.PriceTiers {
 			price := providercatalog.PriceFor(entry.Capability, tier, 0)
-			view.PriceTiers = append(view.PriceTiers, ProviderCatalogPriceTier{
+			priceView := ProviderCatalogPriceTier{
 				Selector: tier.Selector, BillingMode: tier.BillingMode,
 				CostUnitMicrocredits: price.CostUnit, CostInputMicrocredits: price.CostInput,
 				CostOutputMicrocredits: price.CostOutput, CostCachedMicrocredits: price.CostCached,
-			})
+			}
+			if provider.ID == providercatalog.KlingProviderID {
+				sale := providercatalog.KlingSaleMicrocredits
+				priceView.FixedSaleMicrocredits = &sale
+				priceView.CostUnknown = true
+			}
+			view.PriceTiers = append(view.PriceTiers, priceView)
 		}
 		item.Models = append(item.Models, view)
 	}
@@ -193,6 +204,9 @@ func (s *Service) catalogModelProtocol(entry providercatalog.Model) (string, str
 func (s *Service) activeCatalogProvider(ctx context.Context, id string) (providercatalog.Provider, error) {
 	source := s.providerCatalogSource()
 	snapshot := source.Get(ctx)
+	if snapshot.State != providercatalog.SourceDisabled {
+		snapshot.Catalog = providercatalog.WithBundled(snapshot.Catalog)
+	}
 	provider, ok := snapshot.Catalog.FindActive(strings.TrimSpace(id), source.Now())
 	if !ok {
 		return providercatalog.Provider{}, NotFound("服务商不存在或推广期已结束")
@@ -211,6 +225,12 @@ func (s *Service) VerifyProviderCatalogKey(ctx context.Context, actor *model.Use
 	apiKey := strings.TrimSpace(req.APIKey)
 	if apiKey == "" {
 		return nil, BadAuthRequest("请填写 API Key")
+	}
+	if provider.ID == providercatalog.KlingProviderID {
+		return verifyKlingCatalogKey(ctx, provider, apiKey)
+	}
+	if err := validateCatalogAPIKey(provider.ID, apiKey); err != nil {
+		return nil, err
 	}
 	models, err := s.FetchChannelModels(ctx, actor, ChannelModelsRequest{BaseURL: provider.Connection.BaseURL, APIKey: apiKey, APIFormat: "openai"})
 	if err != nil {
@@ -242,6 +262,9 @@ func (s *Service) InstallProviderCatalog(ctx context.Context, actor *model.User,
 	apiKey := strings.TrimSpace(req.APIKey)
 	if apiKey == "" {
 		return nil, BadAuthRequest("请填写 API Key")
+	}
+	if err := validateCatalogAPIKey(provider.ID, apiKey); err != nil {
+		return nil, err
 	}
 	defaultMarkup, err := providercatalog.MarkupBasisPoints(req.MarkupPercent)
 	if err != nil {
@@ -336,9 +359,14 @@ func (s *Service) buildCatalogChannelModel(channel *model.ModelChannel, entry pr
 	req := ChannelModelRequest{CapabilityConfig: normalized}
 	for _, tier := range entry.PriceTiers {
 		price := providercatalog.PriceFor(entry.Capability, tier, markup)
+		knownCost := true
+		if entry.Protocol == providercatalog.KlingProviderID {
+			price.SaleUnit = providercatalog.KlingSaleMicrocredits
+			knownCost = false
+		}
 		enabled := true
 		req.PriceTiers = append(req.PriceTiers, ChannelModelPriceTierRequest{
-			CostPricing: model.CreditCostPricing{Configured: true, UnitPriceMicrocredits: price.CostUnit, InputTokenPriceMicrocredits: price.CostInput, OutputTokenPriceMicrocredits: price.CostOutput, CachedTokenPriceMicrocredits: price.CostCached},
+			CostPricing: model.CreditCostPricing{Configured: knownCost, UnitPriceMicrocredits: price.CostUnit, InputTokenPriceMicrocredits: price.CostInput, OutputTokenPriceMicrocredits: price.CostOutput, CachedTokenPriceMicrocredits: price.CostCached},
 			Selector:    tier.Selector, ProviderModelKey: tier.ProviderModelKey, BillingMode: tier.BillingMode,
 			UnitPriceMicrocredits: price.SaleUnit, InputTokenPriceMicrocredits: price.SaleInput, OutputTokenPriceMicrocredits: price.SaleOutput, CachedTokenPriceMicrocredits: price.SaleCached,
 			PriceConfigured: true, Enabled: &enabled,
@@ -419,4 +447,11 @@ func prefixAppError(prefix string, err error) error {
 		return &copy
 	}
 	return err
+}
+
+func validateCatalogAPIKey(providerID, key string) error {
+	if providerID == providercatalog.QianwenProviderID && strings.HasPrefix(strings.ToLower(key), "sk-sp-") {
+		return BadAuthRequest("请填写千问按量付费 API Key。Token Plan 套餐 Key 仅用于套餐专属接口。")
+	}
+	return nil
 }

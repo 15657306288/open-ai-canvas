@@ -23,7 +23,7 @@ func TestMigrateDramaCastStylesImport(t *testing.T) {
 	}
 	found := false
 	for _, migration := range schemaMigrations {
-		if migration.version != 95 {
+		if migration.version != 101 {
 			continue
 		}
 		found = true
@@ -33,7 +33,7 @@ func TestMigrateDramaCastStylesImport(t *testing.T) {
 			}
 		}
 	}
-	if !found || CurrentSchemaVersion < 95 {
+	if !found || CurrentSchemaVersion < 101 {
 		t.Fatal("migration must be registered")
 	}
 	var cast model.DramaCast

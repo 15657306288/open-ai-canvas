@@ -52,13 +52,25 @@ export function authDialogLanding(next: string) {
 /** 推广码只存会话级缓存：用户从推广链接进入后切换登录与注册仍能归属，关闭浏览器后失效。 */
 export function rememberReferralCode(value: string | null | undefined) {
     const code = (value || "").trim();
-    if (code) window.sessionStorage.setItem(REFERRAL_CODE_STORAGE_KEY, code);
+    try {
+        if (code) window.sessionStorage.setItem(REFERRAL_CODE_STORAGE_KEY, code);
+    } catch {
+        // The current referral URL still works when browser storage is disabled.
+    }
 }
 
 export function readReferralCode() {
-    return window.sessionStorage.getItem(REFERRAL_CODE_STORAGE_KEY) || "";
+    try {
+        return window.sessionStorage.getItem(REFERRAL_CODE_STORAGE_KEY) || "";
+    } catch {
+        return "";
+    }
 }
 
 export function clearReferralCode() {
-    window.sessionStorage.removeItem(REFERRAL_CODE_STORAGE_KEY);
+    try {
+        window.sessionStorage.removeItem(REFERRAL_CODE_STORAGE_KEY);
+    } catch {
+        // Session storage is optional for authentication.
+    }
 }

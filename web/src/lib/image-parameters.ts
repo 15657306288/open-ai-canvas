@@ -388,7 +388,14 @@ export function imageParametersForSpec(spec: CapabilitySpec): ImageParameter[] {
     return (spec.imageParameters || []).map((p) => {
         const constraint = spec.options?.[p.name];
         if (!constraint) return { ...p, enabled: false };
+        const unrestricted = constraint.values?.includes("*");
         const values = constraint.values?.filter((v): v is ImageParameterValue => v !== "*" && (typeof v === "string" || typeof v === "number" || typeof v === "boolean"));
-        return { ...p, enabled: true, ...(constraint.values?.includes("*") ? { values: [] } : values?.length ? { values } : {}), min: constraint.min ?? p.min, max: constraint.max ?? p.max, step: constraint.step ?? p.step };
+        const field = { ...p, enabled: true, ...(unrestricted ? { values: values?.length ? p.values || values : [] } : values?.length ? { values } : {}), min: constraint.min ?? p.min, max: constraint.max ?? p.max, step: constraint.step ?? p.step };
+        if (field.default === undefined || imageParameterAccepts(field, field.default)) return field;
+        // A channel can default to "auto" while the logical model only offers explicit sizes.
+        // Keep the serialized parameter default inside the selected range.
+        // The separately configured user-facing default option remains independent.
+        const fallback = field.values?.find((value) => imageParameterAccepts({ ...field, values: undefined }, value));
+        return { ...field, default: fallback };
     });
 }

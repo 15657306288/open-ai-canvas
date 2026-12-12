@@ -50,12 +50,36 @@ type mediaRecoveryError struct {
 type mediaExecutionTaskKey struct{}
 
 func (e *mediaRecoveryError) Error() string {
+	if e.stage == mediaStageExpired {
+		return mediaResultExpiredMessage
+	}
+	if errors.Is(e.cause, errTaskMediaTooLarge) {
+		return "作品已生成，但保存未完成：生成文件超过资源大小限制，请调整限制后重新处理"
+	}
+	// 一直没等到保存名额时作品还没开始下载，不能报成“下载结果失败”。
+	if errors.Is(e.cause, errMediaRecoveryBusy) {
+		return "作品已生成，但保存未完成：等待保存名额超时，请稍后重新保存"
+	}
+	var appErr *AppError
+	if errors.As(e.cause, &appErr) && appErr.Reason == ReasonQuotaExceeded {
+		return "作品已生成，但保存未完成：" + appErr.Message
+	}
 	return "作品已生成，但保存未完成：" + mediaStageLabel(e.stage)
 }
 func (e *mediaRecoveryError) Unwrap() error { return e.cause }
 
-var mediaRecoverySlots = make(chan struct{}, 2)
+// 下载/保存是 I/O 密集型；电商一批 9 张同时完成时，2 个并发会让一个慢下载拖垮整批。
+var mediaRecoverySlots = make(chan struct{}, 6)
 var mediaRecoveryDelays = []time.Duration{15 * time.Second, time.Minute, 3 * time.Minute, 10 * time.Minute}
+
+const (
+	// mediaRecoveryWindow 是自动重试的总时长：一次慢下载可能就要 8 分钟，20 分钟不够重试一次。
+	mediaRecoveryWindow = 45 * time.Minute
+	// mediaRecoveryBusyWindow 内只是排队等保存名额，不算失败。
+	mediaRecoveryBusyWindow = 60 * time.Minute
+	// mediaRecoveryAttemptTimeout 是一次恢复保存的时限：下载最长 15 分钟、上传对象存储最长 10 分钟，另留登记余量。
+	mediaRecoveryAttemptTimeout = 30 * time.Minute
+)
 
 func mediaCheckpointItemLimit(mode string) int {
 	if mode == "image" {
@@ -74,6 +98,8 @@ func mediaStageLabel(stage string) string {
 		return "保存本地文件失败"
 	case "register":
 		return "登记作品失败"
+	case "reference_text":
+		return "文字排版未完成，请重新保存"
 	case "local_fallback":
 		return "本地兜底保存失败"
 	case "offload":
@@ -198,8 +224,18 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 	default:
 		return nil, &mediaRecoveryError{stage: task.MediaStage, retryable: true, cause: errMediaRecoveryBusy}
 	}
-	if _, err := s.mediaTaskProject(task); err != nil {
-		return nil, &mediaRecoveryError{stage: "register", cause: err}
+	// 项目归属在保存前检查，但放在下载之后：上游结果多是短时链接，
+	// 若登记失败前没先把文件暂存下来，等修好再重新保存时链接早已 404。
+	projectChecked := false
+	checkProject := func() error {
+		if projectChecked {
+			return nil
+		}
+		if _, err := s.mediaTaskProject(task); err != nil {
+			return &mediaRecoveryError{stage: "register", cause: err}
+		}
+		projectChecked = true
+		return nil
 	}
 	items := make([]interface{}, 0, len(checkpoint.Items))
 	for index := range checkpoint.Items {
@@ -216,7 +252,7 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 			info, statErr := os.Lstat(path)
 			if path == "" || statErr != nil || !info.Mode().IsRegular() {
 				if item.Reference.URL == "" {
-					return nil, &mediaRecoveryError{stage: "download", cause: errors.New("暂存结果已过期且上游没有可重新下载的地址")}
+					return nil, &mediaRecoveryError{stage: mediaStageExpired, cause: errors.New("暂存结果已过期且上游没有可重新下载的地址")}
 				}
 				if err := s.saveMediaCheckpoint(task, checkpoint, "download"); err != nil {
 					return nil, err
@@ -227,12 +263,18 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 				}
 				item.TempName, item.MIMEType, err = s.downloadTaskMedia(ctx, config, item.Reference.URL, checkpoint.Mode)
 				if err != nil {
-					return nil, &mediaRecoveryError{stage: "download", retryable: retryableMediaRecovery(err), cause: err}
+					if mediaDownloadExpired(err) {
+						return nil, &mediaRecoveryError{stage: mediaStageExpired, cause: err}
+					}
+					return nil, &mediaRecoveryError{stage: "download", retryable: retryableTaskMediaDownload(err), cause: err}
 				}
 				path = s.mediaTempPath(item.TempName)
 				if err := s.saveMediaCheckpoint(task, checkpoint, "download"); err != nil {
 					return nil, err
 				}
+			}
+			if err := checkProject(); err != nil {
+				return nil, err
 			}
 			stage := "local_save"
 			_, _, oss, settingErr := s.activeResourceOSSSetting(task.UserID)
@@ -256,6 +298,10 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 				s.logMediaStage(*task, stage, started, err)
 			}
 			if err != nil {
+				var layoutErr *referenceTextProcessingError
+				if errors.As(err, &layoutErr) {
+					return nil, &mediaRecoveryError{stage: "reference_text", retryable: true, cause: err}
+				}
 				return nil, &mediaRecoveryError{stage: stage, retryable: retryableMediaRecovery(err), cause: err}
 			}
 		}
@@ -268,12 +314,21 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 			return nil, err
 		}
 		if path := s.mediaTempPath(stagedName); path != "" {
+			_ = os.Remove(path + ".layout.png")
 			if removeErr := os.Remove(path); removeErr != nil && !os.IsNotExist(removeErr) {
 				_ = s.log(task.UserID, task.ID, "warn", "清理作品暂存文件失败", "")
 			}
 		}
 		url := resourceFileURL(resource.ID)
 		output := map[string]interface{}{"dataUrl": url, "url": url, "resourceId": resource.ID, "storageKey": "resource:" + resource.ID, "mimeType": resource.MimeType, "bytes": resource.Size, "width": resource.Width, "height": resource.Height, "durationMs": resource.DurationMs}
+		if checkpoint.Mode == "audio" && config.InterfaceType == "doubao-streaming-tts" {
+			if billed, ok := item.Reference.Metadata["billingDurationMs"].(float64); ok && billed > 0 && billed <= 120_000 {
+				output["billingDurationMs"] = billed
+			}
+			if subtitle, ok := item.Reference.Metadata["subtitle"].(map[string]any); ok {
+				output["subtitle"] = subtitle
+			}
+		}
 		if len(item.Reference.Metadata) > 0 {
 			output["metadata"] = item.Reference.Metadata
 		}
@@ -281,6 +336,9 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 			output["name"] = item.Reference.Name
 		}
 		items = append(items, output)
+	}
+	if err := checkProject(); err != nil {
+		return nil, err
 	}
 	result = map[string]interface{}{"mode": checkpoint.Mode}
 	if checkpoint.Mode == "image" {
@@ -296,6 +354,17 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 }
 
 var errMediaRecoveryBusy = errors.New("作品保存并发已满")
+
+// mediaStageExpired 表示作品只剩上游临时地址且已失效（404/410）或暂存文件也没了：
+// 重新保存不可能成功，任务转为普通生成失败，界面给“重新生成”而不是一直“重新保存”。
+const mediaStageExpired = "expired"
+
+const mediaResultExpiredMessage = "生成结果已过期，无法重新保存，请重新生成这张"
+
+func mediaDownloadExpired(err error) bool {
+	var upstream providerHTTPError
+	return errors.As(err, &upstream) && (upstream.StatusCode == 404 || upstream.StatusCode == 410)
+}
 
 func retryableMediaRecovery(err error) bool {
 	if errors.Is(err, errMediaStagingFull) {
@@ -314,6 +383,27 @@ func retryableMediaRecovery(err error) bool {
 	return errors.As(err, &upstream) && (upstream.StatusCode == 429 || upstream.StatusCode == 408 || upstream.StatusCode >= 500)
 }
 
+// A successful generation can return a result URL before the file is ready.
+// Re-reading that URL is bounded by the checkpoint retry budget and never
+// submits or bills another generation.
+func retryableTaskMediaDownload(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var upstream providerHTTPError
+	if errors.As(err, &upstream) {
+		return retryableMediaRecovery(err)
+	}
+	var rejected *AppError
+	if errors.As(err, &rejected) {
+		return false
+	}
+	if errors.Is(err, errTaskMediaTooLarge) || errors.Is(err, errTaskMediaInvalidType) {
+		return false
+	}
+	return true
+}
+
 // Called before the generic execution failure path, so result delivery cannot be
 // mistaken for model failure or trigger a second generation.
 func (s *Service) handleMediaRecoveryFailure(task *model.Task, cause error) error {
@@ -329,15 +419,24 @@ func (s *Service) handleMediaRecoveryFailure(task *model.Task, cause error) erro
 	if !errors.As(cause, &failure) {
 		failure = &mediaRecoveryError{stage: task.MediaStage, retryable: true, cause: cause}
 	}
+	if failure.stage == mediaStageExpired {
+		// 没有可恢复的作品了：清掉恢复信息，任务按普通失败处理，用户可直接重新生成。
+		_ = s.log(task.UserID, task.ID, "warn", "生成结果已过期，无法重新保存", redactDiagnosticText(failure.cause.Error(), 240))
+		s.cleanupMediaCheckpointFiles(task)
+		if err := s.repo.SaveTaskMediaCheckpoint(task, "", ""); err != nil {
+			return err
+		}
+		return s.terminalCoordinator().handleResultPersistenceFailureError(task, failure)
+	}
 	if task.MediaRecoveryJSON != "" {
 		checkpoint, decodeErr := s.decodeMediaCheckpoint(task)
 		if decodeErr != nil {
 			return decodeErr
 		}
-		if errors.Is(cause, errMediaRecoveryBusy) && time.Since(checkpoint.StartedAt) < 20*time.Minute {
+		if errors.Is(cause, errMediaRecoveryBusy) && time.Since(checkpoint.StartedAt) < mediaRecoveryBusyWindow {
 			return s.repo.DeferRunningTaskForProviderPoll(task.ID, task.LeaseOwner, "作品已生成，等待保存", 5*time.Second)
 		}
-		if failure.retryable && checkpoint.Attempts < len(mediaRecoveryDelays) && time.Since(checkpoint.StartedAt) < 20*time.Minute {
+		if failure.retryable && checkpoint.Attempts < len(mediaRecoveryDelays) && time.Since(checkpoint.StartedAt) < mediaRecoveryWindow {
 			delay := mediaRecoveryDelays[checkpoint.Attempts] + time.Duration(rand.IntN(5_000))*time.Millisecond
 			var upstream providerHTTPError
 			if errors.As(cause, &upstream) {
@@ -411,6 +510,8 @@ func (s *Service) RecoverTaskMedia(userID, id string) (*model.Task, error) {
 	checkpoint.LastManualAt = time.Now()
 	// Manual recovery is one attempt, not another full automatic retry budget.
 	checkpoint.Attempts = len(mediaRecoveryDelays)
+	// 窗口从这次手动重试重新计时，否则排队等名额会被当成超时直接失败。
+	checkpoint.StartedAt = time.Now()
 	data, err := json.Marshal(checkpoint)
 	if err != nil {
 		return nil, err
@@ -427,6 +528,8 @@ func (s *Service) RecoverTaskMedia(userID, id string) (*model.Task, error) {
 		}
 		return nil, err
 	}
+	// 恢复保存领取时不再记“开始处理”，人工重试在这里留一条记录。
+	_ = s.log(userID, task.ID, "info", "已请求重新保存作品", "")
 	next, err := s.repo.TaskForUser(userID, task.ID)
 	if err != nil {
 		return nil, err
@@ -524,6 +627,7 @@ func (s *Service) AdminRecoverTaskMedia(actor *model.User, logID string, refunde
 		}
 		return nil, err
 	}
+	_ = s.log(task.UserID, task.ID, "info", "管理员已请求重新保存作品", "")
 	next, err := s.repo.Task(task.ID)
 	if err != nil {
 		return nil, err

@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { klingOfficialSpec } from "./kling-official.mjs";
 
 import { packageDirectories } from "./package-directories.mjs";
 import { klingV4Spec } from "./kling-v4-official/protocol.mjs";
@@ -281,33 +282,43 @@ add({
   response: { status: "succeeded", images: ref("response.data"), usage: ref("response.usage"), errorPaths: ["error.code"], messagePaths: ["error.message"] }
 });
 
-const arkSeedanceValidations = [
+const arkSeedanceValidations = (optionNamespace) => [
+  { assert: { $or: [gt(len(trim(ref("request.prompt"))), 0), gt(addNumbers(len(ref("request.images")), len(ref("request.videos")), len(ref("request.audios"))), 0)] }, message: "Seedance 至少需要提供提示词或参考媒体" },
   { assert: { $lte: [len(ref("request.images")), 9] }, message: "Seedance 最多支持 9 张参考图片" },
   { assert: { $lte: [len(ref("request.videos")), 3] }, message: "Seedance 最多支持 3 个参考视频" },
   { assert: { $lte: [len(ref("request.audios")), 3] }, message: "Seedance 最多支持 3 个参考音频" },
-  { assert: { $or: [eq(len(ref("request.audios")), 0), gt({ $add: [len(ref("request.images")), len(ref("request.videos"))] }, 0)] }, message: "Seedance 不支持纯音频或文本+音频，请同时添加参考图片或参考视频" }
+  { assert: { $or: [eq(len(ref("request.audios")), 0), gt({ $add: [len(ref("request.images")), len(ref("request.videos"))] }, 0)] }, message: "Seedance 不支持纯音频或文本+音频，请同时添加参考图片或参考视频" },
+  { assert: { $in: [lower(coalesce(ref(`request.providerOptions.${optionNamespace}.service_tier`), "default")), ["default", "flex"]] }, message: "Seedance service_tier 仅支持 default 或 flex" }
 ];
 
-const arkSeedanceParams = [
+const arkSeedanceParams = (optionNamespace) => [
   ["model", "string", true, "model", "Ark endpoint/model ID。"],
-  ["prompt", "string", true, "content[type=text].text", "视频提示词。"],
+  ["prompt", "string", false, "content[type=text].text", "视频提示词；纯图生视频或纯参考素材任务可省略。"],
   ["images", "media[]", false, "content[type=image_url]", "first_frame、last_frame、reference_image 等 role 原样映射。"],
   ["videos", "media[]", false, "content[type=video_url]", "reference_video。"],
   ["audios", "media[]", false, "content[type=audio_url]", "reference_audio/reference_voice。"],
-  ["aspectRatio", "string", false, "ratio", "输出画幅。"],
-  ["resolution", "string", false, "resolution", "输出分辨率档位。"],
-  ["duration", "integer", false, "duration", "输出时长秒数。"],
+  ["aspectRatio", "string", false, "ratio", "输出画幅，缺省使用 adaptive。"],
+  ["resolution", "string", false, "resolution", "输出分辨率档位，缺省使用 720p。"],
+  ["duration", "integer", false, "duration", "输出时长秒数，支持 -1 智能时长，缺省使用 5。"],
   ["generateAudio", "boolean", false, "generate_audio", "是否生成音频。"],
   ["watermark", "boolean", false, "watermark", "是否带水印。"],
-  ["seed", "integer", false, "seed", "providerOptions seed。"],
-  ["camera_fixed", "boolean", false, "camera_fixed", "providerOptions camera_fixed。"]
+  ["seed", "integer", false, `providerOptions.${optionNamespace}.seed`, "随机种子（-1 或正整数）。"],
+  ["camera_fixed", "boolean", false, `providerOptions.${optionNamespace}.camera_fixed`, "是否固定机位。"],
+  ["frames", "integer", false, `providerOptions.${optionNamespace}.frames`, "输出总帧数（满足 25 + 4n，传入时优先于默认时长）。"],
+  ["return_last_frame", "boolean", false, `providerOptions.${optionNamespace}.return_last_frame`, "是否返回生成视频的无水印尾帧图。"],
+  ["web_search", "boolean", false, `providerOptions.${optionNamespace}.web_search`, "是否启用联网搜索工具（映射为 tools=[{type:\"web_search\"}]）。"],
+  ["tools", "array", false, `providerOptions.${optionNamespace}.tools`, "火山方舟工具列表（如 [{type:\"web_search\"}]）。"],
+  ["service_tier", "string", false, `providerOptions.${optionNamespace}.service_tier`, "推理服务等级：default（在线实时）或 flex（离线闲时）。"],
+  ["execution_expires_after", "integer", false, `providerOptions.${optionNamespace}.execution_expires_after`, "任务排队超时阈值，单位秒。"],
+  ["priority", "integer", false, `providerOptions.${optionNamespace}.priority`, "同一 Endpoint 内的任务优先级。"],
+  ["safety_identifier", "string", false, `providerOptions.${optionNamespace}.safety_identifier`, "终端用户安全标识哈希。"]
 ];
 
 const arkSeedanceBody = (optionNamespace) => ({
   model: ref("request.model"),
   content: {
     $concatArrays: [
-      [{ type: "text", text: ref("request.prompt") }],
+      conditional(gt(len(trim(ref("request.prompt"))), 0), [{ type: "text", text: ref("request.prompt") }], []),
       map(sorted(ref("request.images")), "media", {
         type: "image_url",
         image_url: { url: ref("media.value") },
@@ -325,33 +336,60 @@ const arkSeedanceBody = (optionNamespace) => ({
       })
     ]
   },
-  ratio: coalesce(ref("request.aspectRatio"), "16:9"),
-  resolution: coalesce(ref("request.resolution"), "720p"),
-  duration: conditional(gt(ref("request.duration"), 0), ref("request.duration"), 5),
+  ratio: coalesce(ref("request.aspectRatio"), "adaptive"),
+  resolution: lower(coalesce(ref("request.resolution"), "720p")),
+  duration: omit(conditional(
+    { $or: [
+      eq(ref("request.duration"), -1),
+      eq(trim(ref("request.extra.videoSeconds")), "-1"),
+      eq(toInt(ref(`request.providerOptions.${optionNamespace}.duration`)), -1)
+    ] },
+    -1,
+    conditional(
+      gt(ref("request.duration"), 0),
+      ref("request.duration"),
+      conditional(
+        gt(toInt(ref(`request.providerOptions.${optionNamespace}.duration`)), 0),
+        toInt(ref(`request.providerOptions.${optionNamespace}.duration`)),
+        conditional(gt(toInt(ref(`request.providerOptions.${optionNamespace}.frames`)), 0), null, 5)
+      )
+    )
+  )),
+  frames: omit(ref(`request.providerOptions.${optionNamespace}.frames`)),
   generate_audio: ref("request.generateAudio"),
   watermark: ref("request.watermark"),
   seed: omit(ref(`request.providerOptions.${optionNamespace}.seed`)),
-  camera_fixed: omit(ref(`request.providerOptions.${optionNamespace}.camera_fixed`))
+  camera_fixed: omit(ref(`request.providerOptions.${optionNamespace}.camera_fixed`)),
+  return_last_frame: omit(ref(`request.providerOptions.${optionNamespace}.return_last_frame`)),
+  tools: omit(coalesce(
+    ref(`request.providerOptions.${optionNamespace}.tools`),
+    conditional(eq(ref(`request.providerOptions.${optionNamespace}.web_search`), true), [{ type: "web_search" }], null)
+  )),
+  service_tier: omit(lower(ref(`request.providerOptions.${optionNamespace}.service_tier`))),
+  execution_expires_after: omit(ref(`request.providerOptions.${optionNamespace}.execution_expires_after`)),
+  priority: omit(ref(`request.providerOptions.${optionNamespace}.priority`)),
+  safety_identifier: omit(ref(`request.providerOptions.${optionNamespace}.safety_identifier`))
 });
 
 const arkSeedanceResponse = {
   taskId: coalesce(ref("response.id"), ref("response.task_id"), ref("response.data.id"), ref("taskId")),
   status: coalesce(ref("response.status"), ref("response.data.status"), "pending"),
   message: coalesce(ref("response.error.message"), ref("response.message"), ref("response.fail_reason")),
-  videos: coalesce(ref("response.content.video_url"), ref("response.video_url"), ref("response.output.video_url"), ref("response.data.video_url")),
+  videos: coalesce(ref("response.content.video_url"), ref("response.content.file_url"), ref("response.video_url"), ref("response.output.video_url"), ref("response.data.video_url"), ref("response.url")),
+  images: coalesce(ref("response.content.last_frame_url"), ref("response.last_frame_url")),
   usage: ref("response.usage"),
   errorPaths: ["error.code"],
   resultEphemeral: true
 };
 
 add({
-  id: "volcengine-ark-seedance", version: "2.0.1", providerId: "volcengine-ark-video", name: "火山方舟 Seedance 官方视频生成", vendor: "Volcengine", capability: "video",
+  id: "volcengine-ark-seedance", version: "2.0.2", providerId: "volcengine-ark-video", name: "火山方舟 Seedance 官方视频生成", vendor: "Volcengine", capability: "video",
   videoReferences: numberedImages("content"),
   description: "火山方舟官方 Seedance 视频生成接口，使用普通 /api/v3 Contents Generations Tasks 和方舟推理 API Key；不是 Agent Plan 专用线路。",
   readmeIntro: "火山方舟官方声明式协议插件，面向普通 `/api/v3` Contents Generations Tasks 视频生成接口。使用普通方舟 API Key 和 Endpoint，可接入 Seedance 视频模型。",
 
-  baseUrl: "https://ark.cn-beijing.volces.com", auth: bearer, params: arkSeedanceParams, requiresPublicMediaUrls: true,
-  validations: arkSeedanceValidations,
+  baseUrl: "https://ark.cn-beijing.volces.com", auth: bearer, params: arkSeedanceParams("volcengine-ark-video"), requiresPublicMediaUrls: true,
+  validations: arkSeedanceValidations("volcengine-ark-video"),
   notes: "官方 Ark 推理接入：创建/查询/取消走 /api/v3/contents/generations/tasks；插件不根据图片下标推断首尾帧，role 由业务层确定。API Key 来自方舟推理接入控制台。",
   create: jsonCreate("/api/v3/contents/generations/tasks", arkSeedanceBody("volcengine-ark-video")),
   poll: { method: "GET", path: "/api/v3/contents/generations/tasks/{{taskId}}" },
@@ -360,13 +398,13 @@ add({
 });
 
 add({
-  id: "volcengine-ark-agent-plan-seedance", version: "2.0.1", providerId: "volcengine-ark-agent-plan-video", name: "火山方舟 Seedance Agent Plan 视频接口", vendor: "Volcengine", capability: "video",
+  id: "volcengine-ark-agent-plan-seedance", version: "2.0.2", providerId: "volcengine-ark-agent-plan-video", name: "火山方舟 Seedance Agent Plan 视频接口", vendor: "Volcengine", capability: "video",
   videoReferences: numberedImages("content"),
   description: "火山方舟 Agent Plan 专用 Seedance /api/plan/v3 视频生成接口，需要专用 API Key 和 AFP 额度；与普通 /api/v3 分开配置。",
   readmeIntro: "火山方舟 Agent Plan 专用声明式协议插件，使用 `/api/plan/v3` 视频生成接口。需要 Agent Plan 专用 API Key 和 AFP 额度，不能与普通 `/api/v3` 方舟接口混用。",
 
-  baseUrl: "https://ark.cn-beijing.volces.com", auth: bearer, params: arkSeedanceParams, requiresPublicMediaUrls: true,
-  validations: arkSeedanceValidations,
+  baseUrl: "https://ark.cn-beijing.volces.com", auth: bearer, params: arkSeedanceParams("volcengine-ark-agent-plan-video"), requiresPublicMediaUrls: true,
+  validations: arkSeedanceValidations("volcengine-ark-agent-plan-video"),
   notes: "Agent Plan 专属接入：创建/查询/取消走 /api/plan/v3/contents/generations/tasks；请求体与官方 Seedance 协议一致，但必须使用 Agent Plan 专属 API Key 与 AFP 额度，不能与 /api/v3 官方 Key 混用。",
   create: jsonCreate("/api/plan/v3/contents/generations/tasks", arkSeedanceBody("volcengine-ark-agent-plan-video")),
   poll: { method: "GET", path: "/api/plan/v3/contents/generations/tasks/{{taskId}}" },
@@ -554,7 +592,7 @@ add({
 
 const evolinkSeedAudio = {
   id: "evolink-seed-audio", providerId: "evolink-seed-audio", name: "EvoLink 豆包 Seed Audio 1.0", vendor: "EvoLink", capability: "audio",
-  baseUrl: "https://api.evolink.ai", auth: bearer,
+  baseUrl: "https://api.evolink-ai.relay.example.invalid", auth: bearer,
   params: [
     ["model", "string", true, "model", "模型 ID，使用 doubao-seed-audio-1-0。"],
     ["prompt", "string", true, "prompt", "待生成的台词与声音指令。"],
@@ -590,7 +628,7 @@ const evolinkSeedAudio = {
 
 const evolinkQwenAudio = {
   id: "evolink-qwen-audio-tts", providerId: "evolink-qwen-audio-tts", name: "EvoLink Qwen Audio 3.1 TTS Flash", vendor: "EvoLink", capability: "audio",
-  baseUrl: "https://api.evolink.ai", auth: bearer,
+  baseUrl: "https://api.evolink-ai.relay.example.invalid", auth: bearer,
   params: [
     ["model", "string", true, "model", "固定为 qwen-audio-3.1-tts-flash。"],
     ["prompt", "string", true, "prompt", "待合成文本，最多 5000 字符。"],
@@ -683,8 +721,10 @@ add({
 });
 
 add({
-  id: "newapi-video-generations-v1", version: "2.0.1", providerId: "newapi-channel-2", name: "NewAPI Video Generations Channel 2", vendor: "NewAPI", capability: "video",
-  videoReferences: numberedImages("image-urls"),
+  id: "newapi-video-generations-v1", providerId: "newapi-channel-2", name: "NewAPI Video Generations Channel 2", vendor: "NewAPI", capability: "video",
+  version: "2.0.2",
+  readmeIntro: "Seedance 2.5 Flash（`seedance2.5-flash-Y`）按 `image_urls` 顺序从 1 开始编号，正文使用 `@图片1` 等标记。该编号规则只对这条模型线路生效。",
+  videoReferences: { layout: "image-urls", token: "@图片{n}", models: { "seedance2.5-flash-Y": 10 } },
   baseUrl: "http://127.0.0.1:3000", auth: bearer, params: videoParams, requiresPublicMediaUrls: true,
   create: jsonCreate("/v1/video/generations", {
     model: ref("request.model"), prompt: ref("request.prompt"), seconds: { $toString: ref("request.duration") },
@@ -698,12 +738,102 @@ add({
     taskId: coalesce(ref("response.data.task_id"), ref("response.data.taskId"), ref("response.task_id"), ref("response.taskId"), ref("response.data.id"), ref("response.id"), ref("taskId")),
     message: newAPITaskMessage,
     videos: coalesce(
-      map(ref("response.data"), "item", coalesce(ref("item.url"), ref("item.video_url"), ref("item.videoUrl"), ref("item.output_url"), ref("item.outputUrl"))),
+      ref("response.content_url"), ref("response.data.content_url"), ref("response.data.data.content_url"),
+      map(ref("response.data"), "item", coalesce(ref("item.content_url"), ref("item.url"), ref("item.video_url"), ref("item.videoUrl"), ref("item.output_url"), ref("item.outputUrl"))),
       ref("response.data.result_url"), ref("response.data.video_url"), ref("response.data.output_url"), ref("response.data.url"), ref("response.data.metadata.url"),
       ref("response.data.data.video_url"), ref("response.data.data.output_url"), ref("response.data.data.result_url"), ref("response.data.data.url"), ref("response.data.data.metadata.url"),
       ref("response.video_url"), ref("response.videoUrl"), ref("response.result_url"), ref("response.output_url"), ref("response.url"), ref("response.metadata.url"), ref("response.output.url")
     )
   })
+});
+
+add({
+  id: "lec-video", providerId: "lec-video", name: "Lec API Videos", vendor: "Lec API", capability: "video",
+  version: "2.0.2",
+  readmeIntro: "Lec Seedance 使用 `images` 数组承载参考图，提示词按发送顺序从 `@图片1` 开始引用。编号模型和各自的图片上限列在 `videoReferences.models`。",
+  videoReferences: {
+    layout: "images", token: "@图片{n}", models: {
+      "lec-gt-seedance-2-0-fast": 9,
+      "lec-gt-seedance-2-0-full": 9,
+      "lec-gt-seedance-2-0-mini": 9,
+      "lec-jw-seedance-2-0-fast": 9,
+      "lec-mm-seedance-2-5-full": 30,
+      "lec-mw-seedance-2-0-fast-stable": 9,
+      "lec-seedance-2-0-full-933-720p": 9,
+      "lec-seedance-2-0-mini-b1-480p": 9,
+      "lec-seedance-2-0-mini-c9-933-720p": 9,
+      "lec-ty-seedance-2-0-full-933-w-720p": 9
+    }
+  },
+  baseUrl: "https://api.paipu-net.relay.example.invalid", auth: bearer, requiresPublicMediaUrls: true,
+  params: [
+    ["model", "string", true, "model", "Lec API 公开视频模型 ID。"],
+    ["prompt", "string", true, "prompt", "视频提示词。"],
+    ["duration", "integer", true, "duration", "4–30 秒整数。"],
+    ["aspectRatio", "string", false, "aspect_ratio", "画幅比例。"],
+    ["resolution", "string", false, "resolution", "480p/720p/1080p。"],
+    ["images", "media[]", false, "images", "最多 30 个可公开访问的 HTTPS 图片 URL。"],
+    ["videos", "media[]", false, "videos", "最多 10 个可公开访问的 HTTPS 视频 URL。"],
+    ["audios", "media[]", false, "audios", "最多 10 个可公开访问的 HTTPS 音频 URL。"]
+  ],
+  notes: "对应 Lec API JSON POST /v1/videos 与 GET /v1/videos/{task_id}；不使用 NewAPI 的 /v1/video/generations 或 audio_urls 字段。参考媒体须为公网 HTTPS URL。",
+  validations: [
+    { assert: and(gte(ref("request.duration"), 4), lte(ref("request.duration"), 30)), message: "Lec API 视频时长须为 4–30 秒整数" },
+    { assert: lte(len(ref("request.images")), 30), message: "Lec API 最多支持 30 张参考图" },
+    { assert: lte(len(ref("request.videos")), 10), message: "Lec API 最多支持 10 段参考视频" },
+    { assert: lte(len(ref("request.audios")), 10), message: "Lec API 最多支持 10 段参考音频" }
+  ],
+  create: jsonCreate("/v1/videos", {
+    model: ref("request.model"), prompt: ref("request.prompt"), duration: ref("request.duration"),
+    aspect_ratio: coalesce(ref("request.aspectRatio"), "16:9"),
+    resolution: coalesce({ $lower: ref("request.resolution") }, "480p"),
+    images: omit(map(sorted(ref("request.images")), "media", ref("media.value"))),
+    videos: omit(map(sorted(ref("request.videos")), "media", ref("media.value"))),
+    audios: omit(map(sorted(ref("request.audios")), "media", ref("media.value")))
+  }),
+  poll: { method: "GET", path: "/v1/videos/{{taskId}}" },
+  result: { method: "GET", path: "/v1/videos/{{taskId}}/content", headers: { Accept: "video/mp4" } },
+  response: asyncResponse("video", {
+    taskId: coalesce(ref("response.id"), ref("response.task_id"), ref("response.data.task_id"), ref("response.data.id"), ref("taskId")),
+    status: { $switch: {
+      cases: [{ when: eq(ref("response.storage_status"), "pending"), then: "processing" }],
+      default: coalesce(ref("response.status"), ref("response.state"), ref("response.data.status"), "pending")
+    } },
+    videos: coalesce(ref("response.video_url"), ref("response.result_url"), ref("response.url"), ref("response.output.url"), ref("response.data.video_url"), ref("response.data.result_url"), ref("response.data.url"), ref("response.data.0.url")),
+    errorPaths: ["error.code", "code"], messagePaths: ["error.message", "message", "fail_reason"]
+  })
+});
+
+add({
+  id: "yingce-wan3-video", providerId: "yingce-wan3-video", name: "影策 Wan 3.0 Video", vendor: "影策", capability: "video",
+  baseUrl: "https://api-yingce-tv.relay.example.invalid", auth: bearer, params: videoParams, requiresPublicMediaUrls: true,
+  notes: "适用于影策网关的 /v1/videos Wan 3.0 profile。请求沿用现有 NewAPI 媒体任务结构，但 Wan 3.0 音频参考使用 input.media[].type=reference_audio；旧通用协议的 reference_voice 不属于 Wan 3.0 media.type 枚举。",
+  validations: [
+    { assert: and(gte(ref("request.duration"), 2), lte(ref("request.duration"), 30)), message: "Wan 3.0 视频时长须为 2–30 秒" },
+    { assert: lte(len(ref("request.images")), 10), message: "Wan 3.0 最多支持 10 张参考图" },
+    { assert: lte(len(ref("request.videos")), 5), message: "Wan 3.0 最多支持 5 段参考视频" },
+    { assert: lte(len(ref("request.audios")), 5), message: "Wan 3.0 最多支持 5 段参考音频" }
+  ],
+  create: jsonCreate("/v1/videos", {
+    model: ref("request.model"),
+    input: {
+      prompt: ref("request.prompt"),
+      media: omit({ $concatArrays: [
+        map(sorted(ref("request.images")), "media", { type: coalesce(ref("media.role"), "reference_image"), url: ref("media.value") }),
+        map(sorted(ref("request.videos")), "media", { type: "reference_video", url: ref("media.value") }),
+        map(sorted(ref("request.audios")), "media", { type: "reference_audio", url: ref("media.value") })
+      ] })
+    },
+    parameters: {
+      resolution: coalesce({ $upper: ref("request.resolution") }, "720P"),
+      ratio: coalesce(ref("request.aspectRatio"), "16:9"),
+      duration: ref("request.duration"),
+      watermark: ref("request.watermark"),
+      prompt_extend: coalesce(ref("request.providerOptions.yingce-wan3-video.prompt_extend"), false)
+    }
+  }),
+  poll: { method: "GET", path: "/v1/videos/{{taskId}}" },
+  response: asyncResponse("video")
 });
 
 add({
@@ -771,7 +901,7 @@ add({
 
 add({
   id: "novita-video", providerId: "novita-video", name: "Novita Video", vendor: "Novita", capability: "video",
-  baseUrl: "https://api.novita.ai", auth: bearer, params: videoParams, requiresPublicMediaUrls: true,
+  baseUrl: "https://api.novita-ai.relay.example.invalid", auth: bearer, params: videoParams, requiresPublicMediaUrls: true,
   validations: [{ assert: { $eq: [len(filter(ref("request.images"), "media", eq(ref("media.role"), "reference_image"))), 0] }, message: "Novita Video 当前 profile 只支持起始图，不支持角色参考图" }],
   create: jsonCreate("/v3/video/create", {
     model_name: ref("request.model"), prompt: ref("request.prompt"), duration: conditional(gt(ref("request.duration"), 0), ref("request.duration"), 5),
@@ -1453,9 +1583,9 @@ function manifestFor(spec) {
     id: spec.id,
     name: spec.name,
     version: spec.version || "2.0.0",
-    author: `${spec.vendor} / 影策`,
+    author: `${spec.vendor} / MeiyeAI`,
     description: spec.description || `${spec.name} 独立请求协议插件。`,
-    documentation: `# ${spec.name}\n\n完整字段、映射、响应、鉴权和兼容边界见包内 README.md 与 docs/interface.md。\n\n## 影策运行时合同\n\n用户只操作统一的文本、图片或视频能力；插件负责把统一请求转换为 ${spec.name} 上游协议。`,
+    documentation: `# ${spec.name}\n\n完整字段、映射、响应、鉴权和兼容边界见包内 README.md 与 docs/interface.md。\n\n## MeiyeAI运行时合同\n\n用户只操作统一的文本、图片或视频能力；插件负责把统一请求转换为 ${spec.name} 上游协议。`,
     permissions: ["generation.run", "media.read"],
     configuration: spec.configuration || config(),
     contributes: {
@@ -1541,6 +1671,7 @@ function docsFor(spec) {
   return `# ${spec.name} 接口字段\n\n## 协议身份\n\n- 插件 ID：\`${spec.id}\`。\n- Provider ID：\`${spec.providerId}\`。\n- 能力：\`${spec.capability}\`。\n- ${baseUrlLine}\n- 鉴权驱动：\`${spec.auth?.type || "默认"}\`。\n- 创建：\`${spec.create.method} ${spec.create.path || "动态路径"}\`。\n${spec.agent ? `- Agent：\`${spec.agent.method} ${spec.agent.path || "动态路径"}\`。\n` : ""}${receiptLine}${spec.poll ? `- 查询：\`${spec.poll.method} ${spec.poll.path}\`。\n` : "- 生命周期：同步响应。\n"}${spec.cancel ? `- 取消：\`${spec.cancel.method} ${spec.cancel.path}\`。\n` : ""}\n## 配置字段\n\n| 字段 | 类型 | 必填 | 含义 |\n| --- | --- | --- | --- |\n${configRows}\n\n## 统一字段映射\n\n| 统一字段 | 类型 | 必填 | 上游映射 | 说明 |\n| --- | --- | --- | --- | --- |\n${rows}\n\n## 上游请求模板逐字段清单\n\n下表由插件请求模板生成，覆盖 body、query、headers 和 multipart 文件声明中的每个字段。\n\n| 上游位置 | 值或转换表达式 |\n| --- | --- |\n${operationRows || "| `create` | 无请求字段 |"}\n\n## Provider 扩展键\n\n${optionRows}\n\n动态模型或工作流允许使用文档声明的完整 \`parameters/input/extra_body\` 对象；该对象是协议本身的开放 schema，不会被宿主裁剪。\n\n## 响应映射逐字段清单\n\n| 映射位置 | 上游路径或转换表达式 |\n| --- | --- |\n${mappedResponseRows || "| `response` | 无显式映射 |"}\n\n## 响应与错误\n\n插件把上游 task/status/text/media/usage 映射为统一结果。临时媒体 URL 标记为 ephemeral，由宿主立即下载持久化。HTTP 错误、业务 code 和 error object 保持失败语义，不包装成成功。\n\n## 兼容边界\n\n${spec.notes || "该包只代表上述线协议 profile；同一品牌的其他 endpoint、云区域或网关包装必须使用独立插件，不能根据模型名猜测。"}\n`;
 }
 
+add(klingOfficialSpec);
 // Manifests own text policies; do not keep a second
 // catalog of vendor templates that can silently revert protocol repairs.
 for (const id of await packageDirectories(root)) {

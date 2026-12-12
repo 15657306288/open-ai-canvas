@@ -74,6 +74,8 @@ const shapes: Record<SavedCapabilityTemplate["capability"], Shape> = {
             maxTotalVideoDurationSeconds: "number",
             maxAudios: "number",
             maxAudioBytes: "number",
+            maxAudioDurationSeconds: "number",
+            maxVideoOutputTotalSeconds: "number",
             maxTotalAudioDurationSeconds: "number",
         },
         duration: { selection: "string", min: "number", max: "number", step: "number", values: ["number"], default: "number" },

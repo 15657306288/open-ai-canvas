@@ -100,6 +100,15 @@ func (r *Repository) PaymentProviderConfig(id string) (*model.PaymentProviderCon
 	return &config, r.db.First(&config, "id = ?", strings.TrimSpace(id)).Error
 }
 
+func (r *Repository) LatestUnresolvedPaymentOrderForProvider(providerID string) (*model.PaymentOrder, error) {
+	var order model.PaymentOrder
+	err := r.db.Where("provider_id = ? AND status IN ? AND COALESCE(checkout_value, '') = ''", strings.TrimSpace(providerID), []model.PaymentOrderStatus{
+		model.PaymentOrderCreated, model.PaymentOrderPending, model.PaymentOrderClosing, model.PaymentOrderCreateFailed,
+	}).
+		Order("created_at desc").First(&order).Error
+	return &order, err
+}
+
 // CreatePaymentOrderWithProductReservation claims the user's idempotency key and,
 // for inventory products, reserves one unit in the same transaction.
 func (r *Repository) CreatePaymentOrderWithProductReservation(order *model.PaymentOrder) (*model.PaymentOrder, bool, error) {
@@ -124,6 +133,19 @@ func (r *Repository) CreatePaymentOrderWithProductReservation(order *model.Payme
 		now := time.Now()
 		if !product.Enabled {
 			return ErrTopupUnavailable
+		}
+		if order.ProductKind == model.TopupProductKindMembership {
+			var sales model.SystemSetting
+			err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("key = ?", model.MembershipSalesKey).Take(&sales).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrTopupUnavailable
+			}
+			if err != nil {
+				return err
+			}
+			if sales.ValueJSON != "true" || product.MembershipTerms != order.MembershipTerms || product.AmountFen != order.AmountFen || product.Currency != order.Currency || product.CreditsMicrocredits != order.CreditsMicrocredits {
+				return ErrTopupUnavailable
+			}
 		}
 		if strategy == model.TopupSaleStrategyTimed && ((product.SaleStartAt != nil && now.Before(*product.SaleStartAt)) || (product.SaleEndAt != nil && !now.Before(*product.SaleEndAt))) {
 			return ErrTopupUnavailable
@@ -311,7 +333,8 @@ func (r *Repository) CompletePaymentOrder(providerID, merchantOrderNo string, ev
 			return ErrPaymentEvidenceMismatch
 		}
 		storageOrder := order.ProductKind == model.TopupProductKindStorage
-		if order.AmountFen <= 0 || (storageOrder && order.StorageBytes <= 0) || (!storageOrder && order.CreditsMicrocredits <= 0) {
+		membershipOrder := order.ProductKind == model.TopupProductKindMembership
+		if order.AmountFen <= 0 || (storageOrder && order.StorageBytes <= 0) || (!storageOrder && !membershipOrder && order.CreditsMicrocredits <= 0) {
 			return ErrPaymentOrderStateConflict
 		}
 		if order.Status == model.PaymentOrderCredited {
@@ -333,8 +356,17 @@ func (r *Repository) CompletePaymentOrder(providerID, merchantOrderNo string, ev
 			if err := grantPaymentStorage(tx, &order, referenceKey, now); err != nil {
 				return err
 			}
-		} else if err := creditPaymentTopup(tx, &order, referenceKey, now); err != nil {
-			return err
+		} else {
+			if membershipOrder {
+				if err := grantMembership(tx, &order, now); err != nil {
+					return err
+				}
+			}
+			if order.CreditsMicrocredits > 0 {
+				if err := creditPaymentTopup(tx, &order, referenceKey, now); err != nil {
+					return err
+				}
+			}
 		}
 		paidAt := evidence.PaidAt
 		if paidAt.IsZero() {
@@ -392,6 +424,10 @@ func creditPaymentTopup(tx *gorm.DB, order *model.PaymentOrder, referenceKey str
 		ID: newRepositoryID(), UserID: order.UserID, Type: model.CreditLedgerPaymentTopup,
 		AmountMicrocredits: order.CreditsMicrocredits, PaymentOrderID: order.ID,
 		ReferenceKey: &referenceKey, Note: order.ProductName + " · 在线支付充值",
+	}
+	if order.ProductKind == model.TopupProductKindMembership {
+		entry.Type = model.CreditLedgerMembershipBonus
+		entry.Note = order.ProductName + " · 购买会员赠送"
 	}
 	created := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "reference_key"}}, DoNothing: true}).Create(&entry)
 	if created.Error != nil {
@@ -463,7 +499,8 @@ func (r *Repository) MarkPaymentOrderClosed(id, providerStatus string) error {
 
 func (r *Repository) RestoreClosingPaymentOrder(id, message string) error {
 	return r.db.Model(&model.PaymentOrder{}).Where("id = ? AND status = ?", id, model.PaymentOrderClosing).Updates(map[string]any{
-		"status": model.PaymentOrderPending, "last_error": message, "updated_at": time.Now(),
+		"status":     gorm.Expr("CASE WHEN COALESCE(checkout_value, '') = '' THEN ? ELSE ? END", model.PaymentOrderCreateFailed, model.PaymentOrderPending),
+		"last_error": message, "updated_at": time.Now(),
 	}).Error
 }
 
@@ -506,6 +543,8 @@ func (r *Repository) PaymentOrdersNeedingQuery(cutoff time.Time, limit int) ([]m
 	err := r.db.Where("status IN ? AND (last_queried_at IS NULL OR last_queried_at < ?)", []model.PaymentOrderStatus{
 		model.PaymentOrderCreated, model.PaymentOrderPending, model.PaymentOrderCreateFailed,
 	}, cutoff).
+		// 创建失败的订单在渠道侧多半不存在，查单会一直失败；过期超过一天后不可能再被支付，不再反复补偿查询。
+		Where("NOT (status = ? AND expires_at > ? AND expires_at < ?)", model.PaymentOrderCreateFailed, time.Unix(0, 0), time.Now().Add(-24*time.Hour)).
 		Order("created_at asc").Limit(limit).Find(&items).Error
 	return items, err
 }
@@ -526,10 +565,10 @@ func (r *Repository) paymentOrderQuery(filter PaymentOrderFilter) *gorm.DB {
 	if normalized := strings.TrimSpace(filter.Status); normalized != "" && normalized != "all" {
 		query = query.Where("status = ?", normalized)
 	}
-	if normalized := strings.TrimSpace(filter.Keyword); normalized != "" {
-		like := "%" + normalized + "%"
-		users := r.db.Model(&model.User{}).Select("id").Where("LOWER(username) LIKE ? OR LOWER(display_name) LIKE ? OR LOWER(email) LIKE ?", strings.ToLower(like), strings.ToLower(like), strings.ToLower(like))
-		query = query.Where("merchant_order_no LIKE ? OR provider_trade_no LIKE ? OR user_id = ? OR user_id IN (?)", like, like, normalized, users)
+	if normalized := AdminUserKeyword(filter.Keyword); normalized != "" {
+		like := adminLikePattern(normalized)
+		users := r.db.Model(&model.User{}).Select("id").Where(`LOWER(username) LIKE ? ESCAPE '\' OR LOWER(display_name) LIKE ? ESCAPE '\' OR LOWER(email) LIKE ? ESCAPE '\' OR id = ?`, like, like, like, normalized)
+		query = query.Where(`LOWER(merchant_order_no) LIKE ? ESCAPE '\' OR LOWER(provider_trade_no) LIKE ? ESCAPE '\' OR user_id = ? OR user_id IN (?)`, like, like, normalized, users)
 	}
 	if filter.ProviderID != "" && filter.ProviderID != "all" {
 		query = query.Where("provider_id = ?", filter.ProviderID)

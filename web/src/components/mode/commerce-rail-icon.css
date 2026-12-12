@@ -1,0 +1,51 @@
+.ms-rail[data-mode="ecommerce"] .ms-rail-nav {
+    justify-content: safe center;
+}
+
+.ms-rail[data-mode="ecommerce"] .ms-rail-item {
+    min-height: 60px;
+    flex-shrink: 0;
+    border-radius: var(--r-lg);
+}
+
+.ms-rail[data-mode="ecommerce"] .ms-rail-item .ms-rail-icon {
+    width: 28px;
+    height: 28px;
+    transform: none;
+}
+
+.ms-commerce-icon {
+    width: 24px;
+    height: 24px;
+}
+
+.ms-rail[data-mode="ecommerce"] .ms-rail-active {
+    border-radius: var(--r-lg);
+    background: var(--ms-accent-soft);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ms-accent-strong) 24%, transparent);
+}
+
+.ms-rail[data-mode="ecommerce"] .ms-rail-item .ms-rail-label {
+    font-weight: 500;
+    line-height: 1.3;
+}
+
+.ms-rail[data-mode="ecommerce"] .ms-rail-item[data-active] .ms-rail-label {
+    color: var(--ms-accent-text);
+}
+
+.ms-rail[data-mode="ecommerce"] .ms-rail-item:focus-visible {
+    outline: 2px solid var(--ms-accent-strong);
+    outline-offset: -2px;
+}
+
+.ms-switcher-item[data-mode="ecommerce"]:hover .ms-switcher-item-icon {
+    transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ms-rail[data-mode="ecommerce"],
+    .ms-rail[data-mode="ecommerce"] .ms-rail-item {
+        transition: none;
+    }
+}

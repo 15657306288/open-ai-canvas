@@ -50,6 +50,28 @@ test("MiniMax H3 and METASO offer every duration from 4 to 30 seconds", () => {
     }
 });
 
+test("NezhaGate Seedance 30s exposes only the upstream fixed video options", () => {
+    const video = defaultModelCapabilityConfig("nezhagate-seedance-25-30s", "seedance-2.5-30s").video!;
+    assert.deepEqual(video.duration, { selection: "enum", values: [30], default: 30 });
+    assert.deepEqual(video.resolutions, ["720P"]);
+    assert.deepEqual(video.ratios, ["16:9", "9:16", "1:1", "4:3", "3:4"]);
+    assert.equal(video.references.maxImages, 9);
+    assert.equal(video.references.maxImageBytes, 16 * 1024 * 1024);
+    assert.equal(video.references.maxVideos, 0);
+    assert.equal(video.references.maxAudios, 0);
+    assert.deepEqual(normalizeVideoValue(video, { seconds: "6", ratio: "21:9", resolution: "1080p" }), { seconds: "30", ratio: "16:9", resolution: "720P" });
+});
+
+test("NezhaGate Seedance 2.5 exposes variable duration and multimodal references", () => {
+    const video = defaultModelCapabilityConfig("nezhagate-seedance-25", "seedance-2.5").video!;
+    assert.deepEqual(video.duration, { selection: "range", min: 4, max: 30, step: 1, default: 4 });
+    assert.deepEqual(video.resolutions, ["480P", "720P", "1080P"]);
+    assert.deepEqual(video.ratios, ["16:9", "9:16", "1:1", "4:3", "3:4"]);
+    assert.equal(video.references.promptMaxChars, 11000);
+    assert.equal(video.references.maxImages, 30);
+    assert.equal(video.references.maxVideos, 10);
+    assert.equal(video.references.maxAudios, 10);
+    assert.deepEqual(normalizeVideoValue(video, { seconds: "31", ratio: "21:9", resolution: "4k" }), { seconds: "30", ratio: "16:9", resolution: "720P" });
 test("video order profiles follow the protocol across upstream model renames", () => {
     for (const model of ["", "Studio/Cut-V3", "新档位-Preview"]) {
         const video = defaultModelCapabilityConfig("video-order-v1", model).video!;
@@ -115,6 +137,36 @@ test("Midjourney protocol defaults expose only supported controls and one submis
         assert.equal(imageTierAvailable(image, "4k"), false);
         assert.deepEqual(normalizeImageValue(image, { size: "16:9", quality: "high", transparentBackground: "true", count: "4" }), { size: "16:9", quality: tier, transparentBackground: "false", count: "1" });
     }
+});
+
+test("APIMart Midjourney exposes Imagine ratios and upstream quality values", () => {
+    const image = defaultModelCapabilityConfig("apimart-midjourney", "midjourney").image!;
+    assert.equal(image.references.promptMaxChars, 4000);
+    assert.equal(image.references.maxImages, 20);
+    assert.equal(image.references.maskSupported, false);
+    assert.equal(image.maxOutputs, 1);
+    assert.equal(image.size.parameter, "aspect_ratio");
+    assert.equal(image.size.default, "1:1");
+    assert.equal(image.size.values.includes("16:9"), true);
+    assert.deepEqual(image.quality.values, ["0.25", "0.5", "1", "2"]);
+    assert.equal(image.transparentBackground.supported, false);
+    assert.equal(image.responseFormat.supported, false);
+    assert.equal(image.outputFormat.supported, false);
+});
+
+test("APIMart Seedance 2.0 exposes its video limits and variant resolutions", () => {
+    const standard = defaultModelCapabilityConfig("apimart-seedance-2", "seedance-2.0").video!;
+    const fast = defaultModelCapabilityConfig("apimart-seedance-2", "seedance-2.0-fast").video!;
+    assert.equal(standard.duration.min, 4);
+    assert.equal(standard.duration.max, 15);
+    assert.equal(standard.duration.default, 5);
+    assert.deepEqual(standard.generateAudio, { supported: true, default: true });
+    assert.deepEqual(standard.resolutions, ["480p", "720p", "1080p", "4k"]);
+    assert.deepEqual(fast.resolutions, ["480p", "720p"]);
+    assert.equal(standard.references.maxImages, 9);
+    assert.equal(standard.references.maxVideos, 3);
+    assert.equal(standard.references.maxAudios, 3);
+    assert.ok(standard.ratios.includes("adaptive"));
 });
 
 test("Kacang protocol selection uses the supplier ratio and reference contracts", () => {

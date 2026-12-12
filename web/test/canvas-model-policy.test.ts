@@ -346,7 +346,7 @@ describe("逻辑模型选择", () => {
                 {
                     id: "autodl-channel",
                     name: "AutoDL",
-                    baseUrl: "https://autodl.art",
+                    baseUrl: "https://autodl-art.relay.example.invalid",
                     apiKey: "system",
                     apiFormat: "openai",
                     scope: "system",
@@ -380,7 +380,7 @@ describe("逻辑模型选择", () => {
                 {
                     id: "autodl-channel",
                     name: "AutoDL",
-                    baseUrl: "https://autodl.art",
+                    baseUrl: "https://autodl-art.relay.example.invalid",
                     apiKey: "system",
                     apiFormat: "openai",
                     scope: "system",

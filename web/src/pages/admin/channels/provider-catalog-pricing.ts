@@ -23,7 +23,7 @@ export type TierPriceLine = { label: string; cost: number; sale: number };
 export function tierPriceLines(capability: ProviderCatalogModel["capability"], tier: ProviderCatalogPriceTier, markupPercent: number): TierPriceLine[] {
     if (tier.billingMode !== "token") {
         const unit = tier.billingMode === "per_second" ? "每秒" : "每次";
-        return [{ label: unit, cost: tier.costUnitMicrocredits, sale: applyMarkup(tier.costUnitMicrocredits, markupPercent) }];
+        return [{ label: unit, cost: tier.costUnitMicrocredits, sale: tier.fixedSaleMicrocredits ?? applyMarkup(tier.costUnitMicrocredits, markupPercent) }];
     }
     if (capability === "video") return [{ label: "每百万视频 Token", cost: tier.costOutputMicrocredits, sale: applyMarkup(tier.costOutputMicrocredits, markupPercent) }];
     const lines = [

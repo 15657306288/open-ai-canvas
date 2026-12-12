@@ -658,23 +658,23 @@ export default function CreditOperationsPanel({ users, activeOperation, onOperat
                             <div className="admin-credit-policy-grid">
                                 <Form.Item
                                     name="signupBonus"
-                                    label="注册赠送积分"
+                                    label="新用户初始积分（固定 0）"
                                     rules={[
                                         { required: true, message: "请填写注册积分" },
                                         { type: "number", min: 0, max: 1_000_000, message: "请输入 0–1,000,000" },
                                     ]}
                                 >
-                                    <InputNumber className="w-full" min={0} max={1_000_000} precision={6} />
+                                    <InputNumber className="w-full" min={0} max={0} precision={6} disabled />
                                 </Form.Item>
                                 <Form.Item
                                     name="checkinBonus"
-                                    label="每日签到积分"
+                                    label="每日赠加油积分（固定 0.2）"
                                     rules={[
                                         { required: true, message: "请填写签到积分" },
                                         { type: "number", min: 0, max: 100_000, message: "请输入 0–100,000" },
                                     ]}
                                 >
-                                    <InputNumber className="w-full" min={0} max={100_000} precision={6} />
+                                    <InputNumber className="w-full" min={0} max={100_000} precision={6} disabled />
                                 </Form.Item>
                                 <Form.Item
                                     name="defaultMultiplier"

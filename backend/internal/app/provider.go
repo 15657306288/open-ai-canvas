@@ -67,6 +67,7 @@ type providerConfig struct {
 	pinned                bool
 	releaseWithdrawn      bool
 	mediaTransport        ReferenceMediaTransport // resolved from administrator settings; never deserialized from task input
+	proxyURL              string                  // 系统渠道的出站代理；同样只由服务端解析，不从任务输入反序列化
 	ChannelID             string                  `json:"channelId"`
 	ChannelModelKey       string                  `json:"channelModelKey,omitempty"`
 	PriceTierID           string                  `json:"priceTierId,omitempty"`
@@ -176,6 +177,12 @@ func (s *Service) processCanvasGenerationTask(ctx context.Context, userID string
 		return nil, err
 	}
 	input.Config = config
+	if err := requireBriaManagedCanvasTask(map[string]any{
+		"config":   map[string]any{"interfaceType": input.Config.InterfaceType},
+		"metadata": input.Metadata,
+	}, taskType); err != nil {
+		return nil, err
+	}
 	if config.releaseWithdrawn && resumedProviderRequestID(ctx) == "" {
 		return nil, errors.New("原任务的插件已撤下，无法创建新的上游任务")
 	}
@@ -186,6 +193,9 @@ func (s *Service) processCanvasGenerationTask(ctx context.Context, userID string
 		// estimates and Agent context budgeting. Never silently fall back to a
 		// transport-specific fixed token count when the model declares one.
 		input.MaxOutputTokens = input.Config.CapabilityConfig.Text.MaxOutputTokens
+	}
+	if input.Mode == "text" && input.TextOptions.MaxOutputTokens > 0 && (input.MaxOutputTokens == 0 || input.TextOptions.MaxOutputTokens < input.MaxOutputTokens) {
+		input.MaxOutputTokens = input.TextOptions.MaxOutputTokens
 	}
 	var textPublisher *taskTextStreamPublisher
 	if input.Mode == "text" && strings.HasPrefix(taskType, "canvas_text") {
@@ -258,10 +268,13 @@ func (s *Service) processCanvasGenerationTask(ctx context.Context, userID string
 			return nil, err
 		}
 	}
-	if err := s.validateArkPortraitReferences(userID, &input); err != nil {
-		return nil, err
+	finalizingDraft := input.Mode == "video" && metadataString(input.Metadata, "videoDraftProviderTaskId") != ""
+	if !finalizingDraft {
+		if err := s.validateArkPortraitReferences(userID, &input); err != nil {
+			return nil, err
+		}
 	}
-	if resumedProviderRequestID(ctx) == "" {
+	if resumedProviderRequestID(ctx) == "" && !finalizingDraft {
 		if err := validateReferenceTransportProtocol(ctx, input); err != nil {
 			return nil, err
 		}
@@ -273,14 +286,19 @@ func (s *Service) processCanvasGenerationTask(ctx context.Context, userID string
 			return nil, err
 		}
 	}
-	if input.Mode == "video" && input.VideoCapability != nil {
+	if resumedProviderRequestID(ctx) == "" && input.Mode == "video" && input.VideoCapability != nil {
 		if err := validateVideoTask(input.VideoCapability, input); err != nil {
 			return nil, err
 		}
 	}
+	ctx = withProviderRequestKind(ctx, "create")
 	switch input.Mode {
 	case "image":
-		return runImageTask(ctx, input)
+		result, err := runImageTask(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+		return ensureReferenceTextRecovery(ctx, input, result)
 	case "text":
 		if input.AgentRequests != nil {
 			input, err = resolveAgentResourcePlaceholders(input, true)
@@ -297,7 +315,7 @@ func (s *Service) processCanvasGenerationTask(ctx context.Context, userID string
 			result, taskErr = runTextTask(ctx, input)
 		}
 		if taskErr == nil {
-			taskErr = s.validateEcommerceWorkbenchResult(userID, input, result)
+			taskErr = s.validateEcommerceWorkbenchText(ctx, userID, input, result)
 		}
 		if taskErr == nil && promptTemplateOperation != "" {
 			taskErr = validatePromptTemplateResult(promptTemplateOperation, result)
@@ -324,7 +342,7 @@ type providerMediaHydrationPolicy struct {
 func providerMediaHydrationPolicyFor(ctx context.Context, input canvasGenerationInput) providerMediaHydrationPolicy {
 	policy := providerMediaHydrationPolicy{preferURL: providerPrefersMediaURLs(input.Config.InterfaceType, input)}
 	switch strings.TrimSpace(input.Config.InterfaceType) {
-	case string(model.ChannelInterfaceNewAPIVideo), string(model.ChannelInterfaceNewAPIChannel1), string(model.ChannelInterfaceNewAPIChannel2), string(model.ChannelInterfaceVolcengineArkVideo), string(model.ChannelInterfaceVolcengineArkAgentPlanVideo), string(model.ChannelInterfaceMiniMaxVideo):
+	case string(model.ChannelInterfaceNewAPIVideo), string(model.ChannelInterfaceNewAPIChannel1), string(model.ChannelInterfaceNewAPIChannel2), string(model.ChannelInterfaceVolcengineArkVideo), string(model.ChannelInterfaceVolcengineArkSeedance25), string(model.ChannelInterfaceVolcengineArkAgentPlanVideo), string(model.ChannelInterfaceMiniMaxVideo):
 		policy.requireURL = true
 		policy.preferURL = true
 	}
@@ -352,7 +370,7 @@ func providerPrefersMediaURLs(interfaceType string, input canvasGenerationInput)
 		string(model.ChannelInterfaceXAIVideo), string(model.ChannelInterfaceNovitaVideo),
 		string(model.ChannelInterfaceMiniMaxVideo), string(model.ChannelInterfaceNewAPIVideo),
 		string(model.ChannelInterfaceNewAPIChannel1), string(model.ChannelInterfaceNewAPIChannel2),
-		string(model.ChannelInterfaceVolcengineArkVideo), string(model.ChannelInterfaceVolcengineArkAgentPlanVideo),
+		string(model.ChannelInterfaceVolcengineArkVideo), string(model.ChannelInterfaceVolcengineArkSeedance25), string(model.ChannelInterfaceVolcengineArkAgentPlanVideo),
 		string(model.ChannelInterfaceDoubaoStreamingTTS):
 		return true
 	}
@@ -415,6 +433,9 @@ func (s *Service) resolveProviderConfig(config providerConfig, task *model.Task)
 	if channelModel.Protocol == "" && binding.Digest == "" {
 		return providerConfig{}, errors.New("当前模型尚未配置请求协议")
 	}
+	if channel.APIFormat == "bria" && briaManagedCanvasNode(string(channelModel.Protocol)) == "" {
+		return providerConfig{}, errors.New("Bria 渠道只开放画布媒体处理节点协议")
+	}
 	if binding.Digest != "" {
 		config.registry, err = s.boundChannelModel(binding, channel, channelModel, &config)
 	} else {
@@ -474,6 +495,7 @@ func (s *Service) resolveProviderConfig(config providerConfig, task *model.Task)
 		modelTransport = profile.MediaTransport
 	}
 	config.mediaTransport = resolveReferenceMediaTransport(channelTransport, modelTransport)
+	config.proxyURL = strings.TrimSpace(channel.ProxyURL)
 	config.ChannelModelKey = modelKey
 	config.ProviderModelKey = providerModelKey
 	config.Model = firstNonEmpty(providerModelKey, channelModel.ProviderModelKey, modelKey)

@@ -339,8 +339,20 @@ export function ChannelModelManager({
         },
         { title: "稳定性（24h）", key: "health", width: 140, render: (_, item) => <ChannelModelHealthCell health={health?.get(channelModelHealthKey(channel.id, item.modelKey))} loading={healthLoading} /> },
         { title: "规格成本价 / 销售价 / 加价", width: 310, render: (_, item) => <ChannelModelCostSummary item={item} /> },
-        { title: "价格版本", dataIndex: "priceVersion", width: 80, render: (value) => `v${value}` },
-        { title: "状态", dataIndex: "enabled", width: 80, render: (enabled) => <AdminStatusBadge label={enabled ? "启用" : "停用"} tone={enabled ? "success" : "neutral"} /> },
+        { title: "价格版本", dataIndex: "priceVersion", width: 75, render: (value) => `v${value}` },
+        {
+            title: "状态",
+            dataIndex: "enabled",
+            width: 115,
+            render: (_, item) =>
+                item.upstreamRemovedAt ? (
+                    <AdminStatusBadge label="上游已下架" tone="warning" title={`自动下架于 ${new Date(item.upstreamRemovedAt).toLocaleString("zh-CN")}`} />
+                ) : item.enabled && item.upstreamMissingChecks ? (
+                    <AdminStatusBadge label="上游待确认" tone="warning" title="模型曾在上游目录出现，最近一次巡检未找到；再次确认后才会下架" />
+                ) : (
+                    <AdminStatusBadge label={item.enabled ? "启用" : "停用"} tone={item.enabled ? "success" : "neutral"} />
+                ),
+        },
         {
             title: "操作",
             width: 146,
@@ -650,7 +662,11 @@ export function ChannelModelManager({
                             <p className="text-xs text-foreground/50">目录可见不代表能够生成；协议、能力参数及价格仍按本组单独配置。</p>
                         </div>
                     )}
-                    <p className="m-0 text-sm text-foreground/65">上游共返回 {fetchPreviewModels.length} 个模型。默认勾选已存在的模型，新模型默认不勾选；可批量全选或取消全选，已存在的模型不会重复导入。</p>
+                    <p className="m-0 text-sm text-foreground/65">
+                        {channel.apiFormat === "bria" ? "Bria 官方 OpenAPI 目录快照" : "上游"}共列出 {fetchPreviewModels.length} 个{channel.apiFormat === "bria" ? " API 端点" : "模型"}
+                        。默认勾选已存在的项目，新项目默认不勾选；可批量全选或取消全选，已存在的项目不会重复导入。
+                        {channel.apiFormat === "bria" ? " 目录不验证密钥或账户权限；导入后需配置价格并验证对应协议。" : ""}
+                    </p>
                     <Input
                         allowClear
                         autoFocus

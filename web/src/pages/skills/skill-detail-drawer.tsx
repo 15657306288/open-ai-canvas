@@ -11,9 +11,9 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { formatSkillCount, formatSkillDate, skillCategoryLabel } from "@/pages/skills/skill-catalog";
+import { SkillShowcaseCover } from "@/pages/skills/skill-showcase-cover";
 import { useSkillAdministrationAccess } from "@/lib/skill-access";
 import { splitSkillFrontmatter, type SkillFrontmatter } from "@/pages/skills/skill-frontmatter";
-import { SkillShowcaseCover } from "@/pages/skills/skill-showcase-cover";
 import { getSkillFile, listSkillFiles, skillFileRawURL, type Skill, type SkillCategory, type SkillPackageFile, type SkillPackageFileContent } from "@/services/api/skills";
 
 type PreviewMode = "preview" | "source";
@@ -131,7 +131,7 @@ export function SkillDetailModal({
                 <div className="skill-package-shell">
                     <header className="skill-package-header">
                         <div className="w-full min-w-0 flex-1">
-                            <SkillShowcaseCover media={skill.showcaseMedia} variant="detail" />
+                            <SkillShowcaseCover key={skill.skillId} skill={skill} variant="detail" />
                             <div className="flex flex-wrap items-center gap-2 text-[var(--fs-label)] text-foreground/45">
                                 <span>{skillCategoryLabel(skill.tag, categories)}</span>
                                 <span aria-hidden="true">/</span>

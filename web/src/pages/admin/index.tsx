@@ -20,9 +20,5 @@ export default function AdminPage() {
         );
     }
 
-    return (
-        <AdminProvider>
-            <AdminShell />
-        </AdminProvider>
-    );
+    return <AdminProvider><AdminShell /></AdminProvider>;
 }

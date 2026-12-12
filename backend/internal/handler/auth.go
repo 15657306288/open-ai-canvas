@@ -8,48 +8,62 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime/multipart"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
 
-const uploadSessionCookieName = "open_ai_canvas_upload_session"
-const uploadSessionCookieMaxAge = 30 * 24 * 60 * 60
-
-func uploadSessionCookieDomain() string {
-	return strings.TrimSpace(os.Getenv("CANVAS_UPLOAD_COOKIE_DOMAIN"))
-}
-
-func ensureUploadSessionCookie(c *gin.Context) {
-	domain := uploadSessionCookieDomain()
-	if domain == "" {
-		return
-	}
-	value, err := c.Cookie(service.SessionCookieName)
-	if err != nil || value == "" {
-		return
-	}
-	secure := c.Request.TLS != nil || strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")), "https")
-	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     uploadSessionCookieName,
-		Value:    value,
-		Path:     "/api/resources",
-		Domain:   domain,
-		MaxAge:   uploadSessionCookieMaxAge,
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		Secure:   secure,
-	})
-}
-
 func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
+	r.GET("/profile/avatars/:userID/:token", func(c *gin.Context) {
+		payload, err := svc.AvatarForUser(c.Param("userID"), c.Param("token"))
+		if err != nil {
+			fail(c, http.StatusNotFound, err)
+			return
+		}
+		c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Data(http.StatusOK, "image/jpeg", payload)
+	})
+	r.PATCH("/profile", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 5<<20)
+		if err := c.Request.ParseMultipartForm(5 << 20); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		if c.Request.MultipartForm != nil {
+			defer c.Request.MultipartForm.RemoveAll()
+		}
+		var name *string
+		if values, ok := c.Request.MultipartForm.Value["nickname"]; ok && len(values) == 1 {
+			name = &values[0]
+		}
+		var avatar *multipart.FileHeader
+		if files := c.Request.MultipartForm.File["avatar"]; len(files) > 1 {
+			fail(c, http.StatusBadRequest, fmt.Errorf("每次只能上传一张头像"))
+			return
+		} else if len(files) == 1 {
+			avatar = files[0]
+		}
+		updated, err := svc.UpdateOwnProfile(user, name, avatar)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"user": updated})
+	})
 	registerChannelOrderRoutes(r, svc)
 	registerNotificationRoutes(r, svc)
 	registerAuthProfileRoutes(r, svc)
@@ -61,6 +75,37 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		ok(c, settings)
+	})
+	r.POST("/auth/phone/start", func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<10)
+		var req struct {
+			Phone string `json:"phone"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		ticket, err := svc.StartPhoneAuth(c.Request.Context(), req.Phone, c.ClientIP())
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, ticket)
+	})
+	r.POST("/auth/phone/confirm", func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<10)
+		var req service.PhoneAuthConfirm
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		result, err := svc.CompletePhoneAuth(c.Request.Context(), req, c.ClientIP())
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		setSessionCookie(c, result.Session, result.MaxAgeSecs)
+		ok(c, gin.H{"user": result.User})
 	})
 	r.POST("/auth/register", func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
@@ -190,6 +235,38 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 		c.Redirect(http.StatusFound, target)
 	})
 	r.GET("/auth/linuxdo/callback", rejectedLoginAudit(svc, "linuxdo"), linuxDOCallbackHandler(svc))
+
+	r.GET("/auth/wechat/bind/status", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		bound, err := svc.WeChatBindingStatus(user)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"bound": bound})
+	})
+	r.POST("/auth/wechat/bind/start", func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<10)
+		var req struct {
+			Password string `json:"password"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		started, err := svc.BeginWeChatBind(c.Request.Context(), sessionCookie(c), req.Password, c.ClientIP())
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		setWeChatBrowserCookie(c, started.BrowserToken)
+		ok(c, gin.H{"url": started.URL})
+	})
+
 	registerOIDCRoutes(r, svc)
 	r.POST("/auth/logout", func(c *gin.Context) {
 		if err := svc.LogoutForExpectedUser(sessionCookie(c), c.GetHeader("X-Canvas-Expected-User"), loginRequestContext(c)); err != nil {
@@ -205,7 +282,6 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 			ok(c, gin.H{"user": nil})
 			return
 		}
-		ensureUploadSessionCookie(c)
 		publicUser, err := svc.PublicAuthUser(user)
 		if err != nil {
 			failService(c, err)
@@ -252,6 +328,16 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 }
 
+func setWeChatBrowserCookie(c *gin.Context, value string) {
+	http.SetCookie(c.Writer, &http.Cookie{Name: "oac_wechat_browser", Value: value, Path: "/api/auth/wechat/callback", MaxAge: 600,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+}
+
+func clearWeChatBrowserCookie(c *gin.Context) {
+	http.SetCookie(c.Writer, &http.Cookie{Name: "oac_wechat_browser", Path: "/api/auth/wechat/callback", MaxAge: -1,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+}
+
 // 兼容已在 Linux.do OAuth 应用中登记的传统回调地址，处理逻辑与 /api/auth/linuxdo/callback 完全一致。
 func RegisterOAuthCallbackRoutes(r gin.IRoutes, svc *service.Service) {
 	r.GET("/oauth/linuxdo/callback", rejectedLoginAudit(svc, "linuxdo"), linuxDOCallbackHandler(svc))
@@ -288,6 +374,7 @@ func linuxDOCallbackHandler(svc *service.Service) gin.HandlerFunc {
 }
 
 func RegisterAdminRoutes(r *gin.RouterGroup, svc *service.Service) {
+	registerAdminProfileModerationRoutes(r, svc)
 	registerAdminUserRoutes(r, svc)
 	registerAdminUserGroupRoutes(r, svc)
 	registerAdminChannelRoutes(r, svc)
@@ -361,7 +448,7 @@ func shortSystemProxyPath(rawPath string) (string, string, bool) {
 // as a channel request when a business route returns 404.
 func isReservedAPIPathPrefix(value string) bool {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "admin", "agent", "ai", "announcements", "banner-announcements", "assets", "auth", "canvas-projects", "channels", "diagnostics", "dramas", "features", "files", "model-catalog", "models", "oauth", "plugins", "projects", "public", "resources", "sessions", "settings", "skills", "style-profiles", "tasks", "team-invitations", "teams", "timeline", "user-data", "voice-profiles", "wallet":
+	case "admin", "agent", "ai", "announcements", "banner-announcements", "assets", "auth", "canvas-projects", "channels", "diagnostics", "discover", "dramas", "features", "files", "model-catalog", "models", "oauth", "plugins", "projects", "public", "resources", "sessions", "settings", "skills", "style-profiles", "tasks", "team-invitations", "teams", "timeline", "user-data", "video-replication", "voice-profiles", "wallet":
 		return true
 	default:
 		return false
@@ -373,6 +460,13 @@ func proxySystemRequest(c *gin.Context, svc *service.Service, user *model.User, 
 }
 
 func proxySystemRequestPath(c *gin.Context, svc *service.Service, user *model.User, channel *model.ModelChannel, providerPath string) {
+	if testOnly, err := svc.IsSmartRouterTestChannel(channel.ID); err != nil {
+		failService(c, err)
+		return
+	} else if testOnly {
+		fail(c, http.StatusForbidden, errors.New("测试渠道只允许通过授权智能路由组使用"))
+		return
+	}
 	startedAt := time.Now()
 	// 分组只能使用绑定的系统渠道；中转入口与任务准入同样失败关闭。
 	if err := svc.RequireUserChannelAccess(user, channel.ID); err != nil {
@@ -704,10 +798,7 @@ func currentUser(c *gin.Context, svc *service.Service) (*model.User, error) {
 }
 
 func sessionCookie(c *gin.Context) string {
-	if value, _ := c.Cookie(service.SessionCookieName); value != "" {
-		return value
-	}
-	value, _ := c.Cookie(uploadSessionCookieName)
+	value, _ := c.Cookie(service.SessionCookieName)
 	return value
 }
 
@@ -727,18 +818,6 @@ func setSessionCookie(c *gin.Context, value string, maxAge int) {
 		SameSite: http.SameSiteLaxMode,
 		Secure:   secure,
 	})
-	if domain := uploadSessionCookieDomain(); domain != "" {
-		http.SetCookie(c.Writer, &http.Cookie{
-			Name:     uploadSessionCookieName,
-			Value:    value,
-			Path:     "/api/resources",
-			Domain:   domain,
-			MaxAge:   maxAge,
-			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
-			Secure:   secure,
-		})
-	}
 }
 
 func clearSessionCookie(c *gin.Context) {
@@ -752,16 +831,53 @@ func clearSessionCookie(c *gin.Context) {
 		SameSite: http.SameSiteLaxMode,
 		Secure:   secure,
 	})
-	if domain := uploadSessionCookieDomain(); domain != "" {
-		http.SetCookie(c.Writer, &http.Cookie{
-			Name:     uploadSessionCookieName,
-			Value:    "",
-			Path:     "/api/resources",
-			Domain:   domain,
-			MaxAge:   -1,
-			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
-			Secure:   secure,
-		})
+}
+
+func legacyWeChatStartHandler(svc *service.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if sessionCookie(c) != "" {
+			if _, err := currentUser(c, svc); err == nil {
+				fail(c, http.StatusConflict, fmt.Errorf("当前已登录，请在账号设置中主动绑定微信"))
+				return
+			}
+		}
+		started, err := svc.BeginWeChatLogin(c.Request.Context(), c.Query("next"), c.ClientIP())
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		setWeChatBrowserCookie(c, started.BrowserToken)
+		c.Redirect(http.StatusFound, started.URL)
+	}
+}
+
+func legacyWeChatCallbackHandler(svc *service.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Referrer-Policy", "no-referrer")
+		c.Header("Cache-Control", "no-store")
+		browserToken, _ := c.Cookie("oac_wechat_browser")
+		clearWeChatBrowserCookie(c)
+		result, err := svc.CompleteWeChatLogin(c.Request.Context(), c.Query("state"), c.Query("code"), browserToken, sessionCookie(c), c.ClientIP())
+		if err != nil {
+			reason := "failed"
+			var appErr *kernel.AppError
+			if errors.As(err, &appErr) {
+				switch appErr.Status {
+				case http.StatusBadRequest:
+					reason = "expired"
+				case http.StatusForbidden:
+					reason = "account"
+				case http.StatusServiceUnavailable, http.StatusTooManyRequests:
+					reason = "unavailable"
+				}
+			}
+			log.Printf("wechat callback failed: reason=%s error_type=%T", reason, err)
+			c.Redirect(http.StatusFound, "/login?wechat_error="+reason)
+			return
+		}
+		if result.Session != nil {
+			setSessionCookie(c, result.Session.Session, result.Session.MaxAgeSecs)
+		}
+		c.Redirect(http.StatusFound, result.Next)
 	}
 }

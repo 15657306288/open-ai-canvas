@@ -20,6 +20,7 @@ export type CanvasResourceReference = {
     /** 仅素材库视频在没有静态封面时使用的首帧回退源。 */
     mediaUrl?: string;
     durationMs?: number;
+    materialCategory?: string;
     storageKey?: string;
     /** 视频首帧是独立的图片资源，不能用视频 storageKey 解析。 */
     previewStorageKey?: string;
@@ -169,10 +170,10 @@ export function normalizeCanvasNodeMentionTokens(prompt: string, references: Can
         return value.split(canvasNodeMentionToken(reference.nodeId)).join(`@${reference.label}`);
     }, prompt);
     const active = references.filter((reference) => reference.active && !reference.assetId);
+    const imageSlots = active.filter((reference) => reference.kind === "image" || reference.kind === "character");
     return normalizeCharacterImageMentions(
         normalized,
-        active.filter((reference) => reference.kind === "image").length,
-        active.filter((reference) => reference.kind === "character").map((reference) => reference.label),
+        imageSlots.map((reference) => reference.label),
     );
 }
 
@@ -402,7 +403,7 @@ export function buildAssetMentionReferences(assets: Asset[]): CanvasResourceRefe
                 label: asset.title,
                 title: asset.title,
                 previewUrl,
-                mediaUrl: asset.kind === "video" && !previewUrl ? asset.data.url : undefined,
+                mediaUrl: asset.kind === "video" ? asset.data.url : undefined,
                 storageKey: "storageKey" in asset.data ? asset.data.storageKey : undefined,
                 text,
                 active: false,
@@ -440,6 +441,7 @@ export function buildCanvasAgentMentionReferences(nodes: CanvasNodeData[]): Canv
                         ? canvasNodeVideoPreviewUrl(node)
                         : node.metadata?.previewContent || node.metadata?.content,
             storageKey: node.metadata?.storageKey,
+            mediaUrl: node.type === CanvasNodeType.Video ? node.metadata?.content : undefined,
             previewStorageKey: node.type === CanvasNodeType.Video ? node.metadata?.videoPreview?.storageKey : undefined,
             drawingId: node.type === CanvasNodeType.Drawing ? node.metadata?.drawingId : undefined,
             drawingRevision: node.type === CanvasNodeType.Drawing ? node.metadata?.drawingRevision : undefined,
@@ -605,10 +607,10 @@ function labelResourceNodes(nodes: CanvasNodeData[], active: boolean) {
                             ? canvasNodeVideoPreviewUrl(node)
                             : node.metadata?.previewContent || node.metadata?.content,
                 storageKey: node.metadata?.storageKey,
+                mediaUrl: node.type === CanvasNodeType.Video || kind === "audio" ? node.metadata?.content : undefined,
                 previewStorageKey: node.type === CanvasNodeType.Video ? node.metadata?.videoPreview?.storageKey : undefined,
                 drawingId: node.type === CanvasNodeType.Drawing ? node.metadata?.drawingId : undefined,
                 drawingRevision: node.type === CanvasNodeType.Drawing ? node.metadata?.drawingRevision : undefined,
-                mediaUrl: kind === "audio" ? node.metadata?.content : undefined,
                 durationMs: kind === "audio" || kind === "video" ? node.metadata?.durationMs : undefined,
                 text:
                     node.metadata?.workflowKind === "character"

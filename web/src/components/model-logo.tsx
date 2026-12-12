@@ -47,7 +47,10 @@ function loadIcon(icon?: string) {
             iconRegistry.set(icon, loaded);
             return loaded;
         })
-        .catch(() => undefined);
+        .catch(() => {
+            iconLoadPromises.delete(icon);
+            return undefined;
+        });
     iconLoadPromises.set(icon, promise);
     return promise;
 }

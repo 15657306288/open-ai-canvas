@@ -16,9 +16,7 @@ func TestWalletHistoryGroupsOrdersBeforePagination(t *testing.T) {
 			}
 			repo := New(db)
 			for _, user := range []string{"wallet-user", "other-user"} {
-				if _, _, err := repo.GrantCreditsOnce(user, model.CreditLedgerPaymentTopup, 1_000_000, "topup:"+user, "充值"); err != nil {
-					t.Fatal(err)
-				}
+				seedWalletHistoryTopup(t, repo, user, 1_000_000)
 			}
 			created := time.Now()
 			for _, test := range []struct {
@@ -102,7 +100,7 @@ func TestWalletHistoryGroupsOrdersBeforePagination(t *testing.T) {
 			if got := entries["running"]; got.BillingStatus != model.BillingStatusRunning || got.ReservedMicrocredits != 200 {
 				t.Fatalf("running history = %+v", got)
 			}
-			if got := entries["uncertain"]; got.BillingStatus != model.BillingStatusUncertain || got.ReservedMicrocredits != 300 || got.Note != "等待上游用量" {
+			if got := entries["uncertain"]; got.BillingStatus != model.BillingStatusRefunded || got.ReservedMicrocredits != 300 || got.RefundedMicrocredits != 300 || got.Note != "等待上游用量" {
 				t.Fatalf("uncertain history = %+v", got)
 			}
 			if _, leaked := entries["other-order"]; leaked {
@@ -111,7 +109,7 @@ func TestWalletHistoryGroupsOrdersBeforePagination(t *testing.T) {
 			for _, filter := range []struct {
 				kind  string
 				count int64
-			}{{"income", 1}, {"expenses", 6}, {"consume", 3}, {"refund", 1}} {
+			}{{"income", 1}, {"topup", 1}, {"expenses", 6}, {"consume", 3}, {"refund", 2}} {
 				page, total, err := repo.WalletHistory("wallet-user", filter.kind, 20, 0)
 				if err != nil || total != filter.count || int64(len(page)) != total {
 					t.Fatalf("%s = %+v, total %d, error %v", filter.kind, page, total, err)
@@ -119,7 +117,7 @@ func TestWalletHistoryGroupsOrdersBeforePagination(t *testing.T) {
 				if filter.kind == "income" && (page[0].Type != string(model.CreditLedgerPaymentTopup) || page[0].AmountMicrocredits != 1_000_000) {
 					t.Fatalf("topup changed: %+v", page[0])
 				}
-				if filter.kind == "refund" && page[0].ID != "refunded" {
+				if filter.kind == "refund" && (page[0].ID == "settled" || page[1].ID == "settled") {
 					t.Fatalf("difference release counted as a separate refund: %+v", page)
 				}
 			}
@@ -141,9 +139,7 @@ func TestWalletHistoryPreservesSettledSceneNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo := New(db)
-	if _, _, err := repo.GrantCreditsOnce("user", model.CreditLedgerPaymentTopup, 100, "topup", ""); err != nil {
-		t.Fatal(err)
-	}
+	seedWalletHistoryTopup(t, repo, "user", 100)
 	order := model.BillingOrder{ID: "ark", UserID: "user", IdempotencyKey: "ark", Scene: model.BillingSceneArkAssetGroup,
 		BillingMode: "fixed_request", AmountMicrocredits: 10, Status: model.BillingStatusReserved}
 	if err := repo.ReserveBillingOrder(&order); err != nil {
@@ -235,5 +231,19 @@ func TestWalletHistoryIncomeSources(t *testing.T) {
 	page, total, err := repo.WalletHistory("member", "expenses", 20, 0)
 	if err != nil || total != 1 || len(page) != 1 || page[0].ID != "billing" {
 		t.Fatalf("expenses must exclude income: %+v, total %d, error %v", page, total, err)
+	}
+}
+
+// Seed a paid credit balance without coupling history pagination to payment callbacks.
+func seedWalletHistoryTopup(t *testing.T, repo *Repository, userID string, amount int64) {
+	t.Helper()
+	account := model.CreditAccount{UserID: userID, AvailableMicrocredits: amount}
+	if err := repo.db.Create(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	entry := model.CreditLedgerEntry{ID: "topup-" + userID, UserID: userID, AccountID: account.ID,
+		Type: model.CreditLedgerPaymentTopup, AmountMicrocredits: amount, AvailableDeltaMicrocredits: amount, AvailableAfterMicrocredits: amount}
+	if err := repo.db.Create(&entry).Error; err != nil {
+		t.Fatal(err)
 	}
 }

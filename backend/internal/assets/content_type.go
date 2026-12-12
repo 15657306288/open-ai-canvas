@@ -9,7 +9,7 @@ import (
 // unknown formats remain uploadable, but must use controlled attachment delivery.
 func InlineMediaType(value string) bool {
 	mediaType, _, err := mime.ParseMediaType(value)
-	if err != nil || strings.HasSuffix(mediaType, "+xml") || mediaType == "image/svg" {
+	if err != nil || strings.HasSuffix(mediaType, "+xml") || mediaType == "image/svg" || mediaType == "image/vnd.adobe.photoshop" {
 		return false
 	}
 	return strings.HasPrefix(mediaType, "image/") || strings.HasPrefix(mediaType, "audio/") || strings.HasPrefix(mediaType, "video/")

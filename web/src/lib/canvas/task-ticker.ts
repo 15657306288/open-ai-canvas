@@ -8,6 +8,9 @@ export const taskTickerSnapshot = () => now;
 export const idleTaskTickerSubscribe = () => () => {};
 
 function tick() {
+    // Elapsed labels are cosmetic. Resume from wall time after the gesture,
+    // without interrupting pointer frames or delaying actual task updates.
+    if (typeof document !== "undefined" && (document.hidden || document.querySelector('[data-canvas-viewport-interacting="true"], [data-canvas-node-dragging="true"]'))) return;
     now = Date.now();
     for (const listener of listeners) listener();
 }

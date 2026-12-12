@@ -83,57 +83,64 @@ func run(ctx context.Context) error {
 	if err := svc.ValidateRuntime(); err != nil {
 		return err
 	}
-	if err := svc.EnsureSystemChannelModels(); err != nil {
+	backgroundWorkersEnabled, err := shouldRunBackgroundWorkers()
+	if err != nil {
 		return err
 	}
-	if err := svc.EnsureDefaultUserGroup(); err != nil {
+	if err := runStartupBootstrap(func() error {
+		if err := svc.EnsureSystemChannelModels(); err != nil {
+			return err
+		}
+		if err := svc.EnsureDefaultUserGroup(); err != nil {
+			return err
+		}
+		if err := svc.EnsureDefaultPromptTemplates(); err != nil {
+			return err
+		}
+		if _, err := svc.EnsureBundledEcommerceKnowledge(); err != nil {
+			return err
+		}
+		if err := svc.EnsureBuiltinProjectWorkflowTemplate(); err != nil {
+			return err
+		}
+		if err := svc.EnsureBuiltinSkills(); err != nil {
+			return err
+		}
+		if err := svc.EnsureSkillPackages(); err != nil {
+			return err
+		}
+		if err := svc.EnsureBuiltinTools(); err != nil {
+			return err
+		}
+		if err := ensureBuiltinWorkbenchCatalog(svc); err != nil {
+			return err
+		}
+		// Shipped KB01-KB10 knowledge is idempotent and transactional. A failure
+		// leaves the previous rows intact and must not block serving traffic.
+		if report, err := svc.EnsureBuiltinEcommerceKnowledge(); err != nil {
+			slog.Warn("builtin ecommerce knowledge bootstrap failed", "error", err)
+		} else {
+			slog.Info("builtin ecommerce knowledge ready", "shipped", report.Shipped, "inserted", len(report.Inserted), "updated", len(report.Updated), "unchanged", report.Unchanged, "preservedLocal", len(report.PreservedLocal))
+		}
+		if report, err := svc.EnsureIndustryTaxonomyKnowledge(); err != nil {
+			slog.Warn("industry taxonomy bootstrap failed", "error", err)
+		} else {
+			slog.Info("industry taxonomy ready", "shipped", report.Shipped, "inserted", report.Inserted, "installed", report.AlreadyInstalled)
+		}
+		if summary, err := svc.MigrateLegacyStorage(); err != nil {
+			slog.Warn("storage migration skipped after error", "error", err)
+		} else if summary.Backup != "" {
+			slog.Info("storage migration completed", "tasks", summary.Tasks, "assets", summary.Assets, "projects", summary.Projects, "backup", summary.Backup)
+		}
+		return nil
+	}); err != nil {
 		return err
-	}
-	if err := svc.EnsureDefaultPromptTemplates(); err != nil {
-		return err
-	}
-	if _, err := svc.EnsureBundledEcommerceKnowledge(); err != nil {
-		return err
-	}
-	if err := svc.EnsureBuiltinProjectWorkflowTemplate(); err != nil {
-		return err
-	}
-	if err := svc.EnsureBuiltinSkills(); err != nil {
-		return err
-	}
-	if err := svc.EnsureSkillPackages(); err != nil {
-		return err
-	}
-	if err := svc.EnsureBuiltinTools(); err != nil {
-		return err
-	}
-	if err := ensureBuiltinWorkbenchCatalog(svc); err != nil {
-		return err
-	}
-	if err := svc.EnsureBuiltinAIVideoTemplates(); err != nil {
-		return err
-	}
-	if err := svc.EnsureCommunityAIVideoTemplates(); err != nil {
-		slog.Warn("community ai video templates sync failed", "error", err)
-	}
-	// Initialize the shipped domains and industry dictionary before accepting
-	// requests so a failed upgrade cannot serve an incomplete knowledge catalog.
-	if report, err := svc.EnsureBuiltinEcommerceKnowledge(); err != nil {
-		return fmt.Errorf("initialize builtin ecommerce knowledge: %w", err)
-	} else {
-		slog.Info("builtin ecommerce knowledge ready", "shipped", report.Shipped, "inserted", len(report.Inserted), "updated", len(report.Updated), "unchanged", report.Unchanged, "preservedLocal", len(report.PreservedLocal))
-	}
-	if report, err := svc.EnsureIndustryTaxonomyKnowledge(); err != nil {
-		return fmt.Errorf("initialize industry taxonomy knowledge: %w", err)
-	} else {
-		slog.Info("industry taxonomy ready", "shipped", report.Shipped, "inserted", report.Inserted, "installed", report.AlreadyInstalled)
-	}
-	if summary, err := svc.MigrateLegacyStorage(); err != nil {
-		slog.Warn("storage migration skipped after error", "error", err)
-	} else if summary.Backup != "" {
-		slog.Info("storage migration completed", "tasks", summary.Tasks, "assets", summary.Assets, "projects", summary.Projects, "backup", summary.Backup)
 	}
 	r := gin.New()
+	r.RemoteIPHeaders = []string{"X-Forwarded-For"}
+	if err := configureTrustedProxies(r, os.Getenv("CANVAS_TRUSTED_PROXIES")); err != nil {
+		return err
+	}
 	// 访问日志：成功的查询类请求只在 debug 级别输出，避免轮询和列表查询把日志打爆。
 	r.Use(logging.AccessLog(redactCanvasSharePath), logging.Recovery())
 	r.Use(handler.RequestCorrelationMiddleware())
@@ -148,6 +155,7 @@ func run(ctx context.Context) error {
 	registerSystemStatusRoutes(api, status)
 	handler.RegisterOAuthCallbackRoutes(r, svc)
 	handler.RegisterCanvasAPI(api, svc)
+	handler.RegisterSiteMetadataRoutes(r, svc)
 	r.NoRoute(handler.SystemProxyNoRouteHandler(svc))
 
 	listener, err := net.Listen("tcp", addr)
@@ -160,11 +168,18 @@ func run(ctx context.Context) error {
 		return err
 	}
 	httpServer := &http.Server{Handler: r, ReadHeaderTimeout: 10 * time.Second}
-	svc.StartWorker()
-	// 启动后回填存量视频的播放副本转码（幂等，无待处理项即退出）。
-	go svc.BackfillPlaybackTranscodes()
-	// 启动后为本地存储中尺寸未知的存量视频补探测宽高（有界、幂等；对象存储视频在短剧投送时按需修复）。
-	go svc.BackfillVideoResourceDimensions(ctx)
+	go svc.CleanupThumbnailStaging()
+	// 预热参考视频链接解析的无头浏览器，避免首个抖音链接承担浏览器冷启动耗时。
+	go svc.WarmVideoLinkParser()
+	if backgroundWorkersEnabled {
+		svc.StartWorker()
+		// 启动后回填存量视频的播放副本转码（幂等，无待处理项即退出）。
+		go svc.BackfillPlaybackTranscodes()
+		// 启动后为本地存储中尺寸未知的存量视频补探测宽高（有界、幂等；对象存储视频在短剧投送时按需修复）。
+		go svc.BackfillVideoResourceDimensions(ctx)
+	} else {
+		slog.Warn("后台 worker 已通过环境变量禁用")
+	}
 	status.markStarted()
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- httpServer.Serve(listener) }()
@@ -200,6 +215,20 @@ func run(ctx context.Context) error {
 	}
 	slog.Info("backend stopped gracefully")
 	return nil
+}
+
+// API-only rollout candidates must not seed or migrate shared application data.
+// Runtime validation and the schema-version check remain outside this gate.
+func runStartupBootstrap(bootstrap func() error) error {
+	enabled, err := envBool("CANVAS_STARTUP_BOOTSTRAP_ENABLED", true)
+	if err != nil {
+		return err
+	}
+	if !enabled {
+		slog.Info("startup bootstrap disabled")
+		return nil
+	}
+	return bootstrap()
 }
 
 func ensureBuiltinWorkbenchCatalog(svc *service.Service) error {
@@ -238,6 +267,12 @@ func envBool(key string, fallback bool) (bool, error) {
 	return parsed, nil
 }
 
+// shouldRunBackgroundWorkers keeps API-only rollout candidates from competing
+// with the active worker process while they are being health-checked.
+func shouldRunBackgroundWorkers() (bool, error) {
+	return envBool("CANVAS_BACKGROUND_WORKERS_ENABLED", true)
+}
+
 func envDuration(key string, fallback time.Duration) (time.Duration, error) {
 	value := strings.TrimSpace(os.Getenv(key))
 	if value == "" {
@@ -271,6 +306,11 @@ func cors() (gin.HandlerFunc, error) {
 			c.Header("Access-Control-Allow-Origin", "*")
 		} else {
 			origin := strings.TrimSpace(c.GetHeader("Origin"))
+			// Referrer-Policy: no-referrer makes browsers send "Origin: null" on
+			// same-site form navigations; Sec-Fetch-Site cannot be set by pages.
+			if origin == "null" && strings.EqualFold(strings.TrimSpace(c.GetHeader("Sec-Fetch-Site")), "same-origin") {
+				origin = ""
+			}
 			if origin != "" && !allowedOriginWithPolicy(c, origin, policy) {
 				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"code": http.StatusForbidden, "data": nil, "msg": "不允许的跨域来源"})
 				return

@@ -149,6 +149,8 @@ func (c *taskTerminalCoordinator) handleExecutionFailure(task *model.Task, err e
 	outcome := taskSubmissionOutcome(task, channelSlotFailedBeforeRequest)
 	if providerSucceeded {
 		outcome = "accepted"
+	} else if isRouteSubmissionUnknown(err) {
+		outcome = "unknown"
 	}
 	retryClass := "new_generation_authorization"
 	if outcome == "unknown" {

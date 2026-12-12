@@ -49,7 +49,7 @@ func (s *Service) FetchAdminChannelModels(ctx context.Context, actor *model.User
 		if idErr != nil {
 			return nil, idErr
 		}
-		missing = append(missing, model.ChannelModel{ID: modelID, ChannelID: channelID, ModelKey: name, ProviderModelKey: name, DisplayName: "未分类", BillingMode: "fixed_request", Enabled: false, PriceVersion: 1})
+		missing = append(missing, newImportedChannelModel(modelID, channel, name))
 	}
 	var added int64
 	err = s.repo.Transaction(func(repo *repository.Repository) error {
@@ -142,7 +142,7 @@ func (s *Service) ImportAdminChannelModels(ctx context.Context, actor *model.Use
 		if idErr != nil {
 			return nil, idErr
 		}
-		missing = append(missing, model.ChannelModel{ID: modelID, ChannelID: channelID, ModelKey: name, ProviderModelKey: name, DisplayName: "未分类", BillingMode: "fixed_request", Enabled: false, PriceConfigured: false, PriceVersion: 1})
+		missing = append(missing, newImportedChannelModel(modelID, channel, name))
 		known[key] = struct{}{}
 	}
 	var added int64
@@ -161,6 +161,28 @@ func (s *Service) ImportAdminChannelModels(ctx context.Context, actor *model.Use
 		s.invalidateRouteCatalog()
 	}
 	return &AdminChannelModelFetchResult{Models: chosen, Added: added}, nil
+}
+
+func newImportedChannelModel(modelID string, channel *model.ModelChannel, name string) model.ChannelModel {
+	item := model.ChannelModel{ID: modelID, ChannelID: channel.ID, ModelKey: name, ProviderModelKey: name, DisplayName: "未分类", BillingMode: "fixed_request", Enabled: false, PriceConfigured: false, PriceVersion: 1}
+	if channel.APIFormat != "bria" {
+		return item
+	}
+	if operation, ok := briaCatalogOperation(name); ok {
+		item.DisplayName = operation.Name
+		item.Description = "Bria " + operation.Family + " · " + operation.Docs
+		if operation.Protocol == "" {
+			item.Description += " · 上游标为 Coming Soon，当前不可调用"
+		} else if operation.Capability == "image" || operation.Capability == "video" {
+			item.Capability = operation.Capability
+			item.Protocol = model.ChannelInterfaceType(operation.Protocol)
+		} else {
+			item.Capability = "text"
+			item.Protocol = model.ChannelInterfaceType(operation.Protocol)
+			item.Description += " · 结构化 JSON 结果以文本返回"
+		}
+	}
+	return item
 }
 
 func (s *Service) fetchAdminChannelModelCatalog(ctx context.Context, actor *model.User, channelID string) ([]string, error) {

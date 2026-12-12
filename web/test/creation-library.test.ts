@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { remoteAssetToPickerItem, type AssetLibraryPickerItem } from "@/components/assets/asset-library-picker-modal";
-import { creationLibraryDisabledReason, creationLibrarySelectionToAttachments } from "@/pages/create/creation-library";
+import { creationLibraryDisabledReason, creationLibrarySelectionToAttachments } from "@/components/creation-shared/creation-library";
 import type { Asset } from "@/stores/use-asset-store";
 
 const base = { title: "远端素材", coverUrl: "", tags: [], createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z" };

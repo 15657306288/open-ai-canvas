@@ -18,7 +18,7 @@ func ecommerceCreationTestService(t *testing.T) (*Service, *gorm.DB, string, Cre
 	t.Helper()
 	s, db, id, guard := creationTestService(t)
 	features := defaultFeatureAvailability()
-	features.EcommerceEnabled, features.EcommerceVideoEnabled = true, true
+	features.EcommerceEnabled, features.EcommerceVideoEnabled, features.SiteAssistantEnabled = true, true, true
 	features.ImageWorkbenchEnabled, features.VideoWorkbenchEnabled = true, true
 	saveAdmissionFeatures(t, s, features)
 	return s, db, id, guard
@@ -38,9 +38,9 @@ func saveAdmissionFeatures(t *testing.T, s *Service, value FeatureAvailability) 
 func TestEcommerceFeatureAliasesAndJSONSchema(t *testing.T) {
 	s, _ := newFeatureAvailabilityTestService(t)
 	features := defaultFeatureAvailability()
-	features.EcommerceEnabled, features.EcommerceVideoEnabled = true, true
+	features.EcommerceEnabled, features.EcommerceVideoEnabled, features.SiteAssistantEnabled = true, true, true
 	saveAdmissionFeatures(t, s, features)
-	for _, feature := range []string{FeatureEcommerce, FeatureEcommerceVideo} {
+	for _, feature := range []string{FeatureEcommerce, FeatureEcommerceVideo, FeatureSiteAssistant} {
 		if enabled, err := s.FeatureEnabled(feature); err != nil || !enabled {
 			t.Fatalf("feature %q = %v, %v", feature, enabled, err)
 		}
@@ -60,7 +60,7 @@ func TestEcommerceFeatureAliasesAndJSONSchema(t *testing.T) {
 	if err := json.Unmarshal(encoded, &schema); err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"ecommerceEnabled", "ecommerceVideoEnabled"} {
+	for _, field := range []string{"ecommerceEnabled", "ecommerceVideoEnabled", "siteAssistantEnabled"} {
 		if value, ok := schema[field].(bool); !ok || !value {
 			t.Fatalf("field %s = %#v", field, schema[field])
 		}
@@ -84,7 +84,7 @@ func TestEcommerceTaskAdmissionUsesOwnedProjectAndMediaKind(t *testing.T) {
 		{name: "project_without_source", taskType: "canvas_text", projectID: project.ID, want: "电商创作"},
 		{name: "untrusted_source", taskType: "canvas_text", source: "ecommerce-agent", ecommerce: true, want: "必须关联"},
 		{name: "foreign_project", taskType: "canvas_image", metadataProject: foreign.ID, ecommerce: true, image: true, want: "项目不存在"},
-		{name: "image_disabled", taskType: "canvas_image", projectID: project.ID, ecommerce: true, want: "生图"},
+		{name: "commerce_image_independent_of_toolbox", taskType: "canvas_image", projectID: project.ID, ecommerce: true},
 		{name: "image_enabled", taskType: "canvas_image", projectID: project.ID, ecommerce: true, image: true},
 		{name: "video_as_text_type", taskType: "canvas_text", mode: "video", projectID: project.ID, ecommerce: true, video: true, want: "电商视频"},
 		{name: "new_video_disabled", taskType: "canvas_video", projectID: project.ID, ecommerce: true, video: true, want: "电商视频"},
@@ -222,7 +222,7 @@ func TestEcommerceQueuedFeatureCheckPreservesAcceptedWork(t *testing.T) {
 				order.ProviderRequestID = "accepted-request"
 			}
 			task.BillingOrderID = order.ID
-			for _, value := range []any{project, task, order, &model.CreditAccount{UserID: "user", AvailableMicrocredits: 900, ReservedMicrocredits: 100}} {
+			for _, value := range []any{&model.User{ID: "user", Username: "queued-feature-user", Role: model.UserRoleUser, Status: model.UserStatusActive}, project, task, order, &model.CreditAccount{UserID: "user", AvailableMicrocredits: 900, ReservedMicrocredits: 100}} {
 				if err := db.Create(value).Error; err != nil {
 					t.Fatal(err)
 				}

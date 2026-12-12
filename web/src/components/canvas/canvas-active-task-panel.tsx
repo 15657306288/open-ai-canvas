@@ -1,5 +1,6 @@
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
-import { ChevronDown, ChevronUp, Clock3, Coins, ListTodo, LoaderCircle, XCircle } from "lucide-react";
+import { ChevronDown, ChevronUp, Clock3, ListTodo, LoaderCircle, XCircle } from "lucide-react";
+import { CreditStar } from "@/components/ui/credit-star";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -204,7 +205,7 @@ function ActiveTaskCard({
                         </span>
                         {creditsEnabled ? (
                             <span className="inline-flex min-w-0 items-center justify-end gap-1 truncate" title={billingLabel}>
-                                <Coins className="size-3 shrink-0" />
+                                <CreditStar className="size-3 shrink-0" />
                                 {billingLabel}
                             </span>
                         ) : null}

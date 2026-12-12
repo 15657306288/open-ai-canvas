@@ -1,6 +1,6 @@
 import { App, Button } from "antd";
-import { Clapperboard, Image as ImageIcon, RotateCcw } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from "react";
+import { ChevronDown, Clapperboard, Image as ImageIcon, RotateCcw } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
@@ -10,23 +10,27 @@ import { ModelPicker } from "@/components/model-picker";
 import { SegmentedControl } from "@/components/ui/base/segmented-control/segmented-control";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
-import { normalizeCanvasNodeMentionTokens, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
-import { readUploadImageSize } from "@/lib/canvas/canvas-file-upload";
+import { canvasNodeMentionToken, normalizeCanvasNodeMentionTokens, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { audioUploadTitleFromFileName } from "@/lib/audio-upload-title";
 import { createClientUUID } from "@/lib/client-id";
+import { getActiveUserScope } from "@/lib/user-scope";
+import { cn } from "@/lib/utils";
 import { togglePromptPhrase } from "@/lib/prompt-phrases";
 import { imageQualityLabel } from "@/lib/image-quality";
 import { imageResolutionUsesQuality } from "@/lib/image-size-presets";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { preserveImageSettings as normalizeImageValue, preserveVideoSettings as normalizeVideoValue, mediaSettingIssues } from "@/lib/media-settings";
 import { MediaSettingsNotice } from "@/components/media-settings-notice";
+import { formatVideoResolutionLabel } from "@/lib/video-generation-options";
 import { modelQuoteRequest, requestCreditCost } from "@/lib/model-pricing";
-import { creationVideoConfig } from "@/pages/create/creation-generation-config";
+import { creationVideoConfig } from "@/components/creation-shared/creation-generation-config";
 import { resolveBrowserMediaDownloadHref, startBrowserDownload } from "@/services/browser-download";
+import { cachedWorkbenchTasks, loadWorkbenchTaskHistory, rememberWorkbenchTasks } from "@/services/workbench-task-history";
+import { loadWorkbenchBatches, saveWorkbenchBatch, removeWorkbenchBatch, workbenchGenerationOptions, type BatchRequest, type LocalBatch } from "@/services/workbench-submission-recovery";
 import { prepareBackendGenerationTask } from "@/services/api/generation-task";
 import { quoteModel } from "@/services/api/logical-models";
-import { resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
-import { cancelGenerationTask, createGenerationTask, queryGenerationTask, quoteGenerationTaskRetry, retryGenerationTask, type GenerationTask } from "@/services/api/task-center";
+import { resourceFileUrl, resourceIdFromStorageKey, resourceStorageKey, resourceVariantUrl, uploadResourceFile } from "@/services/api/resources";
+import { cancelGenerationTask, createGenerationTask, queryGenerationTask, retryGenerationTask, type GenerationTask } from "@/services/api/task-center";
 import { capabilitySupportedModes, createWorkbenchTask, listWorkbenchTasks, listWorkbenchTools, resolveWorkbenchResourceURL, type WorkbenchKind, type WorkbenchPromptPreset, type WorkbenchReferenceSlot, type WorkbenchTool } from "@/services/api/workbench";
 import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
 import { logicalModelIDForConfig, modelDisplayName, modelOptionName, resolveModelChannel, resolveModelRequestConfig, selectableModelsByCapability, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
@@ -45,64 +49,25 @@ import {
     type WorkbenchOutput,
     type WorkbenchTaskGroup,
 } from "./workbench-batches";
-import { ChoiceChips, ComposerFooter, ComposerSection, CountStepper, PromptSection, ReferenceSection, SwitchRow, videoRatioOptions, type WorkbenchReference } from "./workbench-composer";
-import { findImageStudioTool, IMAGE_STUDIO_MODES, ImageStudioModeSection, type ImageStudioMode, type ImageStudioModeId } from "./image-studio";
+import { ChoiceChips, ComposerFooter, ComposerSection, CountStepper, PromptSection, ReferenceSection, SceneSection, SwitchRow, videoRatioOptions, type WorkbenchReference } from "./workbench-composer";
 import { WorkbenchGallery, type GalleryActions, type GalleryBatch, type GalleryFilter, type GalleryTile } from "./workbench-gallery";
-import { isModeratedFailure, missingWorkbenchInput, videoReferenceImageSizeIssue, workbenchPromptRequired, workbenchVideoOperation } from "./workbench-input";
-import { isModelIdLike, WORKBENCH_INSPIRATIONS, WORKBENCH_SPEC_TIPS, workbenchRatioUsage } from "./workbench-presets";
+import { missingWorkbenchInput, workbenchPromptRequired, workbenchVideoOperation } from "./workbench-input";
+import { isModelIdLike, WORKBENCH_INSPIRATIONS, WORKBENCH_SPEC_TIPS, workbenchQuickTools, workbenchRatioUsage } from "./workbench-presets";
 import { SceneLibraryModal } from "./workbench-scene-library";
-import { findVideoStudioTool, VIDEO_STUDIO_MODES, VideoStudioModeSection, type VideoStudioMode, type VideoStudioModeId } from "./video-studio";
 import { WorkbenchViewer } from "./workbench-viewer";
-import { StudioMaskEditor } from "./studio-mask-editor";
-import { createEcommerceProject, emptyEcommerceDraft, saveEcommerceProject } from "@/services/api/ecommerce";
+import type { WorkbenchVideoNodeDraft } from "./workbench-video-node";
 import "./workbench.css";
+import "./video-studio.css";
 
 export { filterWorkbenchTools } from "./workbench-presets";
 export { workbenchTaskSnapshot } from "./workbench-batches";
 export type { WorkbenchReference } from "./workbench-composer";
 
 const WorkbenchAssetPicker = lazy(() => import("./workbench-asset-picker").then((module) => ({ default: module.WorkbenchAssetPicker })));
-
 const BATCH_DOWNLOAD_INTERVAL_MS = 400;
 const DETAIL_CONCURRENCY = 3;
 
 type MediaKind = WorkbenchReference["kind"];
-
-/** 提交那一刻冻结的请求；“继续提交剩余”使用同一份参数，不受之后编辑影响。 */
-type BatchRequest = {
-    slotPrompts?: string[];
-    maskResourceId?: string;
-    interiorStage?: "clear" | "render";
-    parentTaskId?: string;
-    kind: WorkbenchKind;
-    route: "workbench" | "tasks";
-    prompt: string;
-    model: string;
-    logicalModelId?: string;
-    channelId?: string;
-    toolId?: string;
-    presetId?: string;
-    parameters: Record<string, unknown>;
-    references: WorkbenchReference[];
-    generationConfig: ReturnType<typeof useEffectiveConfig>;
-    videoOperation?: string;
-};
-
-type LocalBatch = {
-    id: string;
-    createdAt: string;
-    prompt: string;
-    toolName?: string;
-    modelLabel: string;
-    parameters: Record<string, unknown>;
-    ratio?: number;
-    plan: number[];
-    states: Array<"pending" | "submitting" | "created" | "failed">;
-    receipts: Record<number, GenerationTask>;
-    submitting: boolean;
-    error?: string;
-    request: BatchRequest;
-};
 
 function revokeReferencePreview(reference: WorkbenchReference) {
     if (reference.previewUrl.startsWith("blob:")) URL.revokeObjectURL(reference.previewUrl);
@@ -158,10 +123,47 @@ function mergeTaskUpdate(previous: GenerationTask | undefined, next: GenerationT
     return previous ? { ...previous, ...next, clientContext: next.clientContext || previous.clientContext } : next;
 }
 
-export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
+export type WorkbenchComposerParts = {
+    inputs: ReactNode;
+    settings: ReactNode;
+    footer: ReactNode;
+    modelLabel: string;
+    specLabel: string;
+    onPaste: (event: ClipboardEvent<HTMLElement>) => void;
+    onSubmit: () => void;
+};
+
+type CanvasVideoComposer = {
+    draft: WorkbenchVideoNodeDraft;
+    pending: boolean;
+    canvasReferences?: CanvasResourceReference[];
+    onDraftChange: (draft: WorkbenchVideoNodeDraft) => void;
+    onSubmit: (draft: WorkbenchVideoNodeDraft, create: (id: string) => Promise<GenerationTask>) => Promise<void>;
+};
+
+type WorkbenchPageProps = {
+    kind: WorkbenchKind;
+    renderComposer?: (parts: WorkbenchComposerParts) => ReactNode;
+    canvasVideo?: CanvasVideoComposer;
+    galleryPresentation?: "timeline";
+    modelPickerPresentation?: "inline";
+};
+
+export function WorkbenchPage(props: WorkbenchPageProps) {
+    const userId = useUserStore((state) => state.user?.id);
+    const scope = getActiveUserScope();
+    return <ScopedWorkbenchPage key={`${scope}:${userId || ""}:${props.kind}`} {...props} scope={scope} />;
+}
+
+function ScopedWorkbenchPage({ kind, renderComposer, canvasVideo, galleryPresentation, modelPickerPresentation, scope }: WorkbenchPageProps & { scope: string }) {
     const { message, modal } = App.useApp();
     const navigate = useNavigate();
-    const config = useEffectiveConfig();
+    const modelPickerDetails = useRef<HTMLDetailsElement>(null);
+    const effectiveConfig = useEffectiveConfig();
+    const [nodeModel, setNodeModel] = useState(canvasVideo?.draft.model || "");
+    const [nodeAudio, setNodeAudio] = useState(canvasVideo?.draft.audio ?? effectiveConfig.videoGenerateAudio === "true");
+    const [nodeWatermark, setNodeWatermark] = useState(canvasVideo?.draft.watermark ?? effectiveConfig.videoWatermark === "true");
+    const config = useMemo(() => (canvasVideo ? { ...effectiveConfig, videoGenerateAudio: String(nodeAudio), videoWatermark: String(nodeWatermark) } : effectiveConfig), [Boolean(canvasVideo), effectiveConfig, nodeAudio, nodeWatermark]);
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const features = useUserStore((state) => state.features);
@@ -174,19 +176,26 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     const [directoryError, setDirectoryError] = useState("");
     const [libraryOpen, setLibraryOpen] = useState(false);
     const [tool, setTool] = useState<WorkbenchTool | null>(null);
-    const [imageStudioMode, setImageStudioMode] = useState<ImageStudioModeId>("main");
-    const [skuText, setSkuText] = useState("");
-    const [skuMaster, setSkuMaster] = useState("");
-    const [oldRoom, setOldRoom] = useState(false);
-    const [parent, setParent] = useState<{ task: string; resource: string } | null>(null);
-    const [mask, setMask] = useState<{ source: string; id: string } | null>(null);
-    const [editingMask, setEditingMask] = useState(false);
-    const [videoStudioMode, setVideoStudioMode] = useState<VideoStudioModeId>("quick");
     const [preset, setPreset] = useState<WorkbenchPromptPreset | null>(null);
     const [presetPending, setPresetPending] = useState<WorkbenchPromptPreset | null>(null);
-    const [prompt, setPrompt] = useState("");
-    const [references, setReferencesState] = useState<WorkbenchReference[]>([]);
-    const referencesRef = useRef<WorkbenchReference[]>([]);
+    const [prompt, setPrompt] = useState(() => canvasVideo?.draft.prompt || searchParams.get("prompt") || "");
+    useEffect(() => {
+        const incoming = searchParams.get("prompt");
+        if (!incoming) return;
+        setPrompt(incoming);
+        const next = new URLSearchParams(searchParams);
+        next.delete("prompt");
+        setSearchParams(next, { replace: true });
+    }, [searchParams, setSearchParams]);
+    const [references, setReferencesState] = useState<WorkbenchReference[]>(() =>
+        (canvasVideo?.draft.references ?? []).map((reference) => ({
+            ...reference,
+            progress: 100,
+            uploading: false,
+            previewUrl: reference.kind === "image" ? resourceVariantUrl(reference.resourceId, "thumbnail") : resourceFileUrl(reference.resourceId),
+        })),
+    );
+    const referencesRef = useRef(references);
     const setReferences = useCallback((update: WorkbenchReference[] | ((current: WorkbenchReference[]) => WorkbenchReference[])) => {
         const next = typeof update === "function" ? update(referencesRef.current) : update;
         referencesRef.current = next;
@@ -201,22 +210,41 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     const rememberImageSettings = useCreationPreferencesStore((state) => state.rememberImageSettings);
     const rememberVideoSettings = useCreationPreferencesStore((state) => state.rememberVideoSettings);
     const [settingsReady, setSettingsReady] = useState(false);
-    const [ratio, setRatio] = useState(kind === "image" ? "1:1" : "16:9");
+    const [ratio, setRatio] = useState(canvasVideo?.draft.ratio || (kind === "image" ? "1:1" : "16:9"));
     const [quality, setQuality] = useState("auto");
     const [imageResolution, setImageResolution] = useState("auto");
     const [count, setCount] = useState(1);
-    const [seconds, setSeconds] = useState("6");
-    const [videoQuality, setVideoQuality] = useState("720");
+    const [seconds, setSeconds] = useState(canvasVideo?.draft.seconds || "6");
+    const [videoQuality, setVideoQuality] = useState(canvasVideo?.draft.resolution || "720");
 
-    const [tasks, setTasks] = useState<GenerationTask[]>([]);
-    const [tasksLoading, setTasksLoading] = useState(true);
+    const [tasks, setTasks] = useState<GenerationTask[]>(() => cachedWorkbenchTasks(scope, kind));
+    const [tasksLoading, setTasksLoading] = useState(() => !cachedWorkbenchTasks(scope, kind).length);
     const [localBatches, setLocalBatchesState] = useState<LocalBatch[]>([]);
     const localBatchesRef = useRef<LocalBatch[]>([]);
-    const setLocalBatches = useCallback((update: (current: LocalBatch[]) => LocalBatch[]) => {
-        localBatchesRef.current = update(localBatchesRef.current);
-        setLocalBatchesState(localBatchesRef.current);
-    }, []);
+    const setLocalBatches = useCallback(
+        (update: (current: LocalBatch[]) => LocalBatch[]) => {
+            const previous = localBatchesRef.current;
+            localBatchesRef.current = update(previous);
+            setLocalBatchesState(localBatchesRef.current);
+            for (const batch of localBatchesRef.current) if (previous.find((item) => item.id === batch.id) !== batch) void saveWorkbenchBatch(scope, batch).catch(() => undefined);
+            for (const batch of previous) if (!localBatchesRef.current.some((item) => item.id === batch.id)) void removeWorkbenchBatch(scope, batch.id).catch(() => undefined);
+        },
+        [scope],
+    );
     const updateLocalBatch = useCallback((id: string, update: (batch: LocalBatch) => LocalBatch) => setLocalBatches((current) => current.map((batch) => (batch.id === id ? update(batch) : batch))), [setLocalBatches]);
+    useEffect(() => {
+        if (canvasVideo) return;
+        let active = true;
+        void loadWorkbenchBatches(scope, kind)
+            .then((batches) => {
+                if (!active || getActiveUserScope() !== scope) return;
+                setLocalBatches((current) => [...current, ...batches.filter((batch) => !current.some((item) => item.id === batch.id))]);
+            })
+            .catch(() => message.warning("未能读取待提交记录，请检查网络后重新打开"));
+        return () => {
+            active = false;
+        };
+    }, [scope, kind, Boolean(canvasVideo), setLocalBatches, message]);
     const [details, setDetails] = useState<Record<string, GenerationTask>>({});
     const [detailErrors, setDetailErrors] = useState<ReadonlySet<string>>(() => new Set());
     const detailQueueRef = useRef<Array<{ id: string; version: string }>>([]);
@@ -226,6 +254,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     const [visibleBatchKeys, setVisibleBatchKeys] = useState<ReadonlySet<string>>(() => new Set());
     const [measuredRatios, setMeasuredRatios] = useState<Record<string, number>>({});
     const [busy, setBusy] = useState(false);
+    const canvasSubmitLock = useRef(false);
     const [busyTaskIds, setBusyTaskIds] = useState<ReadonlySet<string>>(() => new Set());
     const [viewer, setViewer] = useState<{ batchKey: string; outputKey: string } | null>(null);
     const [filter, setFilter] = useState<GalleryFilter>("all");
@@ -237,43 +266,39 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     const configuredModel = kind === "image" ? config.imageModel || config.model : config.videoModel || config.model;
     // 与创作页同一份可选目录。系统渠道模型通常没有 logicalModelId，不能据此滤成空列表。
     const models = useMemo(() => selectableModelsByCapability(config, capability), [capability, config]);
-    const selectedModel = models.includes(configuredModel) ? configuredModel : models[0] || "";
+    const preferredModel = nodeModel || configuredModel;
+    const selectedModel = canvasVideo?.pending && canvasVideo.draft.model ? canvasVideo.draft.model : models.includes(preferredModel) ? preferredModel : models[0] || "";
     const profile = useMemo(() => modelCapabilityConfigFor(config, selectedModel), [config, selectedModel]);
     const imageProfile = profile.image;
     const videoProfile = profile.video;
-    const maxOutputsPerTask = kind === "image" ? Math.max(1, imageProfile?.maxOutputs || 1) : 1;
-    const mode = kind === "image" ? IMAGE_STUDIO_MODES.find((item) => item.toolName === tool?.name)?.id : undefined;
-    const source = references.length === 1 ? references[0].resourceId : undefined;
-    const skuBatch = mode === "sku" && Boolean(source && source === skuMaster);
-    const specs = skuText
-        .split(/\r?\n/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-    const interior = mode === "interior" && oldRoom;
-    const confirmed = interior && parent && parent.resource === source ? parent : null;
-    const split = skuBatch ? "sku" : mode === "fission" ? "fission" : undefined;
-    const activeMask = mode === "edit" && source && source === mask?.source ? mask.id : undefined;
-    const batchLimit = workbenchBatchLimit(kind, split ? 1 : maxOutputsPerTask, activeTaskLimit);
-    const requestedCount = interior ? 1 : skuBatch ? Math.max(1, specs.length) : Math.min(batchLimit, Math.max(1, Math.floor(count) || 1));
-    const plan = useMemo(() => planWorkbenchBatch(kind, Math.min(requestedCount, batchLimit), maxOutputsPerTask, split), [kind, maxOutputsPerTask, requestedCount, batchLimit, split]);
+    // MeiYeAI: every image is its own task so partial upstream results settle per image.
+    const maxOutputsPerTask = 1;
+    const batchLimit = workbenchBatchLimit(kind, maxOutputsPerTask, activeTaskLimit);
+    const requestedCount = canvasVideo ? 1 : Math.min(batchLimit, Math.max(1, Math.floor(count) || 1));
+    const plan = useMemo(() => planWorkbenchBatch(kind, requestedCount, maxOutputsPerTask), [kind, maxOutputsPerTask, requestedCount]);
     const promptMaxChars = kind === "image" ? imageProfile?.references.promptMaxChars || 32000 : videoProfile?.references.promptMaxChars || 8000;
     const unslottedLimit = kind === "image" ? imageProfile?.references.maxImages || 0 : (videoProfile?.references.maxImages || 0) + (videoProfile?.references.maxVideos || 0) + (videoProfile?.references.maxAudios || 0);
+    const quickTools = useMemo(() => workbenchQuickTools(tools), [tools]);
     const promptRequired = workbenchPromptRequired(tool);
     const missingInput = missingWorkbenchInput(tool, references);
     const kindLabel = kind === "image" ? "图片" : "视频";
 
     const promptReferences = useMemo<CanvasResourceReference[]>(
         () =>
-            references.map((reference) => ({
-                id: reference.id,
-                nodeId: reference.id,
-                kind: reference.kind,
-                label: reference.name,
-                title: reference.name,
-                previewUrl: reference.previewUrl,
-                ...(reference.resourceId ? { storageKey: resourceStorageKey(reference.resourceId) } : {}),
-                active: true,
-            })),
+            references.map((reference) => {
+                const nodeId = reference.id.startsWith("canvas-ref:") ? reference.id.slice("canvas-ref:".length) : undefined;
+                return {
+                    id: reference.id,
+                    nodeId: nodeId || reference.id,
+                    kind: reference.kind,
+                    label: reference.name,
+                    title: reference.name,
+                    previewUrl: reference.previewUrl,
+                    ...(reference.resourceId ? { storageKey: resourceStorageKey(reference.resourceId) } : {}),
+                    ...(nodeId ? { mentionToken: canvasNodeMentionToken(nodeId) } : {}),
+                    active: true,
+                };
+            }),
         [references],
     );
     const composerConfig = useMemo(
@@ -303,13 +328,15 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         [kind],
     );
     useEffect(() => {
+        if (canvasVideo) return;
         const controller = new AbortController();
         loadDirectory(controller.signal);
         return () => controller.abort();
-    }, [loadDirectory]);
+    }, [Boolean(canvasVideo), loadDirectory]);
 
     // ---------- 设置恢复：保留兼容值，按所选模型自动适配 ----------
     useEffect(() => {
+        if (canvasVideo) return;
         if (!preferencesHydrated || settingsReady || !imageProfile || !videoProfile) return;
         const saved = useCreationPreferencesStore.getState().preferences;
         if (kind === "image") {
@@ -343,7 +370,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             setVideoQuality(normalized.resolution.replace(/p$/i, ""));
         }
         setSettingsReady(true);
-    }, [imageProfile, kind, preferencesHydrated, settingsReady, videoProfile]);
+    }, [Boolean(canvasVideo), imageProfile, kind, preferencesHydrated, settingsReady, videoProfile]);
 
     useEffect(() => {
         if (!settingsReady || kind !== "image" || !imageProfile) return;
@@ -365,6 +392,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     }, [imageProfile, kind, selectedModel, settingsReady]);
 
     useEffect(() => {
+        if (canvasVideo) return;
         if (!settingsReady || kind !== "video" || !videoProfile) return;
         const saved = useCreationPreferencesStore.getState().preferences.video;
         const normalized = normalizeVideoValue(
@@ -379,7 +407,33 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         setSeconds(normalized.seconds);
         setRatio(normalized.ratio);
         setVideoQuality(normalized.resolution.replace(/p$/i, ""));
-    }, [kind, selectedModel, settingsReady, videoProfile]);
+    }, [Boolean(canvasVideo), kind, selectedModel, settingsReady, videoProfile]);
+
+    useEffect(() => {
+        if (!canvasVideo || canvasVideo.pending || !videoProfile) return;
+        const normalized = normalizeVideoValue(videoProfile, { seconds, ratio, resolution: videoQuality }, resolveModelRequestConfig(config, selectedModel).interfaceType);
+        setSeconds(normalized.seconds);
+        setRatio(normalized.ratio);
+        setVideoQuality(normalized.resolution.replace(/p$/i, ""));
+    }, [Boolean(canvasVideo), canvasVideo?.pending, config, selectedModel, videoProfile, seconds, ratio, videoQuality]);
+
+    const nodeDraft = useMemo<WorkbenchVideoNodeDraft>(
+        () => ({
+            model: selectedModel,
+            prompt,
+            seconds,
+            ratio,
+            resolution: videoQuality,
+            audio: nodeAudio,
+            watermark: nodeWatermark,
+            references: references.flatMap(({ id, name, kind, role, resourceId }) => (resourceId ? [{ id, name, kind, role, resourceId }] : [])),
+        }),
+        [selectedModel, prompt, seconds, ratio, videoQuality, nodeAudio, nodeWatermark, references],
+    );
+    const onNodeDraftChange = canvasVideo?.onDraftChange;
+    useEffect(() => {
+        if (!canvasVideo?.pending && !busy) onNodeDraftChange?.(nodeDraft);
+    }, [busy, canvasVideo?.pending, nodeDraft, onNodeDraftChange]);
 
     // ---------- 报价：按拆分后的每个任务分别报价再求和 ----------
     const quoteRequirementsFor = useCallback(
@@ -416,6 +470,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                 channelMode: priceChannel.scope === "system" ? "remote" : "local",
                 modelCosts: priceChannel.modelCosts,
                 model: modelOptionName(selectedModel),
+                modelValue: selectedModel,
                 count: kind === "image" ? outputs : 1,
                 seconds: kind === "video" ? Number(seconds) || 1 : 1,
                 capability,
@@ -446,12 +501,25 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     }, [capability, composerConfig, config, creditsEnabled, kind, plan, quoteRequirementsFor, seconds, selectedModel, estimateKey]);
 
     // ---------- 任务列表轮询 ----------
+    useEffect(() => {
+        let cancelled = false;
+        void loadWorkbenchTaskHistory(scope, kind).then((cached) => {
+            if (cancelled || getActiveUserScope() !== scope || !cached.length) return;
+            setTasks((current) => (current.length ? current : cached));
+            setTasksLoading(false);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [kind, scope]);
     const loadFailedRef = useRef(false);
     const loadTasks = useCallback(async () => {
         try {
-            const result = await listWorkbenchTasks(kind, 100);
+            const [recent, active] = await Promise.all([listWorkbenchTasks(kind, 100), listWorkbenchTasks(kind, 100, true)]);
+            const result = [...new Map([...recent, ...active].map((task) => [task.id, task])).values()];
+            if (getActiveUserScope() !== scope) return null;
             loadFailedRef.current = false;
-            setTasks(result);
+            setTasks(rememberWorkbenchTasks(scope, kind, result));
             return result;
         } catch (error) {
             if (!loadFailedRef.current) message.error(errorMessage(error, "作品列表加载失败"));
@@ -460,13 +528,14 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         } finally {
             setTasksLoading(false);
         }
-    }, [kind, message]);
+    }, [kind, message, scope]);
     const taskIds = useMemo(() => new Set(tasks.map((task) => task.id)), [tasks]);
     const hasActiveWork = tasks.some(isActiveWorkbenchTask) || localBatches.some((batch) => batch.submitting || Object.values(batch.receipts).some((receipt) => !taskIds.has(receipt.id) && isActiveWorkbenchTask(receipt)));
     const hasActiveWorkRef = useRef(hasActiveWork);
     hasActiveWorkRef.current = hasActiveWork;
     const pollKickRef = useRef<() => void>(() => undefined);
     useEffect(() => {
+        if (canvasVideo) return;
         let stopped = false;
         let timer = 0;
         const schedule = (delay: number) => {
@@ -490,7 +559,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             window.clearTimeout(timer);
             document.removeEventListener("visibilitychange", onVisible);
         };
-    }, [loadTasks]);
+    }, [Boolean(canvasVideo), loadTasks]);
     useEffect(() => {
         if (hasActiveWork) pollKickRef.current();
     }, [hasActiveWork]);
@@ -604,7 +673,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                         outputs.push(output);
                     }
                     counts.done += taskOutputs.length;
-                    const detailLoaded = Boolean(detail?.resultJson);
+                    const detailLoaded = Boolean(detail?.resultJson || task.resultJson);
                     const missing = detailLoaded || detailErrors.has(task.id) ? 0 : Math.max(0, expected - taskOutputs.length);
                     for (let slot = 0; slot < missing; slot += 1) tiles.push({ type: "loading", key: `${task.id}:loading:${slot}`, task });
                     if (detailLoaded && !taskOutputs.length) tiles.push({ type: "failed", key: `${task.id}:missing`, task: { ...task, status: "failed", error: "作品已生成，但暂时无法载入预览" } });
@@ -729,11 +798,6 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     };
 
     const chooseTool = (next: WorkbenchTool | null) => {
-        setSkuMaster("");
-        setParent(null);
-        setMask(null);
-        setEditingMask(false);
-        setOldRoom(false);
         reassignReferences(next);
         setUploadSlotKey(undefined);
         setTool(next);
@@ -746,51 +810,6 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         switchToolPrompt(next);
         setMobileTab("compose");
     };
-
-    const chooseVideoStudioMode = (mode: VideoStudioMode) => {
-        setVideoStudioMode(mode.id);
-        setMobileTab("compose");
-        if (!mode.toolName) {
-            setUploadSlotKey(undefined);
-            setTool(null);
-            setLibraryOpen(true);
-            const params = new URLSearchParams(searchParams);
-            params.delete("tool");
-            params.delete("preset");
-            setSearchParams(params, { replace: true });
-            switchToolPrompt(null);
-            return;
-        }
-        const next = findVideoStudioTool(mode, tools);
-        if (!next) {
-            message.info("该创作方式的模板还在加载，请稍后再选");
-            return;
-        }
-        chooseTool(next);
-    };
-
-    const chooseImageStudioMode = (mode: ImageStudioMode) => {
-        setImageStudioMode(mode.id);
-        setMobileTab("compose");
-        const next = findImageStudioTool(mode, tools);
-        if (!next) {
-            message.info("该创作方式的模板还在加载，请稍后再选");
-            return;
-        }
-        chooseTool(next);
-    };
-
-    useEffect(() => {
-        if (!tool) return;
-        const matched = IMAGE_STUDIO_MODES.find((mode) => mode.toolName === tool.name);
-        if (matched) setImageStudioMode(matched.id);
-    }, [tool]);
-
-    useEffect(() => {
-        if (!tool) return;
-        const matched = VIDEO_STUDIO_MODES.find((mode) => mode.toolName === tool.name);
-        if (matched) setVideoStudioMode(matched.id);
-    }, [tool]);
 
     useEffect(() => {
         const toolId = searchParams.get("tool");
@@ -831,7 +850,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         return slots.find(fits) || null;
     };
 
-    const appendReferences = (items: Array<{ kind: MediaKind; name: string; previewUrl: string; resourceId?: string; file?: File }>, preferredSlotKey?: string) => {
+    const appendReferences = (items: Array<{ kind: MediaKind; name: string; previewUrl: string; resourceId?: string; file?: File; nodeId?: string }>, preferredSlotKey?: string) => {
         const slots = tool?.inputContract?.slots || [];
         const accepted: Array<{ reference: WorkbenchReference; file?: File }> = [];
         const rejected = new Set<string>();
@@ -865,7 +884,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             accepted.push({
                 file: item.file,
                 reference: {
-                    id: createClientUUID(),
+                    id: item.nodeId ? `canvas-ref:${item.nodeId}` : createClientUUID(),
                     name: item.name,
                     kind: item.kind,
                     previewUrl: item.previewUrl,
@@ -898,14 +917,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             accepted.map(async ({ reference, file }) => {
                 if (!file) return;
                 try {
-                    // 尺寸随上传一起保存，服务端据此在提交视频任务前拦截过小的参考图。
-                    const size = reference.kind === "image" ? await readUploadImageSize(file).catch(() => undefined) : undefined;
-                    const sizeIssue = kind === "video" ? videoReferenceImageSizeIssue(size) : "";
-                    if (sizeIssue) {
-                        setReferences((current) => current.map((item) => (item.id === reference.id ? { ...item, uploading: false, error: sizeIssue } : item)));
-                        return;
-                    }
-                    const resource = await uploadResourceFile(file, reference.kind, { fileName: file.name, ...size }, (uploaded, total) => {
+                    const resource = await uploadResourceFile(file, reference.kind, { fileName: file.name }, (uploaded, total) => {
                         setReferences((current) => current.map((item) => (item.id === reference.id ? { ...item, progress: total ? (uploaded / total) * 100 : 0 } : item)));
                     });
                     setReferences((current) => current.map((item) => (item.id === reference.id ? { ...item, resourceId: resource.id, uploading: false, progress: 100 } : item)));
@@ -922,6 +934,27 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         const available = resolved.filter((item) => item.previewUrl);
         if (available.length < resolved.length) message.warning(`${resolved.length - available.length} 个素材已不存在或暂时无法读取，未添加`);
         return appendReferences(available, preferredSlotKey);
+    };
+
+    const canvasPromptReferences = canvasVideo?.canvasReferences ?? [];
+    const canvasMentionChoices = canvasPromptReferences.filter((reference) => {
+        if (reference.kind === "text") return Boolean(reference.text?.trim());
+        if (reference.kind !== "image" && reference.kind !== "video" && reference.kind !== "audio") return false;
+        const resourceId = resourceIdFromStorageKey(reference.storageKey);
+        return Boolean(resourceId) && !references.some((item) => item.resourceId === resourceId) && references.filter((item) => item.kind === reference.kind).length < referenceLimitFor(reference.kind);
+    });
+    const selectCanvasPromptReference = (reference: CanvasResourceReference) => {
+        if (promptReferences.some((item) => item.id === reference.id)) return reference;
+        if (reference.kind === "text" && reference.text?.trim()) {
+            return { ...reference, active: true, mentionToken: canvasNodeMentionToken(reference.nodeId) };
+        }
+        const resourceId = resourceIdFromStorageKey(reference.storageKey);
+        if (!resourceId || (reference.kind !== "image" && reference.kind !== "video" && reference.kind !== "audio")) return;
+        const existing = referencesRef.current.find((item) => item.resourceId === resourceId);
+        if (existing) return promptReferences.find((item) => item.id === existing.id);
+        const name = reference.title || reference.label;
+        const [added] = appendReferences([{ resourceId, kind: reference.kind, name, nodeId: reference.nodeId, previewUrl: reference.previewUrl || resourceFileUrl(resourceId) }]);
+        if (added) return { ...reference, id: added.reference.id, label: name, active: true };
     };
 
     const removeReference = (reference: WorkbenchReference) => {
@@ -948,6 +981,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     // “做成视频”从图片页带着资源 ID 过来：放进首帧位置，然后清掉地址参数。
     const handoffRef = useRef(false);
     useEffect(() => {
+        if (canvasVideo) return;
         const resourceId = searchParams.get("ref")?.trim() || "";
         if (!resourceId || kind !== "video" || directoryLoading || handoffRef.current) return;
         if (searchParams.get("tool") && !tool) return;
@@ -960,7 +994,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             if (accepted.length) message.success("已放入商品首帧，描述镜头后即可生成视频");
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [directoryLoading, kind, searchParams, tool]);
+    }, [Boolean(canvasVideo), directoryLoading, kind, searchParams, tool]);
 
     // ---------- 参数 ----------
     const updateImageSettings = (size: string, nextQuality?: string, nextResolution?: string) => {
@@ -1007,16 +1041,15 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     const settingsError = mediaSettingIssues(composerConfig, kind, selectedModel)
         .map((item) => item.message)
         .join("；");
-    const stageError =
-        skuBatch && (!specs.length || specs.length > batchLimit)
-            ? `每行一个 SKU，本批可提交 1 至 ${batchLimit} 行`
-            : interior && !source
-              ? "请选择一张空间照片"
-              : activeMask && !imageProfile?.references.maskSupported
-                ? "请选择支持蒙版编辑的模型"
-                : undefined;
+    const referenceError = (["image", "video", "audio"] as const)
+        .flatMap((mediaKind) => {
+            const limit = referenceLimitFor(mediaKind);
+            const count = references.filter((reference) => reference.kind === mediaKind).length;
+            return count > limit ? [limit ? `当前模型最多支持 ${limit} 个参考${mediaLabel(mediaKind)}，请移除多余素材或更换模型` : `当前模型不支持参考${mediaLabel(mediaKind)}，请移除素材或更换模型`] : [];
+        })
+        .join("；");
     const disabledReason =
-        stageError ||
+        referenceError ||
         (settingsError
             ? settingsError
             : !selectedModel
@@ -1027,20 +1060,19 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                   ? "素材上传中，请稍候"
                   : references.some((reference) => reference.error)
                     ? "请移除上传失败的素材"
-                    : promptRequired && !prompt.trim() && !skuBatch && !(interior && !confirmed)
+                    : promptRequired && !prompt.trim()
                       ? "请填写画面描述"
                       : undefined);
 
     const buildBatchRequest = (): BatchRequest | string => {
-        if (stageError || settingsError) return stageError || settingsError;
-        const description = normalizeCanvasNodeMentionTokens(prompt.trim(), promptReferences);
-        const submittedPrompt = skuBatch
-            ? "按已确认母版替换 SKU 规格文字"
-            : interior && !confirmed
-              ? "清空房间的家具与杂物，保留空间结构、门窗、镜头角度和光线。只生成空房照片。"
-              : confirmed
-                ? `使用已确认的清空图，保持镜头与建筑结构，生成装修效果图。${description}`
-                : description;
+        if (referenceError) return referenceError;
+        if (settingsError) return settingsError;
+        const expandedPrompt = canvasPromptReferences.reduce((value, reference) => {
+            if (reference.kind !== "text" || !reference.text) return value;
+            return value.replaceAll(canvasNodeMentionToken(reference.nodeId), () => reference.text!);
+        }, prompt.trim());
+        const submittedPrompt = (canvasVideo?.pending && canvasVideo.draft.submittedPrompt) || normalizeCanvasNodeMentionTokens(expandedPrompt, promptReferences);
+        if (canvasVideo && /@\[node:[^\]]+\]/u.test(submittedPrompt)) return "引用的画布内容已移除，请重新选择";
         if (promptRequired && !submittedPrompt) return "请填写画面描述";
         const missing = missingWorkbenchInput(tool, references);
         if (missing) return `请上传“${missing.name || "必填素材"}”`;
@@ -1079,13 +1111,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             ...(videoRequest ? { videoModel: selectedModel, size: videoRequest.ratio, videoSeconds: videoRequest.seconds, vquality: videoRequest.resolution.replace(/p$/i, "") } : {}),
         };
         const readyReferences = references.filter((reference) => reference.resourceId);
-        if (interior && !(logicalModelId || channel?.scope === "system")) return "分阶段装修请选择平台图片模型";
-        const slotPrompts = skuBatch ? specs.map((spec) => `以已确认母版为准，仅将规格栏文字替换为 ${JSON.stringify(spec)}。保留商品、背景、构图、卖点和其他文字，不增加元素。`) : undefined;
-        if (slotPrompts?.some((item) => item.length > promptMaxChars)) return "规格文字过长，请缩短后重试";
         return {
-            slotPrompts,
-            maskResourceId: activeMask,
-            ...(interior ? { interiorStage: confirmed ? "render" : "clear", parentTaskId: confirmed?.task } : {}),
             kind,
             route: logicalModelId || channel?.scope === "system" ? "workbench" : "tasks",
             prompt: submittedPrompt,
@@ -1100,18 +1126,15 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         };
     };
 
-    const createBatchTask = async (request: BatchRequest, batchPlan: number[], index: number, batchId: string) => {
-        if (request.slotPrompts) request = { ...request, prompt: request.slotPrompts[index] };
+    const createBatchTask = async (request: BatchRequest, batchPlan: number[], index: number, batchId: string, clientSubmissionId = `${batchId}:${index}`) => {
         const batch = { id: batchId, index, count: batchPlan.length };
         const outputs = batchPlan[index] || 1;
         const parameters = request.kind === "image" ? { ...request.parameters, count: outputs } : request.parameters;
         const referenceSnapshot = request.references.map((reference) => ({ resourceId: reference.resourceId!, kind: reference.kind, role: reference.role, ...(reference.slotKey ? { slotKey: reference.slotKey } : {}) }));
         if (request.route === "workbench") {
             const created = await createWorkbenchTask({
-                maskResourceId: request.maskResourceId,
-                interiorStage: request.interiorStage,
-                parentTaskId: request.parentTaskId,
                 kind: request.kind,
+                ...(clientSubmissionId ? { clientSubmissionId } : {}),
                 ...(request.toolId ? { toolId: request.toolId } : {}),
                 ...(request.presetId ? { presetId: request.presetId } : {}),
                 prompt: request.prompt,
@@ -1132,10 +1155,9 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             ...(reference.slotKey ? { slotKey: reference.slotKey } : {}),
         });
         const taskInput = await prepareBackendGenerationTask({
-            ...(request.maskResourceId ? { mask: { id: request.maskResourceId, storageKey: resourceStorageKey(request.maskResourceId), name: "mask.png", type: "image/png", dataUrl: "" } } : {}),
             mode: request.kind,
             prompt: request.prompt,
-            config: request.kind === "image" ? { ...request.generationConfig, count: String(outputs) } : request.generationConfig,
+            config: { ...config, ...workbenchGenerationOptions(request.generationConfig), ...(request.kind === "image" ? { count: String(outputs) } : {}) },
             referenceImages: request.references.filter((reference) => reference.kind === "image").map((reference) => ({ ...mediaReference(reference, "image/*"), dataUrl: "" })),
             referenceVideos: request.references.filter((reference) => reference.kind === "video").map((reference) => ({ ...mediaReference(reference, "video/*"), url: "" })),
             referenceAudios: request.references.filter((reference) => reference.kind === "audio").map((reference) => ({ ...mediaReference(reference, "audio/*"), url: "" })),
@@ -1151,7 +1173,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                 workbench: { kind: request.kind, ...(request.toolId ? { toolId: request.toolId } : {}), ...(request.presetId ? { presetId: request.presetId } : {}), parameters, references: referenceSnapshot, batch },
             },
         });
-        const created = await createGenerationTask({ ...taskInput, ...(request.videoOperation ? { operation: request.videoOperation } : {}) });
+        const created = await createGenerationTask({ ...taskInput, ...(clientSubmissionId ? { clientSubmissionId } : {}), ...(request.videoOperation ? { operation: request.videoOperation } : {}) });
         return receiptTask(created, request, batch);
     };
 
@@ -1167,9 +1189,15 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                 if (!local) return;
                 updateLocalBatch(batchId, (batch) => ({ ...batch, states: batch.states.map((state, itemIndex) => (itemIndex === index ? "submitting" : state)) }));
                 try {
+                    await saveWorkbenchBatch(scope, local);
+                    if (getActiveUserScope() !== scope) throw new Error("账号已切换，原批次已保留");
                     const task = await createBatchTask(local.request, local.plan, index, batchId);
                     created += 1;
                     updateLocalBatch(batchId, (batch) => ({ ...batch, states: batch.states.map((state, itemIndex) => (itemIndex === index ? "created" : state)), receipts: { ...batch.receipts, [index]: task } }));
+                    await saveWorkbenchBatch(
+                        scope,
+                        localBatchesRef.current.find((batch) => batch.id === batchId)!,
+                    );
                 } catch (error) {
                     // 一个任务失败（并发上限、积分不足、参数被拒）时后面的大概率同样失败：停下来，交给用户决定是否继续提交。
                     failure = errorMessage(error, "任务提交失败");
@@ -1190,13 +1218,27 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     };
 
     const submit = async () => {
-        if (busy) return;
+        if (busy || canvasSubmitLock.current) return;
         const request = buildBatchRequest();
         if (typeof request === "string") {
             message.warning(request);
             return;
         }
-        const batchPlan = plan;
+        if (canvasVideo) {
+            canvasSubmitLock.current = true;
+            setBusy(true);
+            try {
+                const snapshot = canvasVideo.pending ? canvasVideo.draft : { ...nodeDraft, submittedPrompt: request.prompt };
+                await canvasVideo.onSubmit(snapshot, (id) => createBatchTask(request, [1], 0, id, id));
+            } catch (error) {
+                message.error(errorMessage(error, "视频任务提交失败"));
+            } finally {
+                canvasSubmitLock.current = false;
+                setBusy(false);
+            }
+            return;
+        }
+        const batchPlan = planWorkbenchBatch(kind, requestedCount, maxOutputsPerTask);
         const parameters = kind === "image" ? { ...request.parameters, count: requestedCount } : request.parameters;
         const local: LocalBatch = {
             id: createClientUUID(),
@@ -1256,11 +1298,6 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     const retryTask = async (task: GenerationTask, notify = true) => {
         markTaskBusy(task.id, true);
         try {
-            if (kind === "image" && creditsEnabled) {
-                const quote = await quoteGenerationTaskRetry(task.id);
-                const approved = await modal.confirm({ title: "重新生成这个任务？", content: `预计预占 ${quote.amountMicrocredits / 1_000_000} 积分，其他作品不变。`, okText: "重新生成", cancelText: "取消" });
-                if (!approved) return false;
-            }
             applyTaskUpdate(await retryGenerationTask(task.id));
             if (notify) message.success("已重新提交");
             pollKickRef.current();
@@ -1340,7 +1377,6 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             })),
         );
         setReferences(restoredReferences);
-        setMask(snapshot.maskResourceId && restoredReferences[0]?.resourceId ? { source: restoredReferences[0].resourceId, id: snapshot.maskResourceId } : null);
         const params = new URLSearchParams(searchParams);
         if (restoredTool) params.set("tool", restoredTool.id);
         else params.delete("tool");
@@ -1378,32 +1414,6 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
 
     const useAsReference = async (output: WorkbenchOutput) => {
         if (!output.resourceId) return;
-        if (interior || mode === "sku") {
-            const resource = output.resourceId;
-            try {
-                if (interior && workbenchTaskSnapshot(await queryGenerationTask(output.taskId))?.interiorStage !== "clear") {
-                    message.warning("请选择旧房清空阶段的结果");
-                    return;
-                }
-                const previewUrl = await resolveWorkbenchResourceURL(resource, "thumbnail");
-                if (!previewUrl) throw new Error("图片暂不可用");
-                modal.confirm({
-                    title: interior ? "确认这张清空图并进入装修？" : "用这张图片作为 SKU 母版？",
-                    content: <img alt="待确认图片" style={{ maxWidth: "100%", maxHeight: 260 }} src={previewUrl} />,
-                    onOk: () => {
-                        clearReferences();
-                        appendReferences([{ resourceId: resource, name: interior ? "已确认清空图" : "已确认母版", kind: "image", previewUrl }]);
-                        if (interior) setParent({ task: output.taskId, resource });
-                        else setSkuMaster(resource);
-                        setViewer(null);
-                        setMobileTab("compose");
-                    },
-                });
-            } catch (e) {
-                message.error(errorMessage(e, "无法确认作品"));
-            }
-            return;
-        }
         const accepted = await addResourceReferences([{ resourceId: output.resourceId, kind: "image", name: "生成结果" }]);
         if (accepted.length) {
             message.success("已加入商品素材，可继续调整描述再生成");
@@ -1437,8 +1447,8 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         makeVideo: kind === "image" && features.videoWorkbenchEnabled ? makeVideo : undefined,
         cancelTask: (task) => void cancelTask(task),
         retryTask: (task) => void retryTask(task),
-        reuse: (batch) => void restoreBatch(batch),
-        copyPrompt: (batch) => void copyText(batch.prompt),
+        reuse: (batch, sourceTask) => void restoreBatch(batch, sourceTask),
+        copyPrompt: (batch, prompt) => void copyText(prompt ?? batch.prompt),
         downloadAll: (batch) =>
             void downloadOutputs(
                 batch.outputs.map((output, index) => ({ output, ordinal: index + 1 })),
@@ -1460,7 +1470,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             });
         },
         retryFailed: async (batch) => {
-            const failed = batch.tasks.filter((task) => (task.status === "failed" || task.status === "cancelled") && !isModeratedFailure(task));
+            const failed = batch.tasks.filter((task) => task.status === "failed" || task.status === "cancelled");
             let retried = 0;
             for (const task of failed) {
                 if (!(await retryTask(task, false))) break;
@@ -1539,6 +1549,42 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         : [];
     const bothKinds = features.imageWorkbenchEnabled && features.videoWorkbenchEnabled;
     const galleryCount = galleryBatches.reduce((sum, batch) => sum + batch.outputs.length, 0);
+    const composerHead = (
+        <header className="wb-composer-head">
+            {kind === "video" && !renderComposer && !canvasVideo && !bothKinds ? (
+                <div className="vs-heading">
+                    <span className="vs-heading-icon" aria-hidden>
+                        <Clapperboard />
+                    </span>
+                    <div className="vs-heading-copy">
+                        <h1>视频创作</h1>
+                        <p>添加素材，描述你想要的镜头</p>
+                    </div>
+                </div>
+            ) : (
+                <h1 className="sr-only">{kindLabel}生成</h1>
+            )}
+            {bothKinds ? (
+                <nav className="wb-kind-switch" aria-label="切换生成类型">
+                    <button type="button" aria-pressed={kind === "image"} className={kind === "image" ? "is-active" : ""} onClick={() => kind !== "image" && navigate("/toolbox/image", { replace: true })}>
+                        <ImageIcon />
+                        商品图片
+                    </button>
+                    <button type="button" aria-pressed={kind === "video"} className={kind === "video" ? "is-active" : ""} onClick={() => kind !== "video" && navigate("/toolbox/video", { replace: true })}>
+                        <Clapperboard />
+                        商品视频
+                    </button>
+                </nav>
+            ) : kind !== "video" || renderComposer || canvasVideo ? (
+                <strong className="wb-composer-title">{kind === "image" ? "商品图片" : "商品视频"}</strong>
+            ) : null}
+            <Tooltip title="清空场景、素材、描述和参数（作品不受影响）">
+                <button type="button" className="wb-icon-button" data-icon-only aria-label="重置创作面板" onClick={resetComposer}>
+                    <RotateCcw />
+                </button>
+            </Tooltip>
+        </header>
+    );
 
     const specControls =
         kind === "image" && imageProfile ? (
@@ -1565,7 +1611,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                         options={durationOptions}
                         onChange={(value) => {
                             setSeconds(value);
-                            rememberVideoSettings({ seconds: value });
+                            if (!canvasVideo) rememberVideoSettings({ seconds: value });
                         }}
                     />
                 ) : null}
@@ -1577,7 +1623,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                         columns={videoProfile.ratios.length <= 4 ? videoProfile.ratios.length : 3}
                         onChange={(value) => {
                             setRatio(value);
-                            rememberVideoSettings({ ratio: value });
+                            if (!canvasVideo) rememberVideoSettings({ ratio: value });
                         }}
                     />
                 ) : null}
@@ -1588,270 +1634,258 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                         options={videoProfile.resolutions.map((value) => ({ value: value.replace(/p$/i, ""), label: value }))}
                         onChange={(value) => {
                             setVideoQuality(value);
-                            rememberVideoSettings({ videoQuality: value });
+                            if (!canvasVideo) rememberVideoSettings({ videoQuality: value });
                         }}
                     />
                 ) : null}
                 <SwitchRow
                     items={[
                         ...(videoProfile.generateAudio.supported
-                            ? [{ key: "audio", label: "生成音频", detail: "同步生成环境音或配乐", checked: config.videoGenerateAudio === "true", onChange: (value: boolean) => updateConfig("videoGenerateAudio", String(value)) }]
+                            ? [
+                                  {
+                                      key: "audio",
+                                      label: "生成音频",
+                                      detail: "同步生成环境音或配乐",
+                                      checked: config.videoGenerateAudio === "true",
+                                      onChange: (value: boolean) => (canvasVideo ? setNodeAudio(value) : updateConfig("videoGenerateAudio", String(value))),
+                                  },
+                              ]
                             : []),
                         ...(videoProfile.watermark.supported
-                            ? [{ key: "watermark", label: "添加水印", detail: "投放素材建议关闭", checked: config.videoWatermark === "true", onChange: (value: boolean) => updateConfig("videoWatermark", String(value)) }]
+                            ? [
+                                  {
+                                      key: "watermark",
+                                      label: "添加水印",
+                                      detail: "投放素材建议关闭",
+                                      checked: config.videoWatermark === "true",
+                                      onChange: (value: boolean) => (canvasVideo ? setNodeWatermark(value) : updateConfig("videoWatermark", String(value))),
+                                  },
+                              ]
                             : []),
                     ]}
                 />
             </>
         ) : null;
 
-    return (
-        <WorkspacePage fluid scroll={false} className="wb-page">
-            <div className="wb-shell" data-kind={kind} data-mobile-tab={mobileTab}>
-                <div className="wb-mobile-tabs">
-                    <SegmentedControl<"compose" | "gallery">
-                        block
-                        ariaLabel="切换创作面板与作品"
-                        value={mobileTab}
-                        onChange={setMobileTab}
-                        options={[
-                            { value: "compose", label: "创作" },
-                            { value: "gallery", label: galleryCount ? `作品 ${galleryCount}` : "作品" },
-                        ]}
+    const inputs = (
+        <>
+            <ReferenceSection
+                compact={galleryPresentation === "timeline"}
+                kind={kind}
+                tool={tool}
+                references={references}
+                unslottedLimit={unslottedLimit}
+                onPick={(slotKey) => {
+                    setUploadSlotKey(slotKey);
+                    window.setTimeout(() => fileRef.current?.click(), 0);
+                }}
+                onDropFiles={(files, slotKey) => void addFiles(files, slotKey)}
+                onOpenLibrary={(slotKey) => setAssetPicker({ slotKey })}
+                onRemove={removeReference}
+                onRoleChange={(reference, role) => setReferences((current) => withUniqueFrameRole(current, reference.id, role))}
+                onClear={clearReferences}
+            />
+            <PromptSection
+                kind={kind}
+                tool={tool}
+                preset={preset}
+                prompt={prompt}
+                maxChars={promptMaxChars}
+                inspirations={renderComposer ? [] : WORKBENCH_INSPIRATIONS[kind]}
+                onChoosePreset={choosePreset}
+                onTogglePhrase={(phrase) => setPrompt((current) => togglePromptPhrase(current, phrase))}
+                onClear={() => {
+                    setPrompt("");
+                    setPreset(null);
+                }}
+                editor={
+                    <CanvasResourceMentionTextarea
+                        aria-label="画面描述，可输入 @ 引用素材"
+                        className="wb-prompt-input"
+                        containerClassName="wb-prompt-editor"
+                        value={prompt}
+                        references={
+                            canvasVideo
+                                ? [
+                                      ...promptReferences,
+                                      ...canvasMentionChoices.map((reference) => {
+                                          if (reference.kind !== "text") return reference;
+                                          const mentionToken = canvasNodeMentionToken(reference.nodeId);
+                                          return { ...reference, mentionToken, active: prompt.includes(mentionToken) };
+                                      }),
+                                  ]
+                                : promptReferences
+                        }
+                        onSelectReference={canvasVideo ? selectCanvasPromptReference : undefined}
+                        showUnconnectedReferences={Boolean(canvasVideo)}
+                        mentionMenuLabels={canvasVideo ? { connected: "已添加素材", unconnected: "画布素材", search: "搜索画布素材" } : undefined}
+                        onChange={setPrompt}
+                        onSubmit={() => void submit()}
+                        sendOnEnter={false}
+                        style={{ color: "var(--wb-ink)" }}
+                        placeholder={
+                            kind === "image"
+                                ? "例如：白色陶瓷马克杯放在浅色原木桌面上，清晨自然窗光，背景简洁，商品居中，保留杯身印花与把手细节"
+                                : galleryPresentation === "timeline"
+                                  ? "描述视频画面，输入 @ 引用素材。例如：保留 @图片1 的商品外观，参考 @视频1 的运镜。"
+                                  : "例如：镜头从商品正面缓慢推近，柔和光线从左向右扫过瓶身，结尾停在完整包装上 1 秒"
+                        }
+                        maxLength={promptMaxChars}
                     />
-                </div>
-                <aside className="wb-composer" aria-label={`${kindLabel}创作面板`} onPasteCapture={handlePaste}>
-                    <header className="wb-composer-head">
-                        <h1 className="sr-only">{kindLabel}生成</h1>
-                        {bothKinds ? (
-                            <nav className="wb-kind-switch" aria-label="切换生成类型">
-                                <button type="button" aria-pressed={kind === "image"} className={kind === "image" ? "is-active" : ""} onClick={() => kind !== "image" && navigate("/toolbox/image")}>
-                                    <ImageIcon />
-                                    商品图片
-                                </button>
-                                <button type="button" aria-pressed={kind === "video"} className={kind === "video" ? "is-active" : ""} onClick={() => kind !== "video" && navigate("/toolbox/video")}>
-                                    <Clapperboard />
-                                    商品视频
-                                </button>
-                            </nav>
-                        ) : (
-                            <strong className="wb-composer-title">{kind === "image" ? "商品图片" : "商品视频"}</strong>
-                        )}
-                        <Tooltip title="清空场景、素材、描述和参数（作品不受影响）">
-                            <button type="button" className="wb-icon-button" data-icon-only aria-label="重置创作面板" onClick={resetComposer}>
-                                <RotateCcw />
-                            </button>
-                        </Tooltip>
-                    </header>
-                    <div className="wb-composer-scroll">
-                        {kind === "video" ? (
-                            <VideoStudioModeSection tools={tools} selectedMode={videoStudioMode} onModeChange={chooseVideoStudioMode} onOpenLibrary={() => setLibraryOpen(true)} />
-                        ) : (
-                            <ImageStudioModeSection tools={tools} selectedMode={imageStudioMode} onModeChange={chooseImageStudioMode} onOpenLibrary={() => setLibraryOpen(true)} />
-                        )}
-                        <ReferenceSection
-                            kind={kind}
-                            tool={tool}
-                            references={references}
-                            unslottedLimit={unslottedLimit}
-                            mediaTitle={kind === "image" && (imageStudioMode === "interior" || imageStudioMode === "interiorTools") ? "空间素材" : undefined}
-                            mediaNoun={kind === "image" && (imageStudioMode === "interior" || imageStudioMode === "interiorTools") ? "空间照片" : undefined}
-                            onPick={(slotKey) => {
-                                setUploadSlotKey(slotKey);
-                                window.setTimeout(() => fileRef.current?.click(), 0);
+                }
+            />
+        </>
+    );
+    const modelPicker = models.length ? (
+        <ModelPicker
+            config={config}
+            value={selectedModel}
+            capability={capability}
+            requirements={pickerRequirements}
+            variant="creation"
+            inline={modelPickerPresentation === "inline"}
+            fullWidth
+            className="creation-model-picker wb-model-picker"
+            showSelectedPrice={false}
+            showOptionPrices
+            onChange={(value) => {
+                if (modelPickerDetails.current) {
+                    modelPickerDetails.current.open = false;
+                    modelPickerDetails.current.querySelector("summary")?.focus({ preventScroll: true });
+                }
+                if (canvasVideo) {
+                    setNodeModel(value);
+                    return;
+                }
+                updateConfig(kind === "image" ? "imageModel" : "videoModel", value);
+                updateConfig("model", value);
+            }}
+            placeholder={`选择${kindLabel}模型`}
+        />
+    ) : (
+        <div className="wb-inline-error">
+            <span>暂无可用的{kindLabel}模型</span>
+            <a href="/settings?section=models" target="_blank" rel="noreferrer">
+                去模型设置
+            </a>
+        </div>
+    );
+    const settings = (
+        <>
+            <ComposerSection title="模型与规格" hint="可选参数随模型变化">
+                {modelPickerPresentation === "inline" && models.length ? (
+                    <details ref={modelPickerDetails} className="wb-model-picker-inline">
+                        <summary>
+                            <span>{selectedModel ? modelDisplayName(config, selectedModel) : `选择${kindLabel}模型`}</span>
+                            <ChevronDown aria-hidden="true" />
+                        </summary>
+                        {modelPicker}
+                    </details>
+                ) : (
+                    modelPicker
+                )}
+                {selectedModel ? (
+                    <>
+                        <MediaSettingsNotice
+                            config={composerConfig}
+                            capability={kind}
+                            onChange={(field, value) => {
+                                if (field === "size") {
+                                    setRatio(value);
+                                    if (!canvasVideo) kind === "image" ? rememberImageSettings({ ratio: value }) : rememberVideoSettings({ ratio: value });
+                                } else if (field === "quality") {
+                                    setQuality(value);
+                                    rememberImageSettings({ quality: value });
+                                } else if (field === "imageResolution") {
+                                    setImageResolution(value);
+                                    rememberImageSettings({ imageResolution: value });
+                                } else if (field === "videoSeconds") {
+                                    setSeconds(value);
+                                    if (!canvasVideo) rememberVideoSettings({ seconds: value });
+                                } else if (field === "vquality") {
+                                    setVideoQuality(value);
+                                    if (!canvasVideo) rememberVideoSettings({ videoQuality: value });
+                                } else if (!canvasVideo) updateConfig(field as keyof typeof config, value);
                             }}
-                            onDropFiles={(files, slotKey) => void addFiles(files, slotKey)}
-                            onOpenLibrary={(slotKey) => setAssetPicker({ slotKey })}
-                            onRemove={removeReference}
-                            onRoleChange={(reference, role) => setReferences((current) => withUniqueFrameRole(current, reference.id, role))}
-                            onClear={clearReferences}
                         />
-                        {mode === "edit" && (
-                            <ComposerSection title="局部修改">
-                                <Button disabled={!source || !imageProfile?.references.maskSupported} onClick={() => setEditingMask(true)}>
-                                    {activeMask ? "重新涂抹" : "涂抹修改区域"}
-                                </Button>
-                                {activeMask && <Button onClick={() => setMask(null)}>移除蒙版</Button>}
-                                {!imageProfile?.references.maskSupported && <p>当前模型不支持局部编辑</p>}
-                            </ComposerSection>
-                        )}
-                        {editingMask && source && mode === "edit" && (
-                            <StudioMaskEditor
-                                key={source}
-                                source={source}
-                                close={() => setEditingMask(false)}
-                                save={(id) => {
-                                    setMask({ source, id });
-                                    setEditingMask(false);
-                                }}
+                        {specControls}
+                    </>
+                ) : null}
+                {selectedModel ? <p className="wb-muted-note">{WORKBENCH_SPEC_TIPS[kind]}</p> : null}
+            </ComposerSection>
+            {canvasVideo ? null : (
+                <ComposerSection title="生成数量" hint={limitHint ? `${countHint} · ${limitHint}` : countHint}>
+                    <CountStepper kind={kind} value={requestedCount} max={batchLimit} onChange={changeCount} />
+                </ComposerSection>
+            )}
+        </>
+    );
+    const footer = <ComposerFooter kind={kind} count={requestedCount} taskCount={plan.length} estimate={estimateLabel} compact={galleryPresentation === "timeline"} busy={busy} disabledReason={disabledReason} onSubmit={() => void submit()} />;
+    const content = (
+        <>
+            <div className={cn("wb-shell", kind === "video" && !renderComposer && !canvasVideo && "is-video-studio")} data-kind={kind} data-mobile-tab={mobileTab}>
+                {renderComposer ? (
+                    renderComposer({
+                        inputs,
+                        settings,
+                        footer,
+                        modelLabel: selectedModel ? modelDisplayName(config, selectedModel) : "选择视频模型",
+                        specLabel: [videoProfile?.durationSupported !== false ? `${seconds} 秒` : "", videoProfile?.ratios.length ? ratio : "", videoProfile?.resolutions.length ? formatVideoResolutionLabel(videoQuality) : ""].filter(Boolean).join(" · "),
+                        onPaste: handlePaste,
+                        onSubmit: () => void submit(),
+                    })
+                ) : (
+                    <>
+                        <div className="wb-mobile-tabs">
+                            <SegmentedControl<"compose" | "gallery">
+                                block
+                                ariaLabel="切换创作面板与作品"
+                                value={mobileTab}
+                                onChange={setMobileTab}
+                                options={[
+                                    { value: "compose", label: "创作" },
+                                    { value: "gallery", label: galleryCount ? `作品 ${galleryCount}` : "作品" },
+                                ]}
                             />
-                        )}
-                        {mode === "sku" && (
-                            <ComposerSection title="SKU 规格">
-                                <Button disabled={!source} onClick={() => setSkuMaster(skuBatch ? "" : source!)}>
-                                    {skuBatch ? "返回母版生成" : "确认当前素材为母版"}
-                                </Button>
-                                {skuBatch && <textarea aria-label="SKU 规格，每行一条" placeholder="每行一条规格，如：500 mL / 两瓶装" value={skuText} onChange={(e) => setSkuText(e.target.value)} />}
-                            </ComposerSection>
-                        )}
-                        {mode === "interior" && (
-                            <ComposerSection title="装修阶段">
-                                <label>
-                                    <input
-                                        type="checkbox"
-                                        checked={oldRoom}
-                                        onChange={(e) => {
-                                            setOldRoom(e.target.checked);
-                                            setParent(null);
-                                        }}
-                                    />{" "}
-                                    旧房先清空
-                                </label>
-                                {interior && <p>{confirmed ? "已确认清空图 · 下一步生成装修效果图" : "先生成清空图，再在作品中选择「用作参考」确认"}</p>}
-                            </ComposerSection>
-                        )}
-                        {mode === "suite" && (
-                            <ComposerSection title="套图规划">
-                                <Button
-                                    loading={busy}
-                                    disabled={!features.ecommerceEnabled || !references.length || references.some((r) => !r.resourceId || r.error || r.uploading)}
-                                    onClick={async () => {
-                                        setBusy(true);
-                                        try {
-                                            const draft = {
-                                                ...emptyEcommerceDraft(),
-                                                imageType: "set",
-                                                count: requestedCount,
-                                                instruction: prompt,
-                                                imageModel: selectedModel,
-                                                references: references.map((r, i) => ({ resourceId: r.resourceId!, role: i === 0 ? ("primary" as const) : ("detail" as const), name: r.name })),
-                                            };
-                                            const saved = await saveEcommerceProject(await createEcommerceProject(), draft, null);
-                                            navigate(`/ecommerce?project=${encodeURIComponent(saved.id)}`);
-                                        } catch (e) {
-                                            message.error(errorMessage(e, "无法创建套图规划"));
-                                        } finally {
-                                            setBusy(false);
-                                        }
-                                    }}
-                                >
-                                    交给商品 Agent 规划
-                                </Button>
-                            </ComposerSection>
-                        )}
-                        <PromptSection
-                            kind={kind}
-                            tool={tool}
-                            preset={preset}
-                            prompt={prompt}
-                            maxChars={promptMaxChars}
-                            inspirations={WORKBENCH_INSPIRATIONS[kind]}
-                            onChoosePreset={choosePreset}
-                            onTogglePhrase={(phrase) => setPrompt((current) => togglePromptPhrase(current, phrase))}
-                            onClear={() => {
-                                setPrompt("");
-                                setPreset(null);
-                            }}
-                            editor={
-                                <CanvasResourceMentionTextarea
-                                    aria-label="画面描述，可输入 @ 引用素材"
-                                    className="wb-prompt-input"
-                                    containerClassName="wb-prompt-editor"
-                                    value={prompt}
-                                    references={promptReferences}
-                                    onChange={setPrompt}
-                                    onSubmit={() => void submit()}
-                                    sendOnEnter={false}
-                                    style={{ color: "var(--wb-ink)" }}
-                                    placeholder={kind === "image" ? "例如：白色陶瓷马克杯放在浅色原木桌面上，清晨自然窗光，背景简洁，商品居中，保留杯身印花与把手细节" : "例如：镜头从商品正面缓慢推近，柔和光线从左向右扫过瓶身，结尾停在完整包装上 1 秒"}
-                                    maxLength={promptMaxChars}
-                                />
-                            }
-                        />
-                        <ComposerSection title="模型与规格" hint="可选参数随模型变化">
-                            {models.length ? (
-                                <ModelPicker
-                                    config={config}
-                                    value={selectedModel}
-                                    capability={capability}
-                                    requirements={pickerRequirements}
-                                    variant="creation"
-                                    fullWidth
-                                    className="creation-model-picker wb-model-picker"
-                                    showSelectedPrice={false}
-                                    showOptionPrices
-                                    onChange={(value) => {
-                                        updateConfig(kind === "image" ? "imageModel" : "videoModel", value);
-                                        updateConfig("model", value);
-                                    }}
-                                    placeholder={`选择${kindLabel}模型`}
-                                />
-                            ) : (
-                                <div className="wb-inline-error">
-                                    <span>暂无可用的{kindLabel}模型</span>
-                                    <a href="/settings?section=models" target="_blank" rel="noreferrer">
-                                        去模型设置
-                                    </a>
-                                </div>
-                            )}
-                            {selectedModel ? (
-                                <>
-                                    <MediaSettingsNotice
-                                        config={composerConfig}
-                                        capability={kind}
-                                        onChange={(field, value) => {
-                                            if (field === "size") {
-                                                setRatio(value);
-                                                kind === "image" ? rememberImageSettings({ ratio: value }) : rememberVideoSettings({ ratio: value });
-                                            } else if (field === "quality") {
-                                                setQuality(value);
-                                                rememberImageSettings({ quality: value });
-                                            } else if (field === "imageResolution") {
-                                                setImageResolution(value);
-                                                rememberImageSettings({ imageResolution: value });
-                                            } else if (field === "videoSeconds") {
-                                                setSeconds(value);
-                                                rememberVideoSettings({ seconds: value });
-                                            } else if (field === "vquality") {
-                                                setVideoQuality(value);
-                                                rememberVideoSettings({ videoQuality: value });
-                                            } else updateConfig(field as keyof typeof config, value);
-                                        }}
-                                    />
-                                    {specControls}
-                                </>
-                            ) : null}
-                            {selectedModel ? <p className="wb-muted-note">{WORKBENCH_SPEC_TIPS[kind]}</p> : null}
-                        </ComposerSection>
-                        <ComposerSection title="生成数量" hint={limitHint ? `${countHint} · ${limitHint}` : countHint}>
-                            {interior || skuBatch ? <span>{requestedCount} 张</span> : <CountStepper kind={kind} value={requestedCount} max={batchLimit} onChange={changeCount} />}
-                        </ComposerSection>
-                    </div>
-                    <ComposerFooter kind={kind} count={requestedCount} taskCount={plan.length} estimate={estimateLabel} busy={busy} disabledReason={disabledReason} onSubmit={() => void submit()} />
-                </aside>
-                <WorkbenchGallery
-                    kind={kind}
-                    batches={galleryBatches}
-                    loading={tasksLoading}
-                    filter={filter}
-                    query={query}
-                    busyTaskIds={busyTaskIds}
-                    actions={galleryActions}
-                    historyCapped={tasks.length >= 100}
-                    onFilterChange={setFilter}
-                    onQueryChange={setQuery}
-                    onRefresh={() => {
-                        detailFailedRef.current.clear();
-                        setDetailErrors(new Set());
-                        void loadTasks();
-                    }}
-                    onOpenLibrary={() => {
-                        setMobileTab("compose");
-                        setLibraryOpen(true);
-                    }}
-                    studioMode={kind === "image" ? imageStudioMode : videoStudioMode}
-                    onStudioModeChange={kind === "image" ? (mode) => chooseImageStudioMode(mode as ImageStudioMode) : (mode) => chooseVideoStudioMode(mode as VideoStudioMode)}
-                />
+                        </div>
+                        <aside className="wb-composer" aria-label={`${kindLabel}创作面板`} onPasteCapture={handlePaste}>
+                            {composerHead}
+                            <div className="wb-composer-scroll">
+                                <SceneSection kind={kind} tool={tool} quickTools={quickTools} loading={directoryLoading} error={directoryError} onOpenLibrary={() => setLibraryOpen(true)} onChoose={chooseTool} onRetry={() => loadDirectory()} />
+                                {inputs}
+                                {settings}
+                            </div>
+                            {footer}
+                        </aside>
+                    </>
+                )}
+                {canvasVideo ? null : (
+                    <WorkbenchGallery
+                        presentation={galleryPresentation}
+                        kind={kind}
+                        directGeneration={Boolean(renderComposer)}
+                        batches={galleryBatches}
+                        loading={tasksLoading}
+                        filter={filter}
+                        query={query}
+                        busyTaskIds={busyTaskIds}
+                        actions={galleryActions}
+                        quickTools={quickTools}
+                        historyCapped={tasks.length >= 100}
+                        onFilterChange={setFilter}
+                        onQueryChange={setQuery}
+                        onRefresh={() => {
+                            detailFailedRef.current.clear();
+                            setDetailErrors(new Set());
+                            void loadTasks();
+                        }}
+                        onOpenLibrary={() => {
+                            setMobileTab("compose");
+                            setLibraryOpen(true);
+                        }}
+                        onChooseTool={chooseTool}
+                    />
+                )}
             </div>
 
             <input
@@ -1936,6 +1970,13 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             >
                 {presetPending ? <p className="wb-modal-copy">将应用“{presetPending.name}”模板。可以替换当前描述，也可以追加到末尾。</p> : null}
             </AppModal>
+        </>
+    );
+    return canvasVideo ? (
+        <div className="sp-canvas-normal-video">{content}</div>
+    ) : (
+        <WorkspacePage fluid scroll={false} className={`wb-page${renderComposer ? " wb-page-embedded" : ""}`}>
+            {content}
         </WorkspacePage>
     );
 }

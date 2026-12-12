@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import type { CanvasWorkflowInput } from "../canvas/canvas-workflow-builder";
 import { CREATIVE_SCENARIOS, type CreativeScenarioId } from "./creative-scenarios";
 export { CREATIVE_SCENARIOS, type CreativeScenario, type CreativeScenarioId } from "./creative-scenarios";
@@ -68,21 +69,21 @@ export function normalizeCreativeQuestions(raw: unknown, scenario: CreativeScena
 }
 
 export function assertCreativeInteractionCurrent(current: CreativeInteractionIdentity, submitted: { interactionId: string; revision: number }) {
-    if (current.status !== "pending" || current.interactionId !== submitted.interactionId || current.revision !== submitted.revision) throw new Error("此交互已过期，请使用当前版本");
+    if (current.status !== "pending" || current.interactionId !== submitted.interactionId || current.revision !== submitted.revision) throw new Error(translate("home.agentContract.interactionExpired"));
 }
 
 export function validateCreativeAnswers(request: CreativeQuestionRequest, answers: CreativeAnswers, assets: CreativeAssetOption[] = []): { questionId: string; message: string } | null {
     for (const question of request.questions) {
         const field = normalizeCreativeField(question.field);
-        if (!field) return { questionId: question.id, message: "问题字段无效，请让助手重新整理问题" };
+        if (!field) return { questionId: question.id, message: translate("home.agentContract.invalidField") };
         const answer = answers[question.id];
         const selected = answer?.selected ?? [];
         const custom = answer?.custom?.trim() ?? "";
         const allowed = new Set((question.type === "asset" ? assets : question.options).map((option) => option.id));
-        if (selected.some((id) => !allowed.has(id))) return { questionId: question.id, message: "选项或素材已不可用，请重新选择" };
-        if ((question.type === "single" && selected.length > 1) || (question.type === "text" && selected.length > 0)) return { questionId: question.id, message: "回答类型不匹配" };
-        if (custom && !question.allowCustom) return { questionId: question.id, message: "此问题不接受自定义回答" };
-        if (question.required && !selected.length && !custom) return { questionId: question.id, message: "请先回答此问题" };
+        if (selected.some((id) => !allowed.has(id))) return { questionId: question.id, message: translate("home.agentContract.optionUnavailable") };
+        if ((question.type === "single" && selected.length > 1) || (question.type === "text" && selected.length > 0)) return { questionId: question.id, message: translate("home.agentContract.typeMismatch") };
+        if (custom && !question.allowCustom) return { questionId: question.id, message: translate("home.agentContract.customNotAllowed") };
+        if (question.required && !selected.length && !custom) return { questionId: question.id, message: translate("home.agentContract.answerRequired") };
     }
     return null;
 }
@@ -94,7 +95,7 @@ export function applyCreativeAnswers(request: CreativeQuestionRequest, submitted
     const next = { ...brief };
     for (const question of request.questions) {
         const field = normalizeCreativeField(question.field);
-        if (!field) throw new Error("问题字段无效，请让助手重新整理问题");
+        if (!field) throw new Error(translate("home.agentContract.invalidField"));
         const answer = answers[question.id];
         if (!answer) continue;
         const options = question.type === "asset" ? assets : question.options;

@@ -76,3 +76,32 @@ func assertBillingSnapshot(t *testing.T, log model.ApiCallLog, available bool, s
 		t.Fatalf("billing snapshot for %s = {available:%v status:%q reserved:%d settled:%v}, want {available:%v status:%q reserved:%d settled:%v}", log.ID, log.BillingAvailable, log.BillingStatus, log.BillingReservedAmount, log.BillingSettledAmount, available, status, reserved, settled)
 	}
 }
+
+func TestFailedRouteAPILogDoesNotShowBackupMedia(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:"+newID()+"?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		sqlDB.SetMaxOpenConns(1)
+	}
+	if err := db.AutoMigrate(&model.User{}, &model.ModelChannel{}, &model.Task{}, &model.BillingOrder{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Task{ID: "task-1", UserID: "user-1", Type: "canvas_image", Status: model.TaskStatusSucceeded, ResultJSON: `{"images":["https://cdn.example.com/result.png"]}`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	logs := []model.ApiCallLog{
+		{ID: "attempt-1", UserID: "user-1", TaskID: "task-1", Capability: "image", Status: model.ApiCallStatusFailed, StatusCode: 429},
+		{ID: "attempt-2", UserID: "user-1", TaskID: "task-1", Capability: "image", Status: model.ApiCallStatusSucceeded, StatusCode: 200},
+	}
+	if err := (&Service{repo: repository.New(db)}).decorateAPICallLogs(logs); err != nil {
+		t.Fatal(err)
+	}
+	if logs[0].TaskStatus != model.TaskStatusSucceeded || logs[0].MediaPreviewURL != "" {
+		t.Fatalf("failed attempt inherited final media: %+v", logs[0])
+	}
+	if logs[1].MediaPreviewURL == "" {
+		t.Fatalf("successful attempt lost result media: %+v", logs[1])
+	}
+}

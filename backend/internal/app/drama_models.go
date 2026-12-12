@@ -466,7 +466,15 @@ func (p dramaVideoProfile) tailFrameOperation(withReferenceImages bool) string {
 func (p dramaVideoProfile) supportsTailFrame() bool {
 	operation := p.tailFrameOperation(false)
 	return p.tailFrameMode() != protocol.DramaTailFrameParallel && p.supports(operation) &&
-		(p.video == nil || p.video.maxImagesFor(operation) > 0)
+		(p.video == nil || p.maxImagesForDrama(operation) > 0)
+}
+
+func (p dramaVideoProfile) maxImagesForDrama(operation string) int {
+	rule := p.video.referenceContract
+	if rule != nil && !rule.AllowUnnumberedImages && !rule.SupportsNumbering(p.video.providerModel) {
+		return 0
+	}
+	return p.video.maxImagesFor(operation)
 }
 
 // dramaModelUnavailable 说明作品保存的模型为什么不能用、去哪里改。渠道模型被删除或停用后，

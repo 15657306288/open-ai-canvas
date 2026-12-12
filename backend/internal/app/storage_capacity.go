@@ -29,6 +29,7 @@ type AccountFileStorageUsage struct {
 	UsedBytes      int64      `json:"usedBytes"`
 	TotalBytes     int64      `json:"totalBytes"`
 	BaseBytes      int64      `json:"baseBytes"`
+	CustomBase     bool       `json:"customBase"` // 管理员为该用户单独设置了基础容量
 	PurchasedBytes int64      `json:"purchasedBytes"`
 	NextExpiresAt  *time.Time `json:"nextExpiresAt,omitempty"`
 	OverLimit      bool       `json:"overLimit"`
@@ -62,9 +63,12 @@ func validStorageGrantSize(bytes int64, days int) error {
 	return nil
 }
 
-// storedFileLimit 是所有账号文件容量判断的唯一入口。
+// storedFileLimit 是所有账号文件容量判断的唯一入口。基础容量优先使用管理员为该用户单独设置的值。
 func (s *Service) storedFileLimit(userID string, policy RuntimePolicySetting) (int64, error) {
-	base := gigabytes(policy.Resource.StoredFileGB)
+	base, _, err := s.userStorageBase(userID, policy)
+	if err != nil {
+		return 0, err
+	}
 	purchased, _, err := s.repo.UserStorageGrantSummary(userID, time.Now())
 	if err != nil {
 		return 0, err
@@ -103,9 +107,12 @@ func (s *Service) computeAccountStorageStatus(userID string, now time.Time, obse
 	if err != nil {
 		return nil, err
 	}
-	base := gigabytes(policy.Resource.StoredFileGB)
+	base, custom, err := s.userStorageBase(userID, policy)
+	if err != nil {
+		return nil, err
+	}
 	usage := &AccountFileStorageUsage{
-		UsedBytes: used, BaseBytes: base, PurchasedBytes: purchased,
+		UsedBytes: used, BaseBytes: base, CustomBase: custom, PurchasedBytes: purchased,
 		TotalBytes: capStoredFileLimit(base + purchased), NextExpiresAt: nextExpiry,
 	}
 	usage.OverLimit = usage.UsedBytes > usage.TotalBytes

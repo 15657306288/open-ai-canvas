@@ -90,6 +90,9 @@ func TestServeResourceDeliveryStreamsPlatformBytesAndRangeMetadata(t *testing.T)
 	if recorder.Header().Get("Content-Type") != "video/mp4" {
 		t.Fatalf("content-type = %q", recorder.Header().Get("Content-Type"))
 	}
+	if recorder.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("private proxy cache-control = %q", recorder.Header().Get("Cache-Control"))
+	}
 	if recorder.Header().Get("Content-Disposition") != `inline; filename="video.mp4"` {
 		t.Fatalf("content-disposition = %q", recorder.Header().Get("Content-Disposition"))
 	}

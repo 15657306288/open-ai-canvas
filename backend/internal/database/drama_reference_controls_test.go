@@ -22,7 +22,7 @@ func TestMigrateDramaReferenceControls(t *testing.T) {
 		}
 	}
 	for _, migration := range schemaMigrations {
-		if migration.version == 92 {
+		if migration.version == 99 {
 			if err := migration.apply(db); err != nil {
 				t.Fatal(err)
 			}

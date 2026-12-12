@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useEffect, useState, type CSSProperties, type ReactEventHandler, type ReactNode } from "react";
 import { Input, InputNumber, Select } from "antd";
 import { AlertTriangle } from "lucide-react";
 
@@ -245,7 +245,7 @@ const THUMB_RETRY_DELAYS_MS = [1500, 5000];
  * 资源缩略图。加载失败会自动重试两次，之后显示 failed（缺省为 fallback）；
  * loading 是加载中的占位（缺省为 fallback）。
  */
-export function MediaThumb({ resourceId, alt, className, fallback, loading, failed }: { resourceId?: string; alt: string; className?: string; fallback?: ReactNode; loading?: ReactNode; failed?: ReactNode }) {
+export function MediaThumb({ resourceId, alt, className, fallback, loading, failed, onLoad }: { resourceId?: string; alt: string; className?: string; fallback?: ReactNode; loading?: ReactNode; failed?: ReactNode; onLoad?: ReactEventHandler<HTMLImageElement> }) {
     const [retry, setRetry] = useState({ resourceId, attempt: 0 });
     const attempt = retry.resourceId === resourceId ? retry.attempt : 0;
     if (!resourceId) return <>{fallback ?? null}</>;
@@ -259,7 +259,7 @@ export function MediaThumb({ resourceId, alt, className, fallback, loading, fail
                 {pending}
             </ThumbRetry>
         );
-    return <CachedResourceImage key={`${resourceId}:${attempt}`} storageKey={`resource:${resourceId}`} alt={alt} className={className} variant="thumbnail" fallback={failure} loadingFallback={pending} draggable={false} />;
+    return <CachedResourceImage key={`${resourceId}:${attempt}`} storageKey={`resource:${resourceId}`} alt={alt} className={className} variant="thumbnail" fallback={failure} loadingFallback={pending} draggable={false} onLoad={onLoad} />;
 }
 
 function ThumbRetry({ delayMs, onRetry, children }: { delayMs: number; onRetry: () => void; children: ReactNode }) {

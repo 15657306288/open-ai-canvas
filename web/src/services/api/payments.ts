@@ -26,9 +26,11 @@ export type PaymentMethod = {
 export type TopupSaleStrategy = "unlimited" | "periodic" | "inventory" | "timed";
 
 /** credits 发放积分；storage 扩容账号文件容量，storageDurationDays 为 0 表示永久。 */
-export type TopupProductKind = "credits" | "storage";
+export type TopupProductKind = "credits" | "storage" | "membership";
 
 export type TopupProduct = {
+    membershipGroup?: string;
+    membershipDays?: number;
     id: string;
     name: string;
     description?: string;
@@ -59,6 +61,10 @@ export type TopupProduct = {
 export type PaymentOrderStatus = "created" | "pending" | "closing" | "closed" | "credited" | "create_failed";
 
 export type PaymentOrder = {
+    membershipGroup?: string;
+    membershipDays?: number;
+    membershipStartsAt?: string;
+    membershipEndsAt?: string;
     id: string;
     userId?: string;
     merchantOrderNo: string;
@@ -116,6 +122,17 @@ export type AdminPaymentProvider = PaymentProvider & {
     updatedAt?: string;
 };
 
+export type PaymentProviderDiagnostic = {
+    providerId: string;
+    configVersion: number;
+    enabled: boolean;
+    certificateChecked: boolean;
+    localStatus: "passed" | "failed";
+    upstreamStatus: "not_run" | "no_existing_order" | "authenticated" | "failed";
+    providerCode?: string;
+    message: string;
+};
+
 export function listPaymentProviders() {
     return http.get<{ providers: PaymentProvider[] }>("/payments/providers");
 }
@@ -124,7 +141,7 @@ export function listTopupProducts() {
     return http.get<{ products: TopupProduct[] }>("/payments/products");
 }
 
-export function createPaymentOrder(input: { productId: string; providerId: string; method?: string; idempotencyKey: string }) {
+export function createPaymentOrder(input: { productId: string; providerId: string; method?: string; idempotencyKey: string; membershipVersion?: string }) {
     return http.post<{ order: PaymentOrder }>("/payments/orders", input);
 }
 
@@ -154,6 +171,10 @@ export function listAdminPaymentProviders() {
 
 export function updateAdminPaymentProvider(id: string, input: { enabled: boolean; closeAfterMinutes: number; values: Record<string, string> }) {
     return http.put<{ provider: AdminPaymentProvider }>(`/admin/payments/providers/${encodeURIComponent(id)}/config`, input);
+}
+
+export function diagnoseAdminWeChatPaymentProvider() {
+    return http.post<{ diagnostic: PaymentProviderDiagnostic }>("/admin/payments/providers/wechat-native/diagnose", {});
 }
 
 export type PaymentCurrency = "CNY" | "USD";
@@ -198,7 +219,7 @@ export function updateAdminTopupProduct(id: string, input: TopupProductInput) {
 }
 
 export type AdminPaymentOrder = PaymentOrder & {
-    user: { id: string; username: string; displayName: string; email: string } | null;
+    user: { id: string; username: string; displayName: string; email: string; avatarUrl?: string; avatarMode?: "custom" | "default" | ""; avatarPreset?: string } | null;
 };
 
 export type PaymentOrderFilters = { status?: string; keyword?: string; providerId?: string; timeField?: "created" | "paid" | "credited"; from?: string; to?: string };

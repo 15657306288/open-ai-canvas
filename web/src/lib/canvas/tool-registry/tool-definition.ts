@@ -4,6 +4,7 @@ import type { MouseEvent } from "react";
 import type { CanvasAlignmentMode } from "@/lib/canvas/canvas-layout";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
 import type { CanvasNodeData, CanvasNodeMetadata, CanvasNodeTypeId, CanvasToolMode, CanvasWorkspaceMode } from "@/types/canvas";
+import type { ManagedMediaNodeId } from "@/lib/media-conversion/managed-nodes";
 
 /** 工具栏标识——每个工具栏有独立的注册表与偏好 */
 export type ToolbarId = "main" | "selection" | "node-hover" | "add-node-menu";
@@ -31,12 +32,15 @@ export type ToolbarHandlers = {
     onAddFolder: () => void;
     onAddDrawing: () => void;
     onAddWorkflow: () => void;
+    onAddEcommerce: () => void;
+    onAddClone: () => void;
     /**
      * 扩展节点（Markdown / SVG / HTML / 全景 / 对比 / 图表 / 调色）统一走这一个入口。
      * 不给每种扩展节点单开一个 onAddXxx —— 那会让 ToolbarHandlers 随节点数线性膨胀，
      * 而它们的创建逻辑完全一致（都只是 createNode(type)）。
      */
     onAddExtensionNode: (type: CanvasNodeTypeId) => void;
+    onAddToolboxPreset?: (id: ManagedMediaNodeId) => void;
     onChooseStyle: () => void;
     onOpenPrevis: () => void;
     // 主工具栏——资源
@@ -46,11 +50,14 @@ export type ToolbarHandlers = {
     onOpenProjectCharacters: () => void;
     /** 站点姿势库；只读分享页等不提供时入口自动隐藏。 */
     onOpenPoseLibrary?: () => void;
+    /** 站点服装库；与姿势库共用弹窗，按 library=garment 读取。 */
+    onOpenGarmentLibrary?: () => void;
     // 主工具栏——外观
     onBackgroundModeChange: (mode: CanvasBackgroundMode) => void;
     onShowImageInfoChange: (show: boolean) => void;
     // 主工具栏——面板开关（组件内部状态，由组件实现）
     onToggleAddPanel: (event: MouseEvent<HTMLElement>) => void;
+    onToggleToolboxPanel?: (event: MouseEvent<HTMLElement>) => void;
     onToggleAppearancePanel: (event: MouseEvent<HTMLElement>) => void;
     onToggleSettingsPanel: () => void;
     // 主工具栏——删除选中
@@ -62,7 +69,11 @@ export type ToolbarHandlers = {
     onCreateFrame: () => void;
     onCreateReferenceGroup: () => void;
     onBatchConnect: () => void;
+    onGenerateSelection?: () => void;
+    onDownloadSelection?: () => void;
+    onMergeVideos?: () => void;
     onCompareImages?: () => void;
+    onCreateImageCollage?: () => void;
     onSendSelectionToAgent: () => void;
     // 节点悬停工具栏——节点操作（均接收当前节点）
     onNodeInfo: (node: CanvasNodeData) => void;
@@ -92,6 +103,8 @@ export type ToolbarHandlers = {
     onNodeViewImage: (node: CanvasNodeData) => void;
     onNodeExtractVideoFrames: (node: CanvasNodeData) => void;
     onNodeExtractAudioFromVideo: (node: CanvasNodeData) => void;
+    onNodeSeparateAudio?: (node: CanvasNodeData) => void;
+    onNodeUpgradeVideoDraft?: (node: CanvasNodeData) => void;
     onNodeRemakeVideo?: (node: CanvasNodeData) => void;
     onNodeTrimVideoSegments: (node: CanvasNodeData) => void;
     /** 视频画质增强；只在存在 processing 视频模型时由项目页提供。 */
@@ -115,6 +128,8 @@ export type ToolContext = {
     selectedCount: number;
     selectedNodeTypes: Set<CanvasNodeTypeId>;
     selectedVideoCount: number;
+    canGenerateSelection?: boolean;
+    canDownloadSelection?: boolean;
     canvasTool: CanvasToolMode;
     workspaceMode: CanvasWorkspaceMode;
     isProjectLinked: boolean;
@@ -134,6 +149,7 @@ export type ToolContext = {
     mergingVideos: boolean;
     /** 主工具栏面板开关状态（仅主工具栏使用） */
     addPanelOpen: boolean;
+    toolboxPanelOpen?: boolean;
     appearancePanelOpen: boolean;
     settingsPanelOpen: boolean;
     handlers: ToolbarHandlers;
@@ -156,6 +172,8 @@ export type AddNodeMenuContext = {
         | "onAddFolder"
         | "onAddDrawing"
         | "onAddWorkflow"
+        | "onAddEcommerce"
+        | "onAddClone"
         | "onAddExtensionNode"
         | "onChooseStyle"
         | "onOpenPrevis"
@@ -163,6 +181,7 @@ export type AddNodeMenuContext = {
         | "onOpenMyAssets"
         | "onOpenProjectCharacters"
         | "onOpenPoseLibrary"
+        | "onOpenGarmentLibrary"
     >;
 };
 

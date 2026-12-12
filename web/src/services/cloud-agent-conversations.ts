@@ -13,6 +13,7 @@ export type CloudAgentDraftPrefill = CloudAgentMessagePresentation & {
     text: string;
     target: AgentRequestTarget;
     requiresVision?: boolean;
+    modelOverride?: string;
 };
 
 export type CloudAgentConversationMessage = {
@@ -22,7 +23,7 @@ export type CloudAgentConversationMessage = {
     text: string;
     streaming?: boolean;
     reasoning?: boolean;
-    planItems?: Array<{ id: string; title: string; status: "pending" | "doing" | "done" }>;
+    planItems?: Array<{ id: string; title: string; status: "pending" | "doing" | "done"; verified?: boolean }>;
     planTerminal?: boolean;
     question?: { question: string; options: Array<{ label: string; detail?: string }>; allowFreeform?: boolean };
     meta?: string;
@@ -121,7 +122,8 @@ export async function loadCloudAgentPendingSubmission(conversationId: string, sc
     try {
         const parsed = JSON.parse(value) as Partial<CloudAgentPendingSubmission> | null;
         if (!parsed || typeof parsed.fingerprint !== "string" || typeof parsed.key !== "string" || parsed.key.length < 8) throw new Error("invalid identity");
-        if (parsed.request !== undefined && (!parsed.request || parsed.request.idempotencyKey !== parsed.key || typeof parsed.request.canvasId !== "string" || typeof parsed.request.prompt !== "string")) throw new Error("invalid request");
+        if (parsed.request !== undefined && (!parsed.request || parsed.request.idempotencyKey !== parsed.key || (parsed.request.canvasId !== undefined && typeof parsed.request.canvasId !== "string") || typeof parsed.request.prompt !== "string"))
+            throw new Error("invalid request");
         if (parsed.parentRunId !== undefined && typeof parsed.parentRunId !== "string") throw new Error("invalid parent");
         if (parsed.messageId !== undefined && typeof parsed.messageId !== "string") throw new Error("invalid message");
         return {
@@ -211,7 +213,7 @@ function isConversationDocument(value: unknown): value is CloudAgentConversation
             typeof candidate.createdAt === "string" &&
             typeof candidate.updatedAt === "string" &&
             (candidate.draftPrefill === undefined || isDraftPrefill(candidate.draftPrefill)) &&
-            ["read_only", "auto", "request_approval"].includes(candidate.permissionMode || "")
+            ["read_only", "auto", "request_approval", "omni_auto"].includes(candidate.permissionMode || "")
         );
     });
 }

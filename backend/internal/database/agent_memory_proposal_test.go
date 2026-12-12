@@ -33,7 +33,7 @@ func TestAgentMemoryProposalMigrationPreservesExistingMemories(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := db.Exec("DELETE FROM schema_migrations WHERE version = 58").Error; err != nil {
+	if err := db.Exec("DELETE FROM schema_migrations WHERE version = 67").Error; err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {

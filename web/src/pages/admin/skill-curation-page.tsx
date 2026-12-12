@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, App, Button, Input, InputNumber } from "antd";
-import { Check, CheckCircle2, ChevronRight, FolderTree, Plus, RefreshCw, Search, Shapes, SlidersHorizontal } from "lucide-react";
+import { Check, CheckCircle2, ChevronRight, FolderTree, ImageUp, Plus, RefreshCw, Search, Shapes, SlidersHorizontal } from "lucide-react";
 import { AdminPageFrame } from "./components/admin-shell";
 import { AdminStatusBadge, AdminTableEmpty, SettingsSectionCard } from "./components/admin-ui";
 import { AdminSwitch } from "./ui/controls";
 import { getSkillCuration, updateSkillCuration, type CurationCategory, type CurationChange, type CurationRoot, type SkillCuration } from "@/services/api/skill-curation";
 import { curationIcon, curationIconKeys, curationIconLabels } from "@/components/skills/skill-curation-browser";
-import { listSkills, type Skill } from "@/services/api/skills";
+import { SkillVisualCover } from "@/components/skills/skill-visual-cover";
+import { listSkills, updateSkillVisual, uploadSkillCover, type Skill } from "@/services/api/skills";
 import "./skill-curation-page.css";
 
 const emptyRoot = (): CurationRoot => ({ id: "", name: "", iconKey: "shapes", sortOrder: 0, enabled: true });
@@ -36,6 +37,13 @@ export default function SkillCurationPage() {
     const [skillId, setSkillId] = useState("");
     const [assignedRoot, setAssignedRoot] = useState("");
     const [categoryIds, setCategoryIds] = useState<string[]>([]);
+    const [coverUrl, setCoverUrl] = useState("");
+    const [coverSource, setCoverSource] = useState("");
+    const [tagline, setTagline] = useState("");
+    const [visualBusy, setVisualBusy] = useState(false);
+    const coverFileRef = useRef<HTMLInputElement>(null);
+    const activeSkillIdRef = useRef(skillId);
+    activeSkillIdRef.current = skillId;
 
     const sortedRoots = useMemo(() => [...(data?.roots || [])].sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)), [data?.roots]);
     const sortedCategories = useMemo(() => [...(data?.categories || [])].sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)), [data?.categories]);
@@ -51,6 +59,11 @@ export default function SkillCurationPage() {
     const orphanCategories = useMemo(() => sortedCategories.filter((item) => !data?.roots?.some((rootItem) => rootItem.id === item.rootTag)), [data?.roots, sortedCategories]);
 
     const selectedSkill = skills.find((skill) => skill.skillId === skillId);
+    useEffect(() => {
+        setCoverUrl(selectedSkill?.displayCoverUrl || "");
+        setCoverSource(selectedSkill?.displayCoverSource || "");
+        setTagline(selectedSkill?.displayTagline || "");
+    }, [skillId]);
     const selectedRoot = data?.roots?.find((item) => item.id === assignedRoot);
     const availableCategories = data?.categories.filter((item) => item.enabled && item.rootTag === (assignedRoot || selectedSkill?.tag)) ?? [];
     const selectedEditorRootId = target?.kind === "root" ? target.id : target?.kind === "category" ? category.rootTag : target?.kind === "new-category" ? target.rootTag : "";
@@ -196,6 +209,42 @@ export default function SkillCurationPage() {
         setSkillId(id);
         setAssignedRoot(nextRoot);
         setCategoryIds(data?.assignments.filter((item) => item.skillId === id).map((item) => item.categoryId) || []);
+    };
+
+    const saveVisual = async () => {
+        if (!skillId) return;
+        setVisualBusy(true);
+        try {
+            const { skill } = await updateSkillVisual(skillId, { coverUrl, tagline, coverSource });
+            setSkills((items) => items.map((item) => item.skillId === skillId ? skill : item));
+            message.success("技能展示信息已保存");
+        } catch (cause) {
+            message.error(cause instanceof Error ? cause.message : "技能展示信息保存失败");
+        } finally { setVisualBusy(false); }
+    };
+
+    const replaceCover = async (file?: File) => {
+        if (!file || !skillId) return;
+        if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size === 0 || file.size > 10 * 1024 * 1024) {
+            message.error("请选择 10 MB 以内的 PNG、JPG 或 WebP 图片");
+            return;
+        }
+        const uploadingSkillId = skillId;
+        setVisualBusy(true);
+        try {
+            const { skill } = await uploadSkillCover(uploadingSkillId, file);
+            setSkills((items) => items.map((item) => item.skillId === uploadingSkillId ? skill : item));
+            if (activeSkillIdRef.current === uploadingSkillId) {
+                setCoverUrl(skill.displayCoverUrl || "");
+                setCoverSource(skill.displayCoverSource || "");
+            }
+            message.success("封面已更换并保存");
+            window.dispatchEvent(new Event("canvas-skills-changed"));
+        } catch (cause) {
+            message.error(cause instanceof Error ? cause.message : "技能封面上传失败");
+        } finally {
+            setVisualBusy(false);
+        }
     };
 
     return (
@@ -593,6 +642,24 @@ export default function SkillCurationPage() {
                                         保存技能归类
                                     </Button>
                                 </div>
+                                {selectedSkill ? <div className="admin-skill-visual-editor">
+                                    <h3>展示封面与短文案</h3>
+                                    <p>只影响首页、技能库和画布卡片；技能说明、Prompt 与版本不会改变。</p>
+                                <SkillVisualCover skill={{ ...selectedSkill, displayCoverUrl: coverUrl }} />
+                                <div className="admin-skill-cover-upload">
+                                    <input ref={coverFileRef} type="file" accept="image/png,image/jpeg,image/webp" aria-label="选择技能封面图片" onChange={(event) => {
+                                        const file = event.target.files?.[0];
+                                        event.target.value = "";
+                                        void replaceCover(file);
+                                    }} />
+                                    <Button icon={<ImageUp className="size-3.5" />} loading={visualBusy} onClick={() => coverFileRef.current?.click()}>上传图片更换</Button>
+                                    <span>支持 PNG、JPG、WebP，最大 10 MB。上传后立即保存。</span>
+                                </div>
+                                    <label className="admin-skill-curation-field"><span>封面地址（可留空使用原创示意封面）</span><Input type="url" value={coverUrl} onChange={(event) => setCoverUrl(event.target.value)} placeholder="https://..." maxLength={2000} /></label>
+                                    <label className="admin-skill-curation-field"><span>一句短文案</span><Input value={tagline} onChange={(event) => setTagline(event.target.value)} maxLength={100} placeholder="一句话说明能做出的效果" /></label>
+                                    <label className="admin-skill-curation-field"><span>封面来源或授权记录</span><Input value={coverSource} onChange={(event) => setCoverSource(event.target.value)} maxLength={300} placeholder="例如：平台原创案例，已获展示授权" /></label>
+                                <Button type="primary" loading={visualBusy} disabled={visualBusy} onClick={() => void saveVisual()}>保存展示信息</Button>
+                                </div> : null}
                             </div>
                         </SettingsSectionCard>
                     </div>

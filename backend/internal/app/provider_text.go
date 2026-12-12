@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"yingce/backend/internal/model"
@@ -14,6 +15,7 @@ import (
 )
 
 func runTextTask(ctx context.Context, input canvasGenerationInput) (map[string]interface{}, error) {
+	ctx = withChannelProxy(ctx, input.Config)
 	if _, ok := declarativeProtocolAdapterForContext(ctx, input.Config.InterfaceType); ok {
 		return runDeclarativeProtocolTask(ctx, input)
 	}
@@ -55,7 +57,13 @@ func executeProtocolCreateRequest(ctx context.Context, input canvasGenerationInp
 	if body == nil {
 		return nil, nil, errors.New("声明式文本请求体必须是 JSON 对象")
 	}
-	applyTextThinking(body, input, wire)
+	if wire == protocol.TextWireChatCompletion && len(input.ReferenceVideos) > 0 && qwenOmniChatVideo(input.Config) {
+		body["modalities"] = []string{"text"}
+		input.StreamText = true
+	}
+	if !applyQianwenDetailThinking(body, input, wire) && !applyQianwenViralThinking(body, input, wire) {
+		applyTextThinking(body, input, wire)
+	}
 	spec.Body = body
 	if !input.StreamText {
 		data, err := executeProtocolRequest(ctx, input.Config, spec)
@@ -85,6 +93,54 @@ func executeProtocolCreateRequest(ctx context.Context, input canvasGenerationInp
 		return nil, nil, errors.New("流式文本接口没有返回内容")
 	}
 	return data, &protocol.Result{Text: text, Reasoning: stringField(parsed, "reasoning")}, nil
+}
+
+// The official Flash gateway defaults to thinking. Long, progressive detail
+// plans need to deliver usable pages before the shared text task deadline.
+func applyQianwenDetailThinking(body map[string]interface{}, input canvasGenerationInput, wire string) bool {
+	progressive, _ := input.Metadata["ecommerceProgressive"].(bool)
+	if wire != protocol.TextWireChatCompletion || input.Config.Model != "qwen3.8-flash" || !progressive ||
+		metadataString(input.Metadata, "source") != "ecommerce-agent" || metadataString(input.Metadata, "stage") != "planning" ||
+		(input.TextOptions.ThinkingLevel != "" && input.TextOptions.ThinkingLevel != ThinkingIntentAuto) ||
+		(input.Config.CapabilityConfig != nil && input.Config.CapabilityConfig.Text != nil && input.Config.CapabilityConfig.Text.Thinking != nil) {
+		return false
+	}
+	draft, _ := input.Metadata["ecommerceDraft"].(map[string]any)
+	if stringValue(draft["imageType"]) != "detail" {
+		return false
+	}
+	base, err := url.Parse(input.Config.BaseURL)
+	if err != nil || base.Hostname() != "maas.qianwenaiapi.com" {
+		return false
+	}
+	body["enable_thinking"] = false
+	return true
+}
+
+// Honor the script editor's explicit off choice when this specific upstream
+// has no administrator-declared thinking mapping and otherwise defaults on.
+// A declared model contract, other tasks, hosts and deep choices are untouched.
+func applyQianwenViralThinking(body map[string]interface{}, input canvasGenerationInput, wire string) bool {
+	if wire != protocol.TextWireChatCompletion ||
+		metadataString(input.Metadata, "source") != "viral-script" || metadataString(input.Metadata, "stage") != "planning" ||
+		input.TextOptions.ThinkingLevel != ThinkingLevelOff ||
+		(input.Config.CapabilityConfig != nil && input.Config.CapabilityConfig.Text != nil && input.Config.CapabilityConfig.Text.Thinking != nil) {
+		return false
+	}
+	base, err := url.Parse(input.Config.BaseURL)
+	if err != nil || base.Hostname() != "maas.qianwenaiapi.com" {
+		return false
+	}
+	switch input.Config.Model {
+	case "qwen3.8-flash":
+		body["enable_thinking"] = false
+		return true
+	case "qwen3.8-omni-flash":
+		body["reasoning_effort"] = "none"
+		return true
+	default:
+		return false
+	}
 }
 
 func runLegacyTextTask(ctx context.Context, input canvasGenerationInput) (map[string]interface{}, error) {
@@ -136,13 +192,23 @@ func runChatCompletionsTextTask(ctx context.Context, input canvasGenerationInput
 	}
 	messages = append(messages, map[string]interface{}{"role": "user", "content": userContent})
 	body := map[string]interface{}{"model": input.Config.Model, "messages": messages}
-	applyTextThinking(body, input, "chat-completion")
+	if len(input.ReferenceVideos) > 0 && qwenOmniChatVideo(input.Config) {
+		body["modalities"] = []string{"text"}
+		input.StreamText = true
+	}
+	if !applyQianwenDetailThinking(body, input, protocol.TextWireChatCompletion) && !applyQianwenViralThinking(body, input, protocol.TextWireChatCompletion) {
+		applyTextThinking(body, input, "chat-completion")
+	}
 	applyTextOutputLimit(body, input.MaxOutputTokens, "max_tokens")
 	result, err := requestTextProvider(ctx, input.Config, "/chat/completions", body, "chat-completion", input.StreamText, input.OnTextDelta)
 	if err != nil {
 		return nil, err
 	}
 	return providerTextTaskResult(result), nil
+}
+
+func qwenOmniChatVideo(config providerConfig) bool {
+	return config.InterfaceType == string(model.ChannelInterfaceChatCompletion) && strings.EqualFold(strings.TrimSpace(config.Model), "qwen3.8-omni-flash")
 }
 
 func runClaudeTextTask(ctx context.Context, input canvasGenerationInput) (map[string]interface{}, error) {

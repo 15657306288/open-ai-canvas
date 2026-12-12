@@ -2,8 +2,7 @@ import { scopedLocalStorage } from "@/lib/user-scope";
 
 import type { ToolbarId, ToolbarPrefs } from "./tool-definition";
 
-const STORAGE_VERSION = "v1";
-const storageKey = (toolbar: ToolbarId) => `canvas-toolbar-prefs-${toolbar}-${STORAGE_VERSION}`;
+const storageKey = (toolbar: ToolbarId, version = toolbar === "selection" ? "v2" : "v1") => `canvas-toolbar-prefs-${toolbar}-${version}`;
 
 export const CANVAS_MODE_TOOL_ID = "tool-canvas-mode";
 export const LEGACY_CANVAS_MODE_TOOL_IDS = ["tool-move", "tool-box-select"] as const;
@@ -14,10 +13,17 @@ export const LEGACY_CANVAS_MODE_TOOL_IDS = ["tool-move", "tool-box-select"] as c
 export function readToolbarPrefs(toolbar: ToolbarId): ToolbarPrefs | null {
     try {
         const stored = scopedLocalStorage.getItem(storageKey(toolbar));
-        if (!stored) return null;
-        const parsed = JSON.parse(stored) as unknown;
+        const legacySelectionPrefs = toolbar === "selection" && !stored ? scopedLocalStorage.getItem(storageKey(toolbar, "v1")) : null;
+        const raw = stored ?? legacySelectionPrefs;
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as unknown;
         if (!isPrefsShape(parsed)) return null;
         const prefs: ToolbarPrefs = { order: Array.isArray(parsed.order) ? parsed.order.filter((id) => typeof id === "string") : [], hidden: Array.isArray(parsed.hidden) ? parsed.hidden.filter((id) => typeof id === "string") : [] };
+        if (legacySelectionPrefs) {
+            // V1 defaults hid the grid tool. Show it once for existing users; V2 keeps later visibility choices.
+            prefs.hidden = prefs.hidden.filter((id) => id !== "selection-arrange-grid");
+            persistToolbarPrefs(toolbar, prefs);
+        }
         return migrateToolbarPrefs(toolbar, prefs);
     } catch {
         return null;
@@ -35,6 +41,7 @@ export function persistToolbarPrefs(toolbar: ToolbarId, prefs: ToolbarPrefs) {
 export function clearToolbarPrefs(toolbar: ToolbarId) {
     try {
         scopedLocalStorage.removeItem(storageKey(toolbar));
+        if (toolbar === "selection") scopedLocalStorage.removeItem(storageKey(toolbar, "v1"));
     } catch {
         // 忽略
     }

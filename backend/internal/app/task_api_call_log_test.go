@@ -51,14 +51,55 @@ func TestVideoPollLogSchedulesNextCheckThirtySecondsLater(t *testing.T) {
 		t.Fatal("next poll time is nil")
 	}
 	delay := stored.NextPollAt.Sub(startedAt)
-	if delay < 30*time.Second || delay > 31*time.Second {
-		t.Fatalf("next poll delay = %s, want approximately 30s", delay)
+	if delay < defaultVideoPollInterval || delay > defaultVideoPollInterval+time.Second {
+		t.Fatalf("next poll delay = %s, want approximately %s", delay, defaultVideoPollInterval)
 	}
-	if err := db.First(&root, "id = ?", root.ID).Error; err != nil || root.PollCount != 1 {
-		t.Fatalf("poll did not update the original request: %v", err)
-	}
-	if err := db.First(&failure, "id = ?", failure.ID).Error; err != nil || failure.Status != model.ApiCallStatusFailed || failure.ErrorCode != "provider_state_unlogged" {
-		t.Fatalf("successful poll overwrote the task failure: %+v, %v", failure, err)
+}
+
+func TestImagePollUpdatesVisibleCreateLogWithoutExtraBillableRows(t *testing.T) {
+	for _, outcome := range []struct {
+		name, providerStatus string
+		status               model.ApiCallStatus
+	}{
+		{name: "success", providerStatus: "succeeded", status: model.ApiCallStatusSucceeded},
+		{name: "failure", providerStatus: "failed", status: model.ApiCallStatusFailed},
+	} {
+		t.Run(outcome.name, func(t *testing.T) {
+			db, err := gorm.Open(sqlite.Open("file:"+newID()+"?mode=memory&cache=shared"), &gorm.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.AutoMigrate(&model.Task{}, &model.ApiCallLog{}, &model.ModelPricing{}); err != nil {
+				t.Fatal(err)
+			}
+			task := model.Task{ID: "task-1", UserID: "user-1", Type: "canvas_image", Status: model.TaskStatusRunning}
+			if err := db.Create(&task).Error; err != nil {
+				t.Fatal(err)
+			}
+			root := model.ApiCallLog{ID: "create-1", UserID: task.UserID, TaskID: task.ID, Capability: "image", RequestKind: "create", ProviderRequestID: "img-1", ProviderStatus: "queued", Status: model.ApiCallStatusSucceeded, Billable: true, CreatedAt: time.Now()}
+			if err := db.Create(&root).Error; err != nil {
+				t.Fatal(err)
+			}
+			service := &Service{repo: repository.New(db)}
+			poll := model.ApiCallLog{ID: "poll-1", UserID: task.UserID, TaskID: task.ID, Capability: "image", RequestKind: "poll", ProviderRequestID: "img-1", ProviderStatus: outcome.providerStatus, Status: outcome.status, StatusCode: 200, MediaCount: 1, CreatedAt: time.Now().Add(time.Second)}
+			if err := service.LogAPICall(poll); err != nil {
+				t.Fatal(err)
+			}
+			var stored model.ApiCallLog
+			if err := db.First(&stored, "id = ?", root.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if stored.ProviderStatus != outcome.providerStatus || stored.Status != outcome.status || stored.PollCount != 1 || stored.MediaCount != 1 {
+				t.Fatalf("image create log not reconciled: %#v", stored)
+			}
+			var count int64
+			if err := db.Model(&model.ApiCallLog{}).Count(&count).Error; err != nil {
+				t.Fatal(err)
+			}
+			if count != 1 {
+				t.Fatalf("visible log count = %d, want 1", count)
+			}
+		})
 	}
 }
 

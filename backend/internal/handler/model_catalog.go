@@ -30,6 +30,7 @@ func RegisterModelCatalogRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"quote": quote})
 	})
 	r.GET("/model-catalog", func(c *gin.Context) {
+		c.Header("Cache-Control", "private, no-store")
 		expectedUser := c.GetHeader("X-Canvas-Expected-User")
 		if sessionCookie(c) == "" && (expectedUser == "" || expectedUser == "guest") {
 			catalog, err := svc.ModelCatalogForGuest()
@@ -40,12 +41,12 @@ func RegisterModelCatalogRoutes(r *gin.RouterGroup, svc *service.Service) {
 			ok(c, catalog)
 			return
 		}
-		user, err := currentUser(c, svc)
+		actor, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		catalog, err := svc.ModelCatalogForUser(user, nil)
+		catalog, err := svc.ModelCatalogForUser(actor, nil)
 		if err != nil {
 			failService(c, err)
 			return
@@ -54,7 +55,8 @@ func RegisterModelCatalogRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 
 	r.POST("/model-catalog/available", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		c.Header("Cache-Control", "private, no-store")
+		actor, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
@@ -64,7 +66,7 @@ func RegisterModelCatalogRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, errors.New("模型能力请求格式错误"))
 			return
 		}
-		catalog, err := svc.ModelCatalogForUser(user, &intent)
+		catalog, err := svc.ModelCatalogForUser(actor, &intent)
 		if err != nil {
 			failService(c, err)
 			return

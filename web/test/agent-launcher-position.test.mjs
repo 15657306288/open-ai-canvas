@@ -27,11 +27,11 @@ test("launcher stays within all four edges and clamps after a viewport shrink", 
     expect(clampAgentLauncherPosition(start, { width: 90, height: 90 })).toEqual({ right: 7, bottom: 7 });
 });
 
-test("the default workspace anchor clears pagination without moving an editor or a manually positioned launcher", () => {
+test("default anchors clear workspace pagination and phone canvas tools while preserving manually positioned launchers", () => {
     const mobile = { width: 390, height: 844 };
     expect(restoreAgentLauncherPosition(null, viewport, undefined, false).bottom).toBe(120);
     expect(restoreAgentLauncherPosition(null, mobile, undefined, false).bottom).toBe(184);
-    expect(restoreAgentLauncherPosition(null, mobile, undefined, true)).toEqual(start);
+    expect(restoreAgentLauncherPosition(null, mobile, undefined, true)).toEqual({ right: 20, bottom: 144 });
     expect(restoreAgentLauncherPosition(JSON.stringify(start), mobile, undefined, false)).toEqual(start);
 });
 
@@ -188,7 +188,8 @@ test("production handlers support keyboard movement and viewport resizing", () =
     h.fire("onKeyDown", { key: "ArrowUp", shiftKey: true });
     expect(h.state.position).toEqual({ right: 30, bottom: 60 });
     h.resize(100, 100);
-    expect(h.state.position).toEqual({ right: 12, bottom: 12 });
+    // The launcher keeps its existing 20px minimum bottom clearance.
+    expect(h.state.position).toEqual({ right: 12, bottom: 20 });
     h.fire("onClick", { detail: 0 });
     expect(h.opens).toBe(1);
 });

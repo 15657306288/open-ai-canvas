@@ -3,15 +3,17 @@ import { Check, Flame, Info, Search, X } from "lucide-react";
 
 import {
     DRAMA_STYLE_CATEGORIES,
+    DRAMA_STYLE_COLLECTIONS,
+    DRAMA_STYLES,
     DRAMA_STYLE_FORMS,
     DRAMA_STYLE_THEMES,
     filterDramaStyles,
     findDramaStyle,
     getDramaStyleComposition,
     parseDramaStyleId,
-    styleCoverBackground,
     updateDramaStyleComposition,
     type DramaStyleCategory,
+    type DramaStyleCollection,
     type DramaStyleFormId,
     type DramaStyleThemeId,
 } from "@/lib/drama/drama-styles";
@@ -113,20 +115,21 @@ export function StyleCompositionPicker({ value, onChange, disabled = false, comp
     );
 }
 
-/** 自由组合是主入口，预设库保留为折叠的快捷入口。 */
+/** 预设单击即应用；自由组合保留为进阶入口，筛选不会改变项目已选风格。 */
 export function DramaStylePicker({ value, onChange, disabled = false }: Omit<StyleCompositionPickerProps, "compact">) {
-    const [category, setCategory] = useState<CategoryKey>("hot");
+    const [category, setCategory] = useState<CategoryKey>("all");
+    const [collection, setCollection] = useState<"all" | DramaStyleCollection>("all");
     const [query, setQuery] = useState("");
-    const styles = useMemo(() => filterDramaStyles(query ? "all" : category, query), [category, query]);
+    const styles = useMemo(() => filterDramaStyles(category, query, collection), [category, query, collection]);
     const selected = findDramaStyle(value);
     const [detailId, setDetailId] = useState<string | null>(null);
-    const counts = useMemo(() => Object.fromEntries(DRAMA_STYLE_CATEGORIES.map((item) => [item.key, filterDramaStyles(item.key, "").length])), []);
+    const counts = useMemo(() => Object.fromEntries(DRAMA_STYLE_CATEGORIES.map((item) => [item.key, filterDramaStyles(item.key, query, collection).length])), [query, collection]);
     return (
         <section className="drama-styles">
             <div className="drama-styles-head">
                 <div className="min-w-0">
                     <h2>视觉风格</h2>
-                    <p>表现形式与题材可分别选择，统一全剧角色、场景和镜头的画风</p>
+                    <p>{DRAMA_STYLES.length} 个风格预设，选中后应用于短剧策划、角色场景、图片与视频</p>
                 </div>
                 {selected ? (
                     <button type="button" className="drama-styles-detail-link" onClick={() => setDetailId(selected.id)}>
@@ -134,15 +137,11 @@ export function DramaStylePicker({ value, onChange, disabled = false }: Omit<Sty
                     </button>
                 ) : null}
             </div>
-            <StyleCompositionPicker value={value} onChange={onChange} disabled={disabled} compact={false} />
-            <details className="drama-style-presets">
-                <summary>
-                    风格预设 <span>可选快捷入口</span>
-                </summary>
+            <div className="drama-style-presets">
                 <div className="drama-style-presets-body">
                     <label className="drama-search drama-styles-search">
                         <Search className="size-3.5 shrink-0 opacity-40" />
-                        <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索预设，如 霸总、仙侠" aria-label="搜索风格预设" />
+                        <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索风格，如 水墨、毛线、赛博" aria-label="搜索风格预设" />
                         {query ? (
                             <button type="button" onClick={() => setQuery("")} aria-label="清空搜索">
                                 <X className="size-3.5 opacity-40" />
@@ -155,10 +154,9 @@ export function DramaStylePicker({ value, onChange, disabled = false }: Omit<Sty
                                 key={item.key}
                                 type="button"
                                 role="tab"
-                                aria-selected={!query && category === item.key}
+                                aria-selected={category === item.key}
                                 className="drama-styles-tab"
                                 onClick={() => {
-                                    setQuery("");
                                     setCategory(item.key);
                                 }}
                             >
@@ -168,20 +166,40 @@ export function DramaStylePicker({ value, onChange, disabled = false }: Omit<Sty
                             </button>
                         ))}
                     </div>
+                    <div className="drama-style-collections" role="group" aria-label="风格系列">
+                        {[["all", "全部系列"], ...DRAMA_STYLE_COLLECTIONS].map(([key, label]) => (
+                            <button
+                                key={key}
+                                type="button"
+                                className="drama-style-composition-theme"
+                                aria-pressed={collection === key}
+                                onClick={() => {
+                                    setCollection(key as "all" | DramaStyleCollection);
+                                    setCategory("all");
+                                }}
+                            >
+                                {label}
+                            </button>
+                        ))}
+                    </div>
+                    <p className="drama-style-composition-selection" role="status">
+                        {selected ? (
+                            <>
+                                当前风格：<strong>{selected.name}</strong> ·{" "}
+                            </>
+                        ) : null}
+                        找到 {styles.length} 个预设
+                    </p>
                     <div className="drama-style-grid thin-scrollbar" role="group" aria-label="风格预设">
                         {styles.map((style) => {
                             const active = style.id === value;
                             return (
                                 <div key={style.id} className="drama-style" data-active={active || undefined}>
                                     <button type="button" aria-pressed={active} className="drama-style-pick" disabled={disabled} onClick={() => onChange(style.id)} title={disabled ? "正在保存，请稍候再调整风格" : style.description}>
-                                        <span className="drama-style-swatch" style={{ background: styleCoverBackground(style) }}>
-                                            {!style.cover ? (
-                                                <span className="drama-style-glyph" aria-hidden>
-                                                    {style.name.replace(/^3D\s*/, "").slice(0, 2)}
-                                                </span>
-                                            ) : null}
+                                        <span className="drama-style-swatch">
+                                            <img className="drama-style-cover-image" src={style.cover} alt={`${style.name}风格封面`} loading="lazy" decoding="async" width={640} height={800} />
                                             {style.hot ? (
-                                                <span className="drama-style-hot" title="爆款">
+                                                <span className="drama-style-hot" title="精选">
                                                     <Flame className="size-2.5" />
                                                 </span>
                                             ) : null}
@@ -202,8 +220,30 @@ export function DramaStylePicker({ value, onChange, disabled = false }: Omit<Sty
                                 </div>
                             );
                         })}
-                        {!styles.length ? <div className="col-span-full py-10 text-center text-[var(--fs-label)] text-foreground/45">没有找到“{query}”相关的风格</div> : null}
+                        {!styles.length ? (
+                            <div className="drama-style-no-results">
+                                没有符合条件的风格。
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setQuery("");
+                                        setCategory("all");
+                                        setCollection("all");
+                                    }}
+                                >
+                                    清除筛选
+                                </button>
+                            </div>
+                        ) : null}
                     </div>
+                </div>
+            </div>
+            <details className="drama-style-presets">
+                <summary>
+                    自由组合<span>分别调整表现形式与题材</span>
+                </summary>
+                <div className="drama-style-presets-body">
+                    <StyleCompositionPicker value={value} onChange={onChange} disabled={disabled} compact={false} />
                 </div>
             </details>
             <DramaStyleDetailModal

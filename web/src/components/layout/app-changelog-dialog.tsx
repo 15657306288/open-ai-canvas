@@ -1,48 +1,41 @@
-import { motion, useReducedMotion } from "motion/react";
 import { ScrollText } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { useTranslation } from "react-i18next";
 
-import { AppModal } from "@/components/ui/product/app-modal/app-modal";
-import { aceternityMotion } from "@/lib/aceternity-motion";
+import { AppDrawer } from "@/components/ui/product/app-drawer";
+import { BrandLogoFrame } from "@/components/brand/brand-logo";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { updateAnnouncementVersion } from "@/lib/update-announcement";
 import { UpdateAnnouncementContent } from "./update-announcement-content";
+import "./app-changelog-drawer.css";
 
 export function AppChangelogDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
     const { t } = useTranslation();
-    const reducedMotion = useReducedMotion();
     const updates = useAppearanceStore((state) => state.appearance.updates);
     const custom = Boolean(updates?.enabled);
     const version = updateAnnouncementVersion(updates, __APP_VERSION__);
 
     return (
-        <AppModal
-            rootClassName="app-spatial-modal app-changelog-modal"
+        <AppDrawer
+            rootClassName="app-changelog-drawer"
             title={
                 <div className="app-changelog-heading">
                     <span className="app-changelog-heading-icon">
-                        <ScrollText className="size-4" />
+                        <BrandLogoFrame className="app-changelog-brand-logo" logoClassName="size-5 object-contain" alt="" fallback={<ScrollText className="size-4" />} />
                     </span>
                     <div className="app-changelog-heading-copy">
-                        <div className="app-changelog-heading-title">{custom ? t("account.layout.changelog.announcements") : t("account.layout.changelog.log")}</div>
-                        <div className="app-changelog-heading-description">{custom ? t("account.layout.changelog.announcementsDescription") : t("account.layout.changelog.logDescription")}</div>
+                        <div className="app-changelog-heading-title">{t("workspace.changelog.title")}</div>
+                        <div className="app-changelog-heading-description">{custom ? t("workspace.changelog.customDescription") : t("workspace.changelog.defaultDescription")}</div>
                     </div>
-                    <span className="app-changelog-current-version">{t("account.layout.changelog.currentVersion", { version })}</span>
                 </div>
             }
             open={open}
-            width={820}
-            footer={null}
-            centered
-            onCancel={onClose}
-            modalRender={(node) => (
-                <motion.div initial={reducedMotion ? false : { opacity: 0, y: 14, scale: 0.975 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: aceternityMotion.duration.panel, ease: aceternityMotion.easing.enter }}>
-                    {node}
-                </motion.div>
-            )}
+            placement="right"
+            width="min(760px, 100vw)"
+            onClose={onClose}
         >
             <div className="app-changelog-scroll thin-scrollbar">
+                <span className="app-changelog-current-version">{t("account.layout.changelog.currentVersion", { version })}</span>
                 {custom && updates ? (
                     <UpdateAnnouncementContent value={updates} />
                 ) : (
@@ -71,6 +64,6 @@ export function AppChangelogDialog({ open, onClose }: { open: boolean; onClose: 
                     </ReactMarkdown>
                 )}
             </div>
-        </AppModal>
+        </AppDrawer>
     );
 }

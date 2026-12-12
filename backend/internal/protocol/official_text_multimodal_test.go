@@ -58,8 +58,8 @@ func TestOfficialTextMultimodalCompatibleProfiles(t *testing.T) {
 			})
 		}
 	}
-	if count != 25 {
-		t.Fatalf("compatible text profiles covered = %d, want 25 (Azure covered separately)", count)
+	if count != 31 {
+		t.Fatalf("compatible text profiles covered = %d, want 31 (Azure covered separately)", count)
 	}
 }
 

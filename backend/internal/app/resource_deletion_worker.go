@@ -66,51 +66,18 @@ func (s *Service) cleanupDetachedResources() {
 }
 
 func (s *Service) cleanupDetachedUserResources(userID string, candidates []model.Resource) error {
+	// 引用快照要逐行扫描该用户全部任务与任务日志正文，大账号一次就要一分多钟。持有 storageMu
+	// 扫描会让同一时间所有用户的任务创建、上传和保存一起卡住，所以先在锁外找出疑似无引用的资源，
+	// 锁内只对这一小部分重新确认后再删；锁内的扫描量随待删资源数量缩小。
+	detached, err := s.detachedUserResources(userID, candidates)
+	if err != nil || len(detached) == 0 {
+		return err
+	}
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
-	resourceIDs := make([]string, 0, len(candidates))
-	candidateSet := make(map[string]struct{}, len(candidates))
-	for _, resource := range candidates {
-		resourceIDs = append(resourceIDs, resource.ID)
-		candidateSet[resource.ID] = struct{}{}
-	}
-	snapshot, err := s.repo.ResourceReferenceSnapshot(userID, "", resourceIDs)
-	if err != nil {
+	detached, err = s.detachedUserResources(userID, detached)
+	if err != nil || len(detached) == 0 {
 		return err
-	}
-	referenced := map[string]struct{}{}
-	retained, err := s.repo.OfficialRecommendationResourceIDs()
-	if err != nil {
-		return err
-	}
-	for resourceID := range retained {
-		referenced[resourceID] = struct{}{}
-	}
-	// Site assets are global references and are not part of a user's canvas snapshot.
-	for resourceID := range s.appearanceResourceReferences(resourceIDs) {
-		referenced[resourceID] = struct{}{}
-	}
-	for _, reference := range snapshot.Direct {
-		if _, exists := candidateSet[reference.ResourceID]; exists {
-			referenced[reference.ResourceID] = struct{}{}
-		}
-	}
-	for _, document := range snapshot.Documents {
-		for resourceID := range documentReferencedResourceIDs(document.PrimaryJSON, candidateSet) {
-			referenced[resourceID] = struct{}{}
-		}
-		for resourceID := range documentReferencedResourceIDs(document.SecondaryJSON, candidateSet) {
-			referenced[resourceID] = struct{}{}
-		}
-	}
-	detached := make([]model.Resource, 0, len(candidates))
-	for _, resource := range candidates {
-		if _, exists := referenced[resource.ID]; !exists {
-			detached = append(detached, resource)
-		}
-	}
-	if len(detached) == 0 {
-		return nil
 	}
 	detachedIDs := make([]string, 0, len(detached))
 	for _, resource := range detached {
@@ -139,6 +106,59 @@ func (s *Service) cleanupDetachedUserResources(userID string, candidates []model
 		s.runWorkerTask(func() { s.drainResourceDeletionJobs(len(deletionJobs)) })
 	}
 	return nil
+}
+
+// detachedUserResources 返回候选资源中没有任何业务引用的部分。
+func (s *Service) detachedUserResources(userID string, candidates []model.Resource) ([]model.Resource, error) {
+	resourceIDs := make([]string, 0, len(candidates))
+	candidateSet := make(map[string]struct{}, len(candidates))
+	for _, resource := range candidates {
+		resourceIDs = append(resourceIDs, resource.ID)
+		candidateSet[resource.ID] = struct{}{}
+	}
+	snapshot, err := s.repo.ResourceReferenceSnapshot(userID, "", resourceIDs)
+	if err != nil {
+		return nil, err
+	}
+	referenced := map[string]struct{}{}
+	retained, err := s.repo.OfficialRecommendationResourceIDs()
+	if err != nil {
+		return nil, err
+	}
+	for resourceID := range retained {
+		referenced[resourceID] = struct{}{}
+	}
+	// Site assets are global references and are not part of a user's canvas snapshot.
+	for resourceID := range s.appearanceResourceReferences(resourceIDs) {
+		referenced[resourceID] = struct{}{}
+	}
+	skillCoverReferences, err := s.skillCoverResourceReferences(resourceIDs)
+	if err != nil {
+		return nil, err
+	}
+	for resourceID := range skillCoverReferences {
+		referenced[resourceID] = struct{}{}
+	}
+	for _, reference := range snapshot.Direct {
+		if _, exists := candidateSet[reference.ResourceID]; exists {
+			referenced[reference.ResourceID] = struct{}{}
+		}
+	}
+	for _, document := range snapshot.Documents {
+		for resourceID := range documentReferencedResourceIDs(document.PrimaryJSON, candidateSet) {
+			referenced[resourceID] = struct{}{}
+		}
+		for resourceID := range documentReferencedResourceIDs(document.SecondaryJSON, candidateSet) {
+			referenced[resourceID] = struct{}{}
+		}
+	}
+	detached := make([]model.Resource, 0, len(candidates))
+	for _, resource := range candidates {
+		if _, exists := referenced[resource.ID]; !exists {
+			detached = append(detached, resource)
+		}
+	}
+	return detached, nil
 }
 
 func (s *Service) cleanupExpiredArchivedAssets() {

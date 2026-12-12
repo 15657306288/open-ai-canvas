@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,20 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 )
+
+// Legacy OpenAI-compatible adapters apply only to hosts selected by the deployment.
+func providerUsesConfiguredHost(baseURL, env string) bool {
+	endpoint, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || endpoint.Hostname() == "" {
+		return false
+	}
+	for _, hostname := range strings.Split(os.Getenv(env), ",") {
+		if strings.EqualFold(endpoint.Hostname(), strings.TrimSpace(hostname)) {
+			return true
+		}
+	}
+	return false
+}
 
 func postGeminiJSON(ctx context.Context, config providerConfig, path string, body interface{}, target interface{}) error {
 	data, err := json.Marshal(body)
@@ -99,6 +114,15 @@ func postStreamingBinary(ctx context.Context, config providerConfig, path string
 	req.Header.Set("Accept", "text/event-stream")
 	ApplyOutboundHeaders(req, config.Headers)
 	return doBinaryWithConsumer(req, onChunk)
+}
+
+// withChannelProxy 把服务端解析出的系统渠道代理放进请求上下文，让不经过任务队列的调用（电商 Agent、
+// 爆款复刻分析等）也走渠道配置的代理；国内服务器访问境外中转站依赖它。
+func withChannelProxy(ctx context.Context, config providerConfig) context.Context {
+	if config.proxyURL == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, providerProxyURLKey{}, config.proxyURL)
 }
 
 func postJSON(ctx context.Context, config providerConfig, path string, body interface{}, target interface{}) error {
@@ -282,7 +306,10 @@ func doBinaryWithConsumer(req *http.Request, onChunk func(string, []byte)) ([]by
 		runtimeService = metadata.Service
 		coordinator = metadata.Service.coordinator
 		channelID = metadata.ChannelID
-		channelProxyURL = metadata.ProxyURL
+		// 任务元数据带了渠道代理时以它为准；没带时保留调用方按渠道配置放进上下文的代理（如电商/复刻分析）。
+		if metadata.ProxyURL != "" {
+			channelProxyURL = metadata.ProxyURL
+		}
 		policy, err := metadata.Service.RuntimePolicy()
 		if err != nil {
 			err = fmt.Errorf("读取生成资源限制失败：%w", err)
@@ -324,6 +351,23 @@ func doBinaryWithConsumer(req *http.Request, onChunk func(string, []byte)) ([]by
 		return nil, "", err
 	}
 	ApplyDefaultOutboundHeaders(req)
+	if requestKind == "create" && req.Method == http.MethodPost {
+		if metadata, ok := req.Context().Value(providerAnalyticsKey{}).(providerAnalyticsContext); ok && metadata.SmartRouteActive && metadata.Service != nil && metadata.RouteAttemptID != "" {
+			marker, _ := req.Context().Value(providerOutboundMarkerContext{}).(*providerOutboundMarker)
+			if marker == nil {
+				return nil, "", errors.New("路由请求缺少出站状态标识")
+			}
+			marker.mu.Lock()
+			if !marker.started {
+				if err := metadata.Service.repo.MarkRouteAttemptOutboundStarted(metadata.RouteAttemptID); err != nil {
+					marker.mu.Unlock()
+					return nil, "", fmt.Errorf("未能持久化上游出站状态，已停止提交：%w", err)
+				}
+				marker.started = true
+			}
+			marker.mu.Unlock()
+		}
+	}
 	client := providerRequestClient(requestTimeout, channelProxyURL, requestKind)
 	resp, err := client.Do(req)
 	if err != nil {
@@ -379,7 +423,11 @@ func doBinaryWithConsumer(req *http.Request, onChunk func(string, []byte)) ([]by
 		if runtimeService != nil && !cacheManagementRequest {
 			_ = runtimeService.RecordChannelResult(req.Context(), channelID, resp.StatusCode >= 500)
 		}
-		httpErr := providerHTTPError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(data), RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())}
+		correlationID := firstNonEmpty(resp.Header.Get("X-Request-ID"), resp.Header.Get("X-Correlation-ID"), resp.Header.Get("Request-ID"))
+		if len(correlationID) > 160 || strings.ContainsAny(correlationID, "\r\n/?&= ") {
+			correlationID = ""
+		}
+		httpErr := providerHTTPError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(data), RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()), RequestID: correlationID}
 		recordProviderRequest(req, startedAt, resp.StatusCode, data, httpErr)
 		return nil, "", httpErr
 	}
@@ -458,7 +506,7 @@ func recordProviderRequest(req *http.Request, startedAt time.Time, statusCode in
 	}
 	callLog := model.ApiCallLog{
 		APICallProtocol: metadata.Protocol,
-		UserID:          metadata.UserID, TraceID: metadata.TraceID, RequestID: metadata.RequestID, ChannelID: metadata.ChannelID, TaskID: metadata.TaskID, BillingOrderID: metadata.BillingOrderID,
+		UserID:          metadata.UserID, TraceID: metadata.TraceID, RequestID: metadata.RequestID, ChannelID: metadata.ChannelID, TaskID: metadata.TaskID, RouteAttemptID: metadata.RouteAttemptID, BillingOrderID: metadata.BillingOrderID,
 		Source: "backend-task", Capability: metadata.Capability, Operation: metadata.Operation,
 		RequestKind: requestKind, Billable: providerRequestIsBillable(req.Method, requestKind),
 		APIFormat: apiFormat, Method: req.Method, Path: req.URL.Path, Model: metadata.Model,

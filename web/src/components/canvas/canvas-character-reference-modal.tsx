@@ -1,6 +1,6 @@
 import { App, Button, Input } from "antd";
 import { AudioLines, IdCard, ImageIcon, Mic, Pause, Play } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -14,9 +14,9 @@ import { fetchOfficialAssetReference } from "@/services/api/official-assets";
 import { CharacterStudioOutfitManager } from "@/components/canvas/character-outfit-bar";
 import { buildCharacterOutfitPersistence, parseCharacterOutfits, resolveActiveCharacterOutfit, type CharacterOutfit } from "@/components/canvas/character-outfits";
 
-type Tab = "profile" | "visual" | "voice";
+export type CharacterStudioTab = "profile" | "visual" | "voice";
 type FieldKey = "role" | "aliases" | "appearance" | "physique" | "clothing" | "personality" | "props" | "consistencyPrompt" | "multiViewPrompt" | "voiceLanguage" | "voiceAge" | "voiceTimbre";
-type Drafts = Record<FieldKey | "name", string>;
+export type CharacterProfileDrafts = Record<FieldKey | "name", string>;
 
 const FIELD_GROUPS: Array<{ id: "identity" | "appearance" | "voice"; fields: Array<{ key: FieldKey; wide?: boolean }> }> = [
     { id: "identity", fields: [{ key: "role" }, { key: "aliases" }, { key: "personality", wide: true }] },
@@ -25,13 +25,43 @@ const FIELD_GROUPS: Array<{ id: "identity" | "appearance" | "voice"; fields: Arr
 ];
 const FIELD_KEYS = FIELD_GROUPS.flatMap((group) => group.fields.map((field) => field.key));
 
-function draftsFrom(name: string, definition: Record<string, unknown>): Drafts {
-    const drafts = { name } as Drafts;
+export function characterProfileDrafts(name: string, definition: Record<string, unknown>): CharacterProfileDrafts {
+    const drafts = { name } as CharacterProfileDrafts;
     FIELD_KEYS.forEach((key) => {
         const value = definition[key];
         drafts[key] = key === "aliases" ? (Array.isArray(value) ? value.filter((item) => typeof item === "string").join("，") : "") : typeof value === "string" ? value : "";
     });
     return drafts;
+}
+
+export function CharacterStudioModal({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
+    return (
+        <AppModal open={open} onCancel={onClose} footer={null} centered width="min(1120px, calc(100vw - 32px))" flush styles={{ mask: { backdropFilter: "blur(5px)" } }}>
+            {children}
+        </AppModal>
+    );
+}
+
+export function CharacterStudioLayout({ stage, tab, onTabChange, children, footer }: {
+    stage: ComponentProps<typeof CharacterStage>;
+    tab: CharacterStudioTab;
+    onTabChange: (tab: CharacterStudioTab) => void;
+    children: ReactNode;
+    footer?: ReactNode;
+}) {
+    const id = useId();
+    return (
+        <div data-canvas-no-zoom className="grid h-[min(760px,calc(100dvh-48px))] min-h-0 grid-rows-[minmax(240px,38dvh)_minmax(0,1fr)] overflow-hidden bg-background text-foreground md:grid-cols-[minmax(0,1fr)_minmax(420px,1.05fr)] md:grid-rows-1">
+            <CharacterStage {...stage} />
+            <section className="flex min-h-0 min-w-0 flex-col">
+                <CharacterTabs id={id} value={tab} onChange={onTabChange} />
+                <div key={tab} id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${tab}`} data-canvas-wheel-scroll className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-8 pt-6 sm:px-7">
+                    {children}
+                </div>
+                {footer}
+            </section>
+        </div>
+    );
 }
 
 function coverOf(detail?: ProjectCharacterDetail) {
@@ -65,7 +95,7 @@ export function CanvasCharacterReferenceModal({
         return titles;
     }, [canvasNodes]);
     return (
-        <AppModal open={open && Boolean(node)} title={null} footer={null} destroyOnHidden width="min(1120px, calc(100vw - 32px))" onCancel={onClose} flush>
+        <CharacterStudioModal open={open && Boolean(node)} onClose={onClose}>
             {node?.metadata?.sharedCharacter ? (
                 <SharedCharacterStudio node={node} />
             ) : node?.metadata?.characterAssetId ? (
@@ -73,12 +103,12 @@ export function CanvasCharacterReferenceModal({
             ) : node?.metadata?.officialAssetId ? (
                 <OfficialCharacterStudio key={node.id} node={node} />
             ) : null}
-        </AppModal>
+        </CharacterStudioModal>
     );
 }
 
 function SharedCharacterStudio({ node }: { node: CanvasNodeData }) {
-    const drafts = draftsFrom(node.metadata?.characterName || node.title, node.metadata?.characterDefinition || {});
+    const drafts = characterProfileDrafts(node.metadata?.characterName || node.title, node.metadata?.characterDefinition || {});
     const cover = useCharacterCoverSrc(node.metadata?.characterCoverUrl);
     return (
         <div className="grid h-[min(760px,calc(100dvh-48px))] min-h-0 grid-rows-[minmax(260px,40vh)_minmax(0,1fr)] overflow-hidden bg-background text-foreground md:grid-cols-[minmax(0,1fr)_minmax(420px,1.05fr)] md:grid-rows-1">
@@ -88,7 +118,7 @@ function SharedCharacterStudio({ node }: { node: CanvasNodeData }) {
                 <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-7 py-6">
                     <p className="mb-5 text-sm text-foreground/55">分享画布中的角色资料仅供查看。</p>
                     <fieldset disabled>
-                        <ProfileForm drafts={drafts} onChange={() => {}} />
+                        <CharacterProfileForm drafts={drafts} onChange={() => {}} />
                     </fieldset>
                 </div>
             </section>
@@ -98,7 +128,7 @@ function SharedCharacterStudio({ node }: { node: CanvasNodeData }) {
 
 function OfficialCharacterStudio({ node }: { node: CanvasNodeData }) {
     const definition = node.metadata?.characterDefinition || {};
-    const drafts = draftsFrom(node.metadata?.characterName || node.title, definition);
+    const drafts = characterProfileDrafts(node.metadata?.characterName || node.title, definition);
     const coverId = characterCoverResourceId(node.metadata?.characterCoverUrl);
     const cover = useCharacterCoverSrc(node.metadata?.characterCoverUrl);
     const reference = useQuery({
@@ -115,7 +145,7 @@ function OfficialCharacterStudio({ node }: { node: CanvasNodeData }) {
                 <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-7 py-6">
                     <p className="mb-5 text-sm text-foreground/55">官方角色资料仅供查看。</p>
                     <fieldset disabled>
-                        <ProfileForm drafts={drafts} onChange={() => {}} />
+                        <CharacterProfileForm drafts={drafts} onChange={() => {}} />
                     </fieldset>
                 </div>
             </section>
@@ -142,14 +172,14 @@ function CharacterStudio({ node, assetId, canvasTitles, onUpdated }: { node: Can
     const effectiveDefinition = useMemo(() => (activeOutfit?.clothing !== undefined ? { ...definition, clothing: activeOutfit.clothing } : definition), [definition, activeOutfit?.clothing]);
     // 以序列化结果作依赖，避免每次渲染的新对象反复重置草稿。
     const definitionKey = JSON.stringify(effectiveDefinition);
-    const baseline = useMemo(() => draftsFrom(name, JSON.parse(definitionKey) as Record<string, unknown>), [name, definitionKey]);
-    const [drafts, setDrafts] = useState<Drafts>(baseline);
-    const [tab, setTab] = useState<Tab>("profile");
+    const baseline = useMemo(() => characterProfileDrafts(name, JSON.parse(definitionKey) as Record<string, unknown>), [name, definitionKey]);
+    const [drafts, setDrafts] = useState<CharacterProfileDrafts>(baseline);
+    const [tab, setTab] = useState<CharacterStudioTab>("profile");
     const [busyKey, setBusyKey] = useState("");
     const [addingNewOutfit, setAddingNewOutfit] = useState(false);
     // 服务端数据到达或保存成功后，用新基线覆盖草稿。
     useEffect(() => setDrafts(baseline), [baseline]);
-    const dirty = (Object.keys(baseline) as Array<keyof Drafts>).some((key) => baseline[key].trim() !== drafts[key].trim());
+    const dirty = (Object.keys(baseline) as Array<keyof CharacterProfileDrafts>).some((key) => baseline[key].trim() !== drafts[key].trim());
 
     const coverResourceId = activeOutfit?.resourceId || (detail ? coverOf(detail) : characterCoverResourceId(metadata?.characterCoverUrl));
     const cover = useCharacterCoverSrc(coverResourceId ? resourceFileUrl(coverResourceId) : undefined);
@@ -236,90 +266,92 @@ function CharacterStudio({ node, assetId, canvasTitles, onUpdated }: { node: Can
     };
 
     return (
-        <div className="grid h-[min(760px,calc(100dvh-48px))] min-h-0 grid-rows-[minmax(260px,40vh)_minmax(0,1fr)] overflow-hidden bg-background text-foreground md:grid-cols-[minmax(0,1fr)_minmax(420px,1.05fr)] md:grid-rows-1">
-            <CharacterStage name={drafts.name.trim() || name} role={drafts.role.trim()} cover={cover} hasCover={Boolean(coverResourceId)} voiceName={voiceName} voiceSampleId={voiceSampleId} version={detail?.character.version} />
-            <section className="flex min-h-0 flex-col">
-                <CharacterTabs value={tab} onChange={setTab} />
-                <div id={`character-tab-panel-${tab}`} role="tabpanel" aria-labelledby={`character-tab-${tab}`} className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-7 pb-8 pt-6">
-                    {tab === "profile" ? <ProfileForm drafts={drafts} onChange={(key, value) => setDrafts((current) => ({ ...current, [key]: value }))} /> : null}
-                    {tab === "visual" ? (
-                        <div>
-                            <CharacterStudioOutfitManager
-                                outfits={outfits}
-                                activeOutfitId={activeOutfit?.id || ""}
-                                addingNew={addingNewOutfit}
-                                busy={Boolean(busyKey)}
-                                onSelectOutfit={(id) => {
-                                    setAddingNewOutfit(false);
-                                    setSelectedOutfitId(id);
-                                    if (detail) onUpdated?.(detail, id);
-                                }}
-                                onStartAddNew={() => setAddingNewOutfit(true)}
-                                onCancelAddNew={() => setAddingNewOutfit(false)}
-                                onUpdateOutfitMeta={(id, patch) => {
-                                    const next = outfits.map((item) => (item.id === id ? { ...item, ...patch } : item));
-                                    void saveOutfits(next, id);
-                                }}
-                                onDeleteOutfit={(id) => {
-                                    const next = outfits.filter((item) => item.id !== id);
-                                    if (!next.length) return;
-                                    const nextActive = id === activeOutfit?.id ? next[0].id : activeOutfit?.id || next[0].id;
-                                    void saveOutfits(next, nextActive);
-                                }}
-                            />
-                            <CharacterImageLibrary currentResourceId={addingNewOutfit ? "" : coverResourceId} busyKey={busyKey} canvasTitles={canvasTitles} onPick={(id) => void bindImage(id)} onUpload={(file) => void upload(file, "image")} />
-                        </div>
-                    ) : null}
-                    {tab === "voice" ? (
-                        <div className="space-y-5">
-                            {voiceName ? (
-                                <div className="flex items-center justify-between gap-3 rounded-lg bg-foreground/[.04] px-4 py-3">
-                                    <span className="min-w-0">
-                                        <span className="block text-[var(--fs-label)] text-foreground/45">{t("canvasA.characterStudio.currentVoice")}</span>
-                                        <span className="block truncate text-sm font-medium">{voiceName}</span>
-                                    </span>
-                                    <button
-                                        type="button"
-                                        disabled={Boolean(busyKey)}
-                                        onClick={() => void commit("unbind", () => unbindCharacterVoice(assetId), t("canvasA.characterStudio.voiceUnbound"))}
-                                        className="shrink-0 rounded text-xs text-foreground/45 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-[var(--workspace-accent)] disabled:cursor-wait"
-                                    >
-                                        {t("canvasA.characterStudio.unbind")}
-                                    </button>
-                                </div>
-                            ) : null}
-                            <CharacterVoiceLibrary currentResourceId={voiceSampleId} busyKey={busyKey} canvasTitles={canvasTitles} onPick={(id, title) => void bindVoice(id, title)} onUpload={(file) => void upload(file, "audio")} />
-                        </div>
-                    ) : null}
+        <CharacterStudioLayout
+            stage={{ name: drafts.name.trim() || name, role: drafts.role.trim(), cover, hasCover: Boolean(coverResourceId), voiceName, voiceSampleId, version: detail?.character.version }}
+            tab={tab} onTabChange={setTab}
+            footer={<CharacterProfileActions dirty={dirty} saving={busyKey === "profile"} onRevert={() => setDrafts(baseline)} onSave={saveProfile} />}
+        >
+            {tab === "profile" ? <CharacterProfileForm drafts={drafts} onChange={(key, value) => setDrafts((current) => ({ ...current, [key]: value }))} /> : null}
+            {tab === "visual" ? (
+                <div>
+                    <CharacterStudioOutfitManager
+                        outfits={outfits}
+                        activeOutfitId={activeOutfit?.id || ""}
+                        addingNew={addingNewOutfit}
+                        busy={Boolean(busyKey)}
+                        onSelectOutfit={(id) => {
+                            setAddingNewOutfit(false);
+                            setSelectedOutfitId(id);
+                            if (detail) onUpdated?.(detail, id);
+                        }}
+                        onStartAddNew={() => setAddingNewOutfit(true)}
+                        onCancelAddNew={() => setAddingNewOutfit(false)}
+                        onUpdateOutfitMeta={(id, patch) => {
+                            const next = outfits.map((item) => (item.id === id ? { ...item, ...patch } : item));
+                            void saveOutfits(next, id);
+                        }}
+                        onDeleteOutfit={(id) => {
+                            const next = outfits.filter((item) => item.id !== id);
+                            if (!next.length) return;
+                            const nextActive = id === activeOutfit?.id ? next[0].id : activeOutfit?.id || next[0].id;
+                            void saveOutfits(next, nextActive);
+                        }}
+                    />
+                    <CharacterImageLibrary currentResourceId={addingNewOutfit ? "" : coverResourceId} busyKey={busyKey} canvasTitles={canvasTitles} onPick={(id) => void bindImage(id)} onUpload={(file) => void upload(file, "image")} />
                 </div>
-                <footer className={`grid shrink-0 transition-[grid-template-rows] duration-200 [transition-timing-function:cubic-bezier(.16,1,.3,1)] motion-reduce:transition-none ${dirty ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`} aria-hidden={!dirty}>
-                    <div className="overflow-hidden">
-                        <div className="flex items-center justify-between gap-3 border-t border-border px-7 py-4">
-                            <span className="text-xs text-foreground/45">{t("canvasA.characterStudio.dirtyHint")}</span>
-                            <span className="flex gap-2">
-                                <Button type="text" size="small" tabIndex={dirty ? 0 : -1} onClick={() => setDrafts(baseline)}>
-                                    {t("canvasA.characterStudio.revert")}
-                                </Button>
-                                <Button type="primary" size="small" tabIndex={dirty ? 0 : -1} loading={busyKey === "profile"} onClick={saveProfile}>
-                                    {t("canvasA.characterStudio.saveProfile")}
-                                </Button>
+            ) : null}
+            {tab === "voice" ? (
+                <div className="space-y-5">
+                    {voiceName ? (
+                        <div className="flex items-center justify-between gap-3 rounded-lg bg-foreground/[.04] px-4 py-3">
+                            <span className="min-w-0">
+                                <span className="block text-[var(--fs-label)] text-foreground/45">{t("canvasA.characterStudio.currentVoice")}</span>
+                                <span className="block truncate text-sm font-medium">{voiceName}</span>
                             </span>
+                            <button
+                                type="button"
+                                disabled={Boolean(busyKey)}
+                                onClick={() => void commit("unbind", () => unbindCharacterVoice(assetId), t("canvasA.characterStudio.voiceUnbound"))}
+                                className="shrink-0 rounded text-xs text-foreground/45 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-[var(--workspace-accent)] disabled:cursor-wait"
+                            >
+                                {t("canvasA.characterStudio.unbind")}
+                            </button>
                         </div>
-                    </div>
-                </footer>
-            </section>
-        </div>
+                    ) : null}
+                    <CharacterVoiceLibrary currentResourceId={voiceSampleId} busyKey={busyKey} canvasTitles={canvasTitles} onPick={(id, title) => void bindVoice(id, title)} onUpload={(file) => void upload(file, "audio")} />
+                </div>
+            ) : null}
+        </CharacterStudioLayout>
     );
 }
 
-const TABS: Array<{ value: Tab; labelKey: string; icon: ReactNode }> = [
+export function CharacterProfileActions({ dirty, saving, onRevert, onSave, hint, canSave = true }: {
+    dirty: boolean; saving?: boolean; onRevert: () => void; onSave: () => void; hint?: string; canSave?: boolean;
+}) {
+    const { t } = useTranslation();
+    return (
+        <footer className={`grid shrink-0 transition-[grid-template-rows] duration-200 [transition-timing-function:cubic-bezier(.16,1,.3,1)] motion-reduce:transition-none ${dirty ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`} aria-hidden={!dirty}>
+            <div className="overflow-hidden">
+                <div className="flex items-center justify-between gap-3 border-t border-border px-4 py-4 sm:px-7">
+                    <span className="text-xs text-foreground/45">{hint ?? t("canvasA.characterStudio.dirtyHint")}</span>
+                    <span className="flex shrink-0 gap-2">
+                        <Button type="text" size="small" tabIndex={dirty ? 0 : -1} onClick={onRevert}>{t("canvasA.characterStudio.revert")}</Button>
+                        <Button type="primary" size="small" tabIndex={dirty ? 0 : -1} loading={saving} disabled={!canSave} onClick={onSave}>{t("canvasA.characterStudio.saveProfile")}</Button>
+                    </span>
+                </div>
+            </div>
+        </footer>
+    );
+}
+
+const TABS: Array<{ value: CharacterStudioTab; labelKey: string; icon: ReactNode }> = [
     { value: "profile", labelKey: "canvasA.characterStudio.tabProfile", icon: <IdCard /> },
     { value: "visual", labelKey: "canvasA.characterStudio.tabVisual", icon: <ImageIcon /> },
     { value: "voice", labelKey: "canvasA.characterStudio.tabVoice", icon: <AudioLines /> },
 ];
 
 /** 右侧主导航：等分整行、带图标和下划线指示，比分段控件更醒目；支持左右方向键切换。 */
-function CharacterTabs({ value, onChange }: { value: Tab; onChange: (tab: Tab) => void }) {
+function CharacterTabs({ id, value, onChange }: { id: string; value: CharacterStudioTab; onChange: (tab: CharacterStudioTab) => void }) {
     const { t } = useTranslation();
     const refs = useRef<Array<HTMLButtonElement | null>>([]);
     const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -340,11 +372,11 @@ function CharacterTabs({ value, onChange }: { value: Tab; onChange: (tab: Tab) =
                         ref={(element) => {
                             refs.current[index] = element;
                         }}
-                        id={`character-tab-${item.value}`}
+                        id={`${id}-tab-${item.value}`}
                         type="button"
                         role="tab"
                         aria-selected={active}
-                        aria-controls={`character-tab-panel-${item.value}`}
+                        aria-controls={`${id}-panel`}
                         tabIndex={active ? 0 : -1}
                         onClick={() => onChange(item.value)}
                         className={`relative flex h-14 items-center justify-center gap-2 rounded-t-lg text-[var(--fs-body)] outline-none transition-colors duration-150 focus-visible:bg-foreground/[.05] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--workspace-accent)] [&_svg]:size-[18px] ${active ? "font-semibold text-foreground" : "font-medium text-foreground/50 hover:bg-foreground/[.03] hover:text-foreground/80"}`}
@@ -455,7 +487,7 @@ function VoiceChip({ name, sampleId, sampleUrl }: { name: string; sampleId: stri
     );
 }
 
-function ProfileForm({ drafts, onChange }: { drafts: Drafts; onChange: (key: keyof Drafts, value: string) => void }) {
+export function CharacterProfileForm({ drafts, onChange }: { drafts: CharacterProfileDrafts; onChange: (key: keyof CharacterProfileDrafts, value: string) => void }) {
     const { t } = useTranslation();
     return (
         <div className="space-y-8">

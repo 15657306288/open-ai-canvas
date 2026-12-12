@@ -99,6 +99,10 @@ func cloudAgentMediaOptions(a cloudAgentMediaArgs) contract.Options {
 		if a.Quality != "" {
 			options.Quality = &a.Quality
 		}
+	} else if a.Mode == "audio" {
+		if a.AudioSpeed != "" {
+			options.AudioSpeed = &a.AudioSpeed
+		}
 	}
 	if a.Mode == "audio" && strings.TrimSpace(a.AudioMode) != "" {
 		options.AudioMode = &a.AudioMode

@@ -10,11 +10,11 @@ import (
 
 func TestNormalizeDraftRootAcrossPlatforms(t *testing.T) {
 	for input, expected := range map[string]string{
-		" /Users/电影作者/Movies/Drafts/ ":      "/Users/电影作者/Movies/Drafts",
-		`C:\Users\Editor\User Data\Drafts\`: `C:\Users\Editor\User Data\Drafts`,
-		`D:/Projects/中文 草稿/`:                `D:\Projects\中文 草稿`,
-		`\\server\share\Drafts\`:            `\\server\share\Drafts`,
-		`//server/share/Drafts/`:            `\\server\share\Drafts`,
+		" /Users/电影作者/Movies/Drafts/ ":            "/Users/电影作者/Movies/Drafts",
+		`C:\Users\example-user\User Data\Drafts\`: `C:\Users\example-user\User Data\Drafts`,
+		`D:/Projects/中文 草稿/`:                      `D:\Projects\中文 草稿`,
+		`\\server\share\Drafts\`:                  `\\server\share\Drafts`,
+		`//server/share/Drafts/`:                  `\\server\share\Drafts`,
 	} {
 		got, err := NormalizeRoot(input)
 		if err != nil || got != expected {
@@ -29,7 +29,7 @@ func TestNormalizeDraftRootAcrossPlatforms(t *testing.T) {
 }
 
 func TestBuildDraftMaterialPathsIDsAndCaptions(t *testing.T) {
-	for _, root := range []string{"/Users/editor/Drafts", `C:/Users/Editor/Drafts`, `\\server\share\Drafts`} {
+	for _, root := range []string{"/Users/editor/Drafts", `C:/Users/example-user/Drafts`, `\\server\share\Drafts`} {
 		draft := Draft{Name: "第1集-唯一草稿", Root: root, Width: 1080, Height: 1920, Clips: []Clip{{FileName: "01-开场.mp4", SourceDurationUs: 4_000_000, DurationUs: 2_500_000}, {FileName: "02-结尾.mov", SourceDurationUs: 1_250_000, DurationUs: 1_250_000}}, Captions: []Caption{{Text: "开场", StartUs: 0, DurationUs: 1_000_000}, {Text: "末尾", StartUs: 3_500_000, DurationUs: 2_000_000}, {Text: "越界", StartUs: 4_000_000, DurationUs: 1_000_000}}}
 		contentRaw, metaRaw, err := Build(draft)
 		if err != nil {

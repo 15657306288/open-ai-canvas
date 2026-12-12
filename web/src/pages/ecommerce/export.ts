@@ -1,7 +1,7 @@
 import { saveAs } from "file-saver";
 
 import { createZip } from "@/lib/zip";
-import { getResourceBlob, resolveResourceUrl, resourceFileUrl } from "@/services/api/resources";
+import { getResourceBlob, resolveResourceUrl, resourceFileUrl, resourceStorageKey } from "@/services/api/resources";
 import { apiBaseURL } from "@/services/api/request";
 import { createClientUUID } from "@/lib/client-id";
 import { getActiveUserScope } from "@/lib/user-scope";
@@ -20,6 +20,10 @@ function deliverDownload(blob: Blob, fileName: string): EcommerceDownload {
 }
 
 /** Browser downloads start in the click handler; large ZIPs stream from storage. */
+// Match nginx.conf /api/ proxy_read_timeout (3600s) so slow ZIP header responses
+// are never aborted by premature iframe removal while still bounding lifetime.
+const ZIP_DOWNLOAD_FRAME_MAX_AGE_MS = 3_600_000;
+
 export function startEcommerceDownload(items: EcommerceExportItem[]): boolean {
     if (!items.length || items.some((item) => !item.resourceId)) return false;
     if (items.length > 1) {
@@ -28,21 +32,51 @@ export function startEcommerceDownload(items: EcommerceExportItem[]): boolean {
         frame.name = `commerce-download-${createClientUUID()}`;
         frame.hidden = true;
         frame.title = "图片 ZIP 下载";
+        let settled = false;
+        let submitted = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const cleanup = () => {
+            if (settled) return;
+            settled = true;
+            if (timer !== undefined) globalThis.clearTimeout(timer);
+            if (typeof window !== "undefined") window.removeEventListener("pagehide", cleanup);
+            frame.remove();
+        };
+        timer = globalThis.setTimeout(cleanup, ZIP_DOWNLOAD_FRAME_MAX_AGE_MS);
+        (timer as ReturnType<typeof setTimeout> & { unref?: () => void }).unref?.();
+        if (typeof window !== "undefined") window.addEventListener("pagehide", cleanup, { once: true });
+        frame.onerror = cleanup;
         frame.onload = () => {
             try {
-                const raw = frame.contentDocument?.body?.textContent;
-                if (!raw) return;
+                const raw = frame.contentDocument?.body?.textContent?.trim();
+                if (!raw) {
+                    if (submitted && frame.contentWindow?.location?.href !== "about:blank") cleanup();
+                    return;
+                }
                 const failure = JSON.parse(raw) as { code?: number; msg?: string };
-                if (failure.code && owner === getActiveUserScope()) window.dispatchEvent(new CustomEvent("commerce-download-error", { detail: { owner, message: failure.msg || "下载未完成，请重试" } }));
-                frame.remove();
+                if (failure.code && owner === getActiveUserScope() && typeof window !== "undefined") {
+                    window.dispatchEvent(new CustomEvent("commerce-download-error", { detail: { owner, message: failure.msg || "下载未完成，请重试" } }));
+                }
+                cleanup();
             } catch {
                 /* Attachment responses are handled by the browser download manager. */
+                cleanup();
             }
         };
         document.body.append(frame);
+        // 站点全局 Referrer-Policy: no-referrer 会让表单 POST 的 Origin 变成 "null"，被后端 CORS 拒绝；
+        // 导航式 GET 不带 Origin，数量不多时优先走 GET，超长再退回 POST。
+        const endpoint = `${String(apiBaseURL).replace(/\/+$/, "")}/ecommerce/download`;
+        const query = new URLSearchParams();
+        for (const item of items) query.append("resourceId", item.resourceId!);
+        const getUrl = `${endpoint}?${query.toString()}`;
+        if (getUrl.length <= 6000) {
+            frame.src = getUrl;
+            return true;
+        }
         const form = document.createElement("form");
         form.method = "post";
-        form.action = `${String(apiBaseURL).replace(/\/+$/, "")}/ecommerce/download`;
+        form.action = endpoint;
         form.hidden = true;
         form.target = frame.name;
         for (const item of items) {
@@ -53,6 +87,7 @@ export function startEcommerceDownload(items: EcommerceExportItem[]): boolean {
             form.append(field);
         }
         document.body.append(form);
+        submitted = true;
         form.submit();
         form.remove();
         return true;
@@ -86,9 +121,10 @@ async function composedImageBlob(item: EcommerceExportItem): Promise<Blob> {
     // Completed task resources are available before an asset-library entry exists.
     // Export those original pixels, without adding margins or changing their ratio.
     if (item.resourceId) {
-        const response = await fetch(resourceFileUrl(item.resourceId), { credentials: "include" });
-        if (!response.ok) throw new Error(`读取第 ${item.index + 1} 张图片失败（${response.status}）`);
-        return response.blob();
+        // Display URLs may redirect to a CDN that allows embedding but not byte reads.
+        const blob = await getResourceBlob(resourceStorageKey(item.resourceId), "ecommerce-export");
+        if (!blob) throw new Error(`第 ${item.index + 1} 张原图不可用，请重新打开详情图工作台后重试`);
+        return blob;
     }
     const original = await imageBlob(item.assetId);
     const bitmap = await createImageBitmap(original);
@@ -149,8 +185,20 @@ export async function exportEcommerceZip(projectName: string, items: EcommerceEx
 
 export async function exportEcommerceLongImage(projectName: string, items: EcommerceExportItem[]) {
     if (!items.length) throw new Error("请先选择已完成的图片");
-    const bitmaps = await Promise.all(items.map(async (item) => createImageBitmap(!item.resourceId && item.image.imageType === "detail" ? await imageBlob(item.assetId) : await composedImageBlob(item))));
+    const decoded = await Promise.allSettled(
+        items.map(async (item) => {
+            const blob = !item.resourceId && item.image.imageType === "detail" ? await imageBlob(item.assetId) : await composedImageBlob(item);
+            try {
+                return await createImageBitmap(blob);
+            } catch (cause) {
+                throw new Error(`第 ${item.index + 1} 张原图无法打开，请重试或使用打包下载`, { cause });
+            }
+        }),
+    );
+    const bitmaps = decoded.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
     try {
+        const failed = decoded.find((result) => result.status === "rejected");
+        if (failed) throw failed.reason;
         const totalRatio = bitmaps.reduce((sum, image) => sum + image.height / image.width, 0);
         // Very long sets must remain downloadable: proportionally reduce the whole
         // strip to the browser's canvas limits, preserving every screen and no gaps.

@@ -28,7 +28,7 @@
 | `duration` | integer | 否 | `duration/seconds` | 时长秒数。 |
 | `aspectRatio` | string | 否 | `ratio/aspect_ratio/size` | 画幅比例或尺寸。 |
 | `resolution` | string | 否 | `resolution` | 分辨率档位。 |
-| `generateAudio` | boolean | 否 | `generate_audio` | 是否生成音频；只有 true 时才发送该字段，false 时整个字段省略。上游（如影策 Seedance）收到 `generate_audio` 会直接拒绝请求。 |
+| `generateAudio` | boolean | 否 | `generate_audio` | 是否生成音频。 |
 | `watermark` | boolean | 否 | `watermark` | 水印开关。 |
 | `providerOptions` | object | 否 | `provider-specific fields` | 插件命名空间内的厂商扩展字段。 |
 
@@ -46,7 +46,7 @@
 | `create.body.seconds` | `{"$toString":{"$ref":"request.duration"}}` |
 | `create.body.aspect_ratio` | `{"$coalesce":[{"$ref":"request.aspectRatio"},"16:9"]}` |
 | `create.body.resolution` | `{"$omitEmpty":{"$ref":"request.resolution"}}` |
-| `create.body.generate_audio` | `{"$if":{"condition":{"$ref":"request.generateAudio"},"then":true,"else":null}}` |
+| `create.body.generate_audio` | `{"$ref":"request.generateAudio"}` |
 | `create.body.image_urls` | `{"$omitEmpty":{"$map":{"from":{"$sortByOrder":{"$ref":"request.images"}},"as":"media","in":{"$ref":"media.value"}}}}` |
 | `create.body.video_urls` | `{"$omitEmpty":{"$map":{"from":{"$sortByOrder":{"$ref":"request.videos"}},"as":"media","in":{"$ref":"media.value"}}}}` |
 | `create.body.audio_urls` | `{"$omitEmpty":{"$map":{"from":{"$sortByOrder":{"$ref":"request.audios"}},"as":"media","in":{"$ref":"media.value"}}}}` |
@@ -66,7 +66,7 @@
 | `response.taskId` | `{"$coalesce":[{"$ref":"response.data.task_id"},{"$ref":"response.data.taskId"},{"$ref":"response.task_id"},{"$ref":"response.taskId"},{"$ref":"response.data.id"},{"$ref":"response.id"},{"$ref":"taskId"}]}` |
 | `response.status` | `{"$coalesce":[{"$ref":"response.status"},{"$ref":"response.state"},{"$ref":"response.data.status"},"pending"]}` |
 | `response.message` | `{"$coalesce":[{"$ref":"response.error.message"},{"$ref":"response.message"},{"$ref":"response.fail_reason"},{"$ref":"response.data.fail_reason"},{"$ref":"response.data.error.message"}]}` |
-| `response.videos` | `{"$coalesce":[{"$map":{"from":{"$ref":"response.data"},"as":"item","in":{"$coalesce":[{"$ref":"item.url"},{"$ref":"item.video_url"},{"$ref":"item.videoUrl"},{"$ref":"item.output_url"},{"$ref":"item.outputUrl"}]}}},{"$ref":"response.data.result_url"},{"$ref":"response.data.video_url"},{"$ref":"response.data.output_url"},{"$ref":"response.data.url"},{"$ref":"response.data.metadata.url"},{"$ref":"response.data.data.video_url"},{"$ref":"response.data.data.output_url"},{"$ref":"response.data.data.result_url"},{"$ref":"response.data.data.url"},{"$ref":"response.data.data.metadata.url"},{"$ref":"response.video_url"},{"$ref":"response.videoUrl"},{"$ref":"response.result_url"},{"$ref":"response.output_url"},{"$ref":"response.url"},{"$ref":"response.metadata.url"},{"$ref":"response.output.url"}]}` |
+| `response.videos` | `{"$coalesce":[{"$ref":"response.content_url"},{"$ref":"response.data.content_url"},{"$ref":"response.data.data.content_url"},{"$map":{"from":{"$ref":"response.data"},"as":"item","in":{"$coalesce":[{"$ref":"item.content_url"},{"$ref":"item.url"},{"$ref":"item.video_url"},{"$ref":"item.videoUrl"},{"$ref":"item.output_url"},{"$ref":"item.outputUrl"}]}}},{"$ref":"response.data.result_url"},{"$ref":"response.data.video_url"},{"$ref":"response.data.output_url"},{"$ref":"response.data.url"},{"$ref":"response.data.metadata.url"},{"$ref":"response.data.data.video_url"},{"$ref":"response.data.data.output_url"},{"$ref":"response.data.data.result_url"},{"$ref":"response.data.data.url"},{"$ref":"response.data.data.metadata.url"},{"$ref":"response.video_url"},{"$ref":"response.videoUrl"},{"$ref":"response.result_url"},{"$ref":"response.output_url"},{"$ref":"response.url"},{"$ref":"response.metadata.url"},{"$ref":"response.output.url"}]}` |
 | `response.errorPaths[0]` | `"error.code"` |
 | `response.resultEphemeral` | `true` |
 
@@ -88,8 +88,8 @@
   "apiVersion": "yingce.plugin/v2",
   "id": "newapi-video-generations-v1",
   "name": "NewAPI Video Generations Channel 2",
-  "version": "2.0.1",
-  "author": "NewAPI / 影策",
+  "version": "2.0.2",
+  "author": "NewAPI / MeiyeAI",
   "description": "NewAPI Video Generations Channel 2 独立请求协议插件。",
   "documentation": "<当前插件的完整 documentation，由 README.md 与 docs/interface.md 拼接而成；为避免 JSON 递归，此处不重复展开正文。>",
   "permissions": [
@@ -129,7 +129,10 @@
         },
         "videoReferences": {
           "layout": "image-urls",
-          "token": "参考图{n}"
+          "token": "@图片{n}",
+          "models": {
+            "seedance2.5-flash-Y": 10
+          }
         },
         "parameters": [
           {
@@ -240,13 +243,7 @@
               }
             },
             "generate_audio": {
-              "$if": {
-                "condition": {
-                  "$ref": "request.generateAudio"
-                },
-                "then": true,
-                "else": null
-              }
+              "$ref": "request.generateAudio"
             },
             "image_urls": {
               "$omitEmpty": {
@@ -361,6 +358,15 @@
           "videos": {
             "$coalesce": [
               {
+                "$ref": "response.content_url"
+              },
+              {
+                "$ref": "response.data.content_url"
+              },
+              {
+                "$ref": "response.data.data.content_url"
+              },
+              {
                 "$map": {
                   "from": {
                     "$ref": "response.data"
@@ -368,6 +374,9 @@
                   "as": "item",
                   "in": {
                     "$coalesce": [
+                      {
+                        "$ref": "item.content_url"
+                      },
                       {
                         "$ref": "item.url"
                       },

@@ -1,7 +1,7 @@
 import { createClientUUID } from "@/lib/client-id";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { getActiveUserScope, scopedStorageKey } from "@/lib/user-scope";
-import { createEcommerceProject, saveEcommerceProject, type EcommerceDraft, type EcommercePlan, type EcommerceProject, type EcommerceSaveOptions } from "@/services/api/ecommerce";
+import { createEcommerceProject, saveEcommerceProject, deleteEcommerceBatch, type EcommerceDraft, type EcommercePlan, type EcommerceProject, type EcommerceSaveOptions } from "@/services/api/ecommerce";
 
 export type EcommerceWorkspaceCheckpoint = {
     sessionId: string;
@@ -162,11 +162,12 @@ export function clearEcommercePlanningReceipt(scope: string, projectId: string):
     return writeSmallValue(scope, `ecommerce-planning-task:${projectId}`, null);
 }
 
-type SessionState = { project: EcommerceProject | null; tail: Promise<void>; submitting: boolean };
+type SessionState = { project: EcommerceProject | null; tail: Promise<void>; submitting: boolean; contentEpoch?: number };
 export type EcommerceSessionDependencies = {
     createProject: typeof createEcommerceProject;
     saveProject: typeof saveEcommerceProject;
     activeScope: () => string;
+    deleteBatch?: typeof deleteEcommerceBatch;
 };
 const defaultDependencies: EcommerceSessionDependencies = {
     createProject: createEcommerceProject,
@@ -213,7 +214,26 @@ export function createEcommerceSession(scope: string, initialProject?: Ecommerce
             workspaceListeners.get(scope)?.forEach((listener) => listener());
         },
         adopt,
+        deleteCurrentBatch() {
+            const operation = state.tail
+                .catch(() => undefined)
+                .then(async () => {
+                    assertScope();
+                    if (!state.project) throw new Error("请先打开已保存的电商项目");
+                    const result = await (dependencies.deleteBatch || deleteEcommerceBatch)(state.project);
+                    adopt(result.project);
+                    state.contentEpoch = (state.contentEpoch || 0) + 1;
+                    assertScope();
+                    return result;
+                });
+            state.tail = operation.then(
+                () => undefined,
+                () => undefined,
+            );
+            return operation;
+        },
         save(draft: EcommerceDraft, plan: EcommercePlan | null, options?: EcommerceSaveOptions): Promise<EcommerceProject> {
+            const contentEpoch = state.contentEpoch || 0;
             const draftSnapshot = copy(draft);
             const planSnapshot = copy(plan);
             const optionsSnapshot = options ? { ...options } : undefined;
@@ -221,6 +241,7 @@ export function createEcommerceSession(scope: string, initialProject?: Ecommerce
                 .catch(() => undefined)
                 .then(async () => {
                     assertScope();
+                    if (contentEpoch !== (state.contentEpoch || 0)) throw new Error("本批次已删除，请刷新后继续编辑");
                     if (!state.project) {
                         const created = await dependencies.createProject();
                         adopt(created);

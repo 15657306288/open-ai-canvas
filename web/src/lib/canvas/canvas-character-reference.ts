@@ -19,11 +19,10 @@ export type CharacterBreakdown = {
     voiceTimbre: string;
 };
 
-export function normalizeCharacterImageMentions(prompt: string, imageCount: number, characterLabels: string[]) {
-    if (imageCount > 0 || !characterLabels.length) return prompt;
+export function normalizeCharacterImageMentions(prompt: string, imageSlotLabels: string[]) {
     return prompt.replace(/@图片([1-9]\d*)(?![0-9])/g, (token, index: string) => {
-        const label = characterLabels[Number(index) - 1];
-        return label ? "@" + label : token;
+        const label = imageSlotLabels[Number(index) - 1];
+        return label && label !== `图片${index}` ? `@${label}` : token;
     });
 }
 

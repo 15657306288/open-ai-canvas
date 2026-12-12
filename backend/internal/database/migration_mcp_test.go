@@ -16,12 +16,12 @@ func agentMCPMigrationFixture(t *testing.T) (*gorm.DB, migration, []schemaMigrat
 	t.Helper()
 	var target migration
 	for _, item := range schemaMigrations {
-		if item.version == 101 {
+		if item.name == "agent_mcp_connections" {
 			target = item
 			break
 		}
 	}
-	if CurrentSchemaVersion < 101 || target.name != "agent_mcp_connections" || target.checksum != "sha256:agent-mcp-connections-v101" || target.apply == nil {
+	if CurrentSchemaVersion < 109 || target.name != "agent_mcp_connections" || target.checksum != "sha256:agent-mcp-connections-v100" || target.apply == nil {
 		t.Fatalf("missing or changed MCP migration: version=%d migration=%+v", CurrentSchemaVersion, target)
 	}
 	db, err := Open(Config{Driver: "sqlite", DSN: filepath.Join(t.TempDir(), "mcp-migration.db")})
@@ -35,7 +35,8 @@ func agentMCPMigrationFixture(t *testing.T) (*gorm.DB, migration, []schemaMigrat
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	createUnrelatedUpgradeTables(t, db)
-	if err := db.AutoMigrate(&schemaMigration{}); err != nil {
+	createPreMembershipTables(t, db)
+	if err := db.AutoMigrate(&schemaMigration{}, &model.VideoReplicationProject{}); err != nil {
 		t.Fatal(err)
 	}
 	// Record the published v99 ledger without rerunning unrelated historical
@@ -54,8 +55,8 @@ func agentMCPMigrationFixture(t *testing.T) (*gorm.DB, migration, []schemaMigrat
 		t.Fatal(err)
 	}
 	status, err := ReadSchemaStatus(db)
-	if err != nil || status.Current != 100 || status.Ready {
-		t.Fatalf("expected v99 fixture, got %+v err=%v", status, err)
+	if err != nil || status.Current != target.version-1 || status.Ready {
+		t.Fatalf("expected schema %d fixture, got %+v err=%v", target.version-1, status, err)
 	}
 	for _, entity := range []any{&model.MCPServerTemplate{}, &model.MCPConnection{}, &model.MCPToolExecution{}} {
 		if db.Migrator().HasTable(entity) {

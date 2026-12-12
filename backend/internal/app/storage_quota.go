@@ -97,6 +97,15 @@ func createTaskWithStorageQuotaRepository(repo *repository.Repository, task *mod
 	if err != nil {
 		return err
 	}
+	// Media tasks will register their output as an asset after the paid provider
+	// call succeeds. Reject a full library before reserving credit or dispatching
+	// the provider request, while already accepted tasks remain recoverable.
+	switch capabilityFromTaskType(task.Type) {
+	case "image", "video", "audio":
+		if err := validateStructuredStorageQuotaWithPolicy(usage, "asset", true, 0, policy.Resource); err != nil {
+			return err
+		}
+	}
 	incomingBytes := int64(len([]byte(task.Prompt)) + len([]byte(task.InputJSON)) + len([]byte(task.Error)))
 	if err := validateTaskStorageQuotaWithPolicy(usage, incomingBytes, policy.Resource); err != nil {
 		return err

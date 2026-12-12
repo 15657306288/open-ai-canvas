@@ -1,12 +1,15 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { Alert, App, Button, Input, Skeleton, Tabs, Typography } from "antd";
+import { saveAs } from "file-saver";
 import { AdminEmpty, AdminStatusBadge } from "@/pages/admin/components/admin-ui";
-import { AdminDrawer } from "@/pages/admin/ui/overlays";
-import { Check, ChevronRight, Copy, Link2, RefreshCw, Save } from "lucide-react";
+import { AdminDrawer, AdminModal } from "@/pages/admin/ui/overlays";
+import { Check, ChevronLeft, ChevronRight, Clipboard, Copy, Download, Image as ImageIcon, Link2, Music, Play, RefreshCw, Save, Video } from "lucide-react";
+import { MediaPreview } from "@/components/media-preview";
 import { formatCredits } from "@/constant/credits";
 import { mediaDeliverySummary, statusLabel } from "@/lib/generation-task-display";
-import { getAdminApiLog, queryAdminApiLogTask, recoverAdminApiLogTaskMedia, recoverAdminApiLogVideoByURL, type ApiCallLog } from "@/services/api/auth";
-import { capabilityText, logBillingLabel, logStatus, requestKindText, videoRecoveryAvailable } from "../logs/log-view";
+import { getAdminApiLog, queryAdminApiLogTask, recoverAdminApiLogTaskMedia, recoverAdminApiLogVideoByURL, type ApiCallLog, type ApiCallLogMediaItem, type ApiCallLogReferenceItem } from "@/services/api/auth";
+import { adminLogMediaThumbnailUrl, capabilityText, logBillingLabel, logStatus, requestKindText, videoRecoveryAvailable } from "../logs/log-view";
+import { ApiLogUser } from "./api-log-user";
 import { ApiLogGenerationContent } from "./api-log-generation-content";
 
 export function ApiLogDetailDrawer({ logId, onClose, onLogUpdated }: { logId: string | null; onClose: () => void; onLogUpdated?: (log: ApiCallLog) => void }) {
@@ -206,9 +209,11 @@ function LogDetail({ log, providerRequestId, videoURL, resultText, querying, onP
                         <InfoItem label="请求阶段" value={requestKindText(log.requestKind)} />
                         <InfoItem label={log.startedAt ? "开始时间" : "记录时间"} value={<time dateTime={time}>{formatTime(time)}</time>} />
                         <InfoItem label="渠道" value={log.channelName || "未记录渠道"} />
-                        <InfoItem label="用户" value={log.userDisplayName || log.userAccount || "未知用户"} detail={log.userDisplayName && log.userAccount ? `@${log.userAccount}` : undefined} />
+                        <InfoItem label="用户" value={<ApiLogUser log={log} showAccount />} />
                         {log.taskStatus && <InfoItem label="任务状态" value={mediaDeliverySummary(log.taskStatus, log.mediaStage) || statusLabel[log.taskStatus]} />}
                         <InfoItem label="计费" value={billingText(log)} />
+                        {log.routeAttemptId ? <InfoItem label="本次上游成本" value={log.costAvailable ? `${(log.estimatedCostMicros / 1_000_000).toFixed(6)} ${log.currency || "币种未记录"}` : "供应商账单待核对"} /> : null}
+                        {log.routeAttemptId && log.errorCode ? <InfoItem label="故障切换触发原因" value={log.errorCode} /> : null}
                     </dl>
                     <details className="api-log-detail-trace">
                         <summary>
@@ -219,6 +224,7 @@ function LogDetail({ log, providerRequestId, videoURL, resultText, querying, onP
                             {log.protocolPluginId && <InfoItem label="插件 ID" value={<CopyValue value={log.protocolPluginId} />} />}
                             {log.protocolProviderId && <InfoItem label="协议 ID" value={<CopyValue value={log.protocolProviderId} />} />}
                             {log.taskId && <InfoItem label="任务 ID" value={<CopyValue value={log.taskId} />} />}
+                            <InfoItem label="Attempt ID" value={log.routeAttemptId ? <CopyValue value={log.routeAttemptId} /> : "直连请求"} />
                             {log.providerRequestId && <InfoItem label="供应商任务 ID" value={<CopyValue value={log.providerRequestId} />} />}
                             {log.upstreamUrl && <InfoItem label="上游渠道 URL" value={<CopyValue value={log.upstreamUrl} />} />}
                         </dl>
@@ -226,6 +232,8 @@ function LogDetail({ log, providerRequestId, videoURL, resultText, querying, onP
                 </div>
             </section>
             <div className="api-log-detail-content">
+                <GeneratedContentSection log={log} />
+
                 {mediaRecoverable ? (
                     <section className="api-log-detail-section api-log-recovery-section">
                         <div className="api-log-detail-section-heading">
@@ -303,6 +311,243 @@ function LogDetail({ log, providerRequestId, videoURL, resultText, querying, onP
                 <PayloadSection request={log.requestBody} response={log.responseBody} />
             </div>
         </div>
+    );
+}
+
+// 旧版后端只返回首件缩略图（mediaPreviewUrl），这里兼容为单件列表。
+function logMediaItems(log: ApiCallLog): ApiCallLogMediaItem[] {
+    if (log.mediaItems?.length) return log.mediaItems;
+    if (log.mediaPreviewUrl && (log.mediaPreviewKind === "image" || log.mediaPreviewKind === "video")) return [{ url: log.mediaPreviewUrl, kind: log.mediaPreviewKind }];
+    return [];
+}
+
+// 生成内容：提示词全文与本次任务的全部作品，供管理员识别用户生成的内容。
+function GeneratedContentSection({ log }: { log: ApiCallLog }) {
+    const items = logMediaItems(log);
+    const references = log.referenceItems || [];
+    const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+    const [referencePreview, setReferencePreview] = useState<ApiCallLogReferenceItem | null>(null);
+    if (!log.taskPrompt && items.length === 0 && references.length === 0) return null;
+    const preview = previewIndex === null ? null : items[previewIndex] || null;
+    const summary = items.length > 0 ? `共 ${items.length} 件作品` : log.status === "failed" ? "本次请求失败，没有作品" : "暂无可预览作品";
+
+    return (
+        <section className="api-log-detail-section">
+            <div className="api-log-detail-section-heading">
+                <h2>生成内容</h2>
+                <span className="api-log-detail-caption">{summary}</span>
+            </div>
+            <div className="api-log-content-body">
+                <div className="api-log-content-block">
+                    <div className="api-log-content-label">
+                        <span>提示词</span>
+                        {log.taskPrompt ? (
+                            <Typography.Text copyable={{ text: log.taskPrompt, tooltips: ["复制提示词", "已复制"] }}>
+                                <Clipboard className="mr-1 inline size-3.5" />复制提示词
+                            </Typography.Text>
+                        ) : null}
+                    </div>
+                    {log.taskPrompt ? (
+                        <pre className="api-log-prompt">
+                            <PromptWithReferences prompt={log.taskPrompt} references={references} onOpen={setReferencePreview} />
+                        </pre>
+                    ) : (
+                        <div className="api-log-content-empty">该任务没有记录提示词</div>
+                    )}
+                </div>
+                <div className="api-log-content-block">
+                    <div className="api-log-content-label">
+                        <span>参考素材</span>
+                        {references.length > 0 ? <span className="text-[11px] font-normal text-foreground/45">共 {references.length} 件，编号对应提示词里的 @视频N / @图片N / @音频N</span> : null}
+                    </div>
+                    {references.length > 0 ? (
+                        <div className="api-log-media-grid">
+                            {references.map((item, index) => (
+                                <ApiLogReferenceTile key={`${index}:${item.url}`} item={item} onOpen={() => setReferencePreview(item)} />
+                            ))}
+                        </div>
+                    ) : (
+                        <div className="api-log-content-empty">该任务没有带参考素材（纯文字生成）</div>
+                    )}
+                </div>
+                {items.length > 0 ? (
+                    <div className="api-log-content-block">
+                        <div className="api-log-content-label">
+                            <span>生成作品</span>
+                        </div>
+                        <div className="api-log-media-grid">
+                            {items.map((item, index) => (
+                                <ApiLogMediaTile key={`${index}:${item.url}`} item={item} index={index} onOpen={() => setPreviewIndex(index)} />
+                            ))}
+                        </div>
+                    </div>
+                ) : null}
+            </div>
+            <AdminModal
+                title={referencePreview ? `参考素材 · @${referencePreview.label}${referencePreview.note ? `（${referencePreview.note}）` : ""}` : "参考素材"}
+                open={Boolean(referencePreview)}
+                width={880}
+                footer={null}
+                onCancel={() => setReferencePreview(null)}
+            >
+                {referencePreview ? (
+                    referencePreview.kind === "audio" ? (
+                        <audio key={referencePreview.url} src={referencePreview.url} controls className="w-full" />
+                    ) : (
+                        <MediaPreview
+                            key={referencePreview.url}
+                            src={referencePreview.url}
+                            kind={referencePreview.kind}
+                            alt={referencePreview.label}
+                            controls={referencePreview.kind === "video"}
+                            className="max-h-[72vh] w-full bg-black object-contain"
+                            fallbackClassName="min-h-[360px] rounded-lg bg-black/90 text-white/55"
+                        />
+                    )
+                ) : null}
+            </AdminModal>
+            <AdminModal
+                title={preview ? `生成作品 ${(previewIndex ?? 0) + 1} / ${items.length}` : "作品预览"}
+                open={Boolean(preview)}
+                width={880}
+                onCancel={() => setPreviewIndex(null)}
+                footer={
+                    preview && previewIndex !== null ? (
+                        <div className="flex flex-wrap justify-end gap-2">
+                            {items.length > 1 ? (
+                                <>
+                                    <Button icon={<ChevronLeft className="size-4" />} disabled={previewIndex === 0} onClick={() => setPreviewIndex(previewIndex - 1)}>
+                                        上一件
+                                    </Button>
+                                    <Button icon={<ChevronRight className="size-4" />} disabled={previewIndex >= items.length - 1} onClick={() => setPreviewIndex(previewIndex + 1)}>
+                                        下一件
+                                    </Button>
+                                </>
+                            ) : null}
+                            <Button icon={<Download className="size-4" />} onClick={() => saveAs(preview.url, `api-call-${log.id}-${previewIndex + 1}.${preview.kind === "video" ? "mp4" : "png"}`)}>
+                                下载原文件
+                            </Button>
+                        </div>
+                    ) : null
+                }
+            >
+                {preview ? (
+                    <MediaPreview
+                        key={preview.url}
+                        src={preview.url}
+                        kind={preview.kind}
+                        alt={`生成作品 ${(previewIndex ?? 0) + 1}`}
+                        controls={preview.kind === "video"}
+                        className="max-h-[72vh] w-full bg-black object-contain"
+                        fallbackClassName="min-h-[360px] rounded-lg bg-black/90 text-white/55"
+                    />
+                ) : null}
+            </AdminModal>
+        </section>
+    );
+}
+
+// 图片先读缩略图档位，缩略图不存在时回退原图；视频直接用原地址显示首帧。
+function ApiLogMediaTile({ item, index, onOpen }: { item: ApiCallLogMediaItem; index: number; onOpen: () => void }) {
+    const [src, setSrc] = useState(() => (item.kind === "image" ? adminLogMediaThumbnailUrl(item.url) : item.url));
+    const [unavailable, setUnavailable] = useState(false);
+    const label = unavailable ? "预览不可用，素材可能已删除" : `查看第 ${index + 1} 件${item.kind === "video" ? "视频" : "图片"}`;
+    return (
+        <button type="button" className="api-log-media-tile group" title={label} aria-label={label} disabled={unavailable} onClick={onOpen}>
+            <MediaPreview
+                src={src}
+                kind={item.kind}
+                alt={`生成作品 ${index + 1}`}
+                loading="lazy"
+                className="size-full object-contain"
+                fallbackClassName="text-white/55"
+                fallbackLabel="预览不可用"
+                onUnavailable={() => (src !== item.url ? setSrc(item.url) : setUnavailable(true))}
+            />
+            {item.kind === "video" && !unavailable ? (
+                <span className="pointer-events-none absolute inset-0 grid place-items-center text-white">
+                    <Play className="size-5 fill-current" aria-hidden="true" />
+                </span>
+            ) : null}
+            <span className="api-log-media-tile-index">{index + 1}</span>
+        </button>
+    );
+}
+
+const referenceTokenPattern = /@(图片|视频|音频)(\d+)/g;
+
+// 提示词里的 @图片N / @视频N / @音频N 显示成带缩略图的标签，点开看原素材；任务里没有对应素材的编号标红：上游收不到这个引用。
+function PromptWithReferences({ prompt, references, onOpen }: { prompt: string; references: ApiCallLogReferenceItem[]; onOpen: (item: ApiCallLogReferenceItem) => void }) {
+    const byLabel = new Map(references.map((item) => [item.label, item]));
+    const parts: ReactNode[] = [];
+    let last = 0;
+    for (const match of prompt.matchAll(referenceTokenPattern)) {
+        const start = match.index ?? 0;
+        if (start > last) parts.push(prompt.slice(last, start));
+        const label = `${match[1]}${match[2]}`;
+        const item = byLabel.get(label);
+        parts.push(
+            item ? (
+                <button key={start} type="button" className="api-log-ref-chip" title={item.note ? `${label}：${item.note}` : label} onClick={() => onOpen(item)}>
+                    <ReferenceThumb item={item} />
+                    <span>@{label}</span>
+                </button>
+            ) : (
+                <span key={start} className="api-log-ref-chip" data-missing="" title={`任务里没有${label}这件素材，上游收不到这个引用`}>
+                    @{label} 未传
+                </span>
+            ),
+        );
+        last = start + match[0].length;
+    }
+    if (last < prompt.length) parts.push(prompt.slice(last));
+    return <>{parts}</>;
+}
+
+function ReferenceThumb({ item }: { item: ApiCallLogReferenceItem }) {
+    const [failed, setFailed] = useState(false);
+    if (item.kind === "image" && !failed) return <img src={adminLogMediaThumbnailUrl(item.url)} alt="" loading="lazy" onError={() => setFailed(true)} />;
+    const Icon = item.kind === "video" ? Video : item.kind === "audio" ? Music : ImageIcon;
+    return (
+        <span className="api-log-ref-chip-icon">
+            <Icon className="size-3" aria-hidden="true" />
+        </span>
+    );
+}
+
+// 参考素材缩略图：底部写编号（@图片1）和用途（商品图片01、元素：香蕉……）。
+function ApiLogReferenceTile({ item, onOpen }: { item: ApiCallLogReferenceItem; onOpen: () => void }) {
+    const [src, setSrc] = useState(() => (item.kind === "image" ? adminLogMediaThumbnailUrl(item.url) : item.url));
+    const [unavailable, setUnavailable] = useState(false);
+    const title = item.note ? `@${item.label}：${item.note}` : `@${item.label}`;
+    return (
+        <button type="button" className="api-log-media-tile" title={unavailable ? "预览不可用，素材可能已删除" : title} aria-label={title} disabled={unavailable} onClick={onOpen}>
+            {item.kind === "audio" ? (
+                <span className="grid size-full place-items-center text-white/70">
+                    <Music className="size-6" aria-hidden="true" />
+                </span>
+            ) : (
+                <MediaPreview
+                    src={src}
+                    kind={item.kind}
+                    alt={item.label}
+                    loading="lazy"
+                    className="size-full object-contain"
+                    fallbackClassName="text-white/55"
+                    fallbackLabel="预览不可用"
+                    onUnavailable={() => (src !== item.url ? setSrc(item.url) : setUnavailable(true))}
+                />
+            )}
+            {item.kind === "video" && !unavailable ? (
+                <span className="pointer-events-none absolute inset-0 grid place-items-center text-white">
+                    <Play className="size-5 fill-current" aria-hidden="true" />
+                </span>
+            ) : null}
+            <span className="api-log-ref-caption">
+                <strong>@{item.label}</strong>
+                {item.note ? <span>{item.note}</span> : null}
+            </span>
+        </button>
     );
 }
 

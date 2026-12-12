@@ -52,7 +52,7 @@ func (s *Service) AdminUsers(actor *model.User, query AdminListQuery) (*AdminUse
 		return nil, err
 	}
 	page, limit := normalizeAdminPage(query.Page, query.Limit)
-	users, total, err := s.repo.AdminUsers(query.Keyword, model.UserRole(query.Type), model.UserStatus(query.Status), strings.ToLower(strings.TrimSpace(query.Group)), limit, (page-1)*limit)
+	users, total, err := s.repo.AdminUsers(query.Keyword, model.UserRole(query.Type), model.UserStatus(query.Status), strings.ToLower(strings.TrimSpace(query.Group)), strings.TrimSpace(query.Sort), limit, (page-1)*limit)
 	if err != nil {
 		return nil, err
 	}
@@ -197,9 +197,6 @@ func (s *Service) CreateAdminUser(actor *model.User, req CreateAdminUserRequest)
 	if err := s.repo.Create(user); err != nil {
 		return nil, err
 	}
-	if err := s.ensureSignupBonus(user.ID); err != nil {
-		return nil, err
-	}
 	if err := s.appendAdminAudit(actor, "user.create", "user", user.ID, "\u521b\u5efa\u7528\u6237\u8d26\u53f7", map[string]any{"role": user.Role, "status": user.Status}); err != nil {
 		return nil, err
 	}
@@ -252,7 +249,11 @@ func (s *Service) UpdateUser(actor *model.User, userID string, req UpdateUserReq
 		}
 	}
 	if strings.TrimSpace(req.DisplayName) != "" {
-		user.DisplayName = normalizeDisplayName(req.DisplayName, user.Username)
+		updatedName := normalizeDisplayName(req.DisplayName, user.Username)
+		if updatedName != user.DisplayName {
+			user.ProfileNameEdited = true
+		}
+		user.DisplayName = updatedName
 	}
 	if req.Email != "" {
 		email := normalizeEmail(req.Email)

@@ -14,7 +14,7 @@ import (
 // 同时不能一律变成"生成失败"。
 func TestUserFacingTaskErrorMatchesCanvasNodeClassification(t *testing.T) {
 	for _, tc := range []struct{ name, raw, want string }{
-		{"connection reset", `Post "https://ai.cangyuansuanli.cn/v1/images/generations": read tcp 192.168.1.7:61229->154.12.46.253:443: read: connection reset by peer`, "网络异常。"},
+		{"connection reset", `Post "https://ai.cangyuansuanli-cn.relay.example.invalid/v1/images/generations": read tcp 192.0.2.45:61229->192.0.2.44:443: read: connection reset by peer`, "网络异常。"},
 		{"dial", `dial tcp 10.0.0.1:443: connect: connection refused`, "网络异常。"},
 		{"upstream 500 with reason", "模型服务暂时不可用（HTTP 500）；上游：Upstream gateway error", "模型服务暂时不可用（HTTP 500）"},
 		{"bare 502", "HTTP 502 Bad Gateway", taskErrorUnavailableMessage},
@@ -24,12 +24,12 @@ func TestUserFacingTaskErrorMatchesCanvasNodeClassification(t *testing.T) {
 		{"model unavailable hint", `模型服务暂时不可用（HTTP 503）；上游：{"error":{"code":"model_not_found","message":"request id abc"}}`, "模型服务暂时不可用（HTTP 503）；当前模型暂无可用渠道，请更换模型或联系管理员。"},
 		{"large image hint", `模型服务拒绝请求；上游：image file too large: 25MB`, "模型服务拒绝请求；参考图片超过模型支持的大小限制，请压缩图片后重试。"},
 		{"moderation", "sensitive_words_detected", taskErrorModerationMessage},
-		{"video moderation code", `{"code":"VIDEO_CONTENT_REVIEW","message":"review rejected"}`, taskErrorModerationMessage},
-		{"upstream timeout code", `{"code":"upstream_timeout"}`, "模型服务响应超时，请稍后再试。"},
-		{"video model not open", "VIDEO_INPUT_REJECTED: 模型不存在或未开放", "当前视频模型不存在或未开放，请切换模型或联系管理员核对渠道。"},
-		{"video input rejected", `{"code":"VIDEO_INPUT_REJECTED"}`, "当前视频模型拒绝了这组输入，请调整参考素材或切换模型后重试。"},
 		{"storage", "参考图片上传失败：bucket denied", "参考素材上传到对象存储失败，请检查对象存储配置后重试。"},
 		{"readable chinese", "模型服务拒绝了请求，请检查模型和参数", "模型服务拒绝了请求，请检查模型和参数"},
+		{"stored moderation behind rejection", "模型服务拒绝了请求，请检查模型和参数；上游：非常抱歉，该提示可能违反了我们的内容政策。如果你认为此判断有误，请重试或修改提示语。", providerModerationMessage},
+		{"stored chat reply behind rejection", "模型服务拒绝了请求，请检查模型和参数；上游：请上传需要处理的真实照片。 我会按照你的要求，每张照片独立生成一张海报。", providerChatReplyMessage},
+		{"stored parameter rejection", "模型服务拒绝了请求，请检查模型和参数；上游：invalid parameter: size", "模型服务拒绝了请求，请检查模型和参数"},
+		{"stored moderation category", "请求内容未通过模型服务安全审核，请调整后重试；上游：非常抱歉，生成的图片超过了防护限制", providerModerationMessage},
 		{"empty", "", taskErrorDefaultMessage},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

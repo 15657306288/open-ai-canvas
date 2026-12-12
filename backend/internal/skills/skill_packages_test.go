@@ -34,6 +34,51 @@ func TestArchiveFromMarkdownInfersMetadata(t *testing.T) {
 	}
 }
 
+func TestInstalledPublicSkillUsesSelectedPlatformRoot(t *testing.T) {
+	svc, db, owner := newCurationTest(t)
+	if err := db.Create(&model.User{ID: "another-user", Username: "another-user", Role: model.UserRoleUser, Status: model.UserStatusActive}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.SkillVersion{}, &model.SkillFile{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.SkillCurationSetting{}).Where("id = ?", 1).Update("enabled", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	root := model.SkillCurationRoot{ID: "visual-commerce", Name: "电商视觉", NormalizedName: "电商视觉", Enabled: true}
+	if err := db.Create(&root).Error; err != nil {
+		t.Fatal(err)
+	}
+	archive, err := archiveFromMarkdown([]byte("# 电商品牌视觉\n\n用于商品图片创作。"), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := svc.createSkillFromArchive(owner.ID, archive, SkillInstallRequest{Tag: "others", PlatformRootID: root.ID}, "markdown", "", "", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, req := range []SkillListRequest{{Scope: "public", PlatformRootID: root.ID}, {Scope: "public", Search: "电商品牌视觉"}} {
+		list, err := svc.Skills("another-user", req)
+		if err != nil || list.TotalCount != 1 || list.Skills[0].SkillID != item.SkillID {
+			t.Fatalf("other user's catalog = %#v, error = %v", list, err)
+		}
+	}
+	if _, err := svc.SetSkillAdded("another-user", item.SkillID, true); err != nil {
+		t.Fatalf("another user cannot add public skill: %v", err)
+	}
+	added, err := svc.AddedSkills("another-user")
+	if err != nil || len(added) != 1 || added[0].SkillID != item.SkillID {
+		t.Fatalf("another user's installed skills = %#v, error = %v", added, err)
+	}
+	var assignment model.SkillCurationRootAssignment
+	if err := db.First(&assignment, "skill_id = ?", item.SkillID).Error; err != nil || assignment.RootID != root.ID {
+		t.Fatalf("root assignment = %#v, error = %v", assignment, err)
+	}
+	if _, err := svc.createSkillFromArchive(owner.ID, archive, SkillInstallRequest{Tag: "others", PlatformRootID: "missing"}, "markdown", "", "", "", "", false); appErrorStatus(err) != 400 {
+		t.Fatalf("invalid root accepted: %v", err)
+	}
+}
+
 func TestBuiltinSkillPackageBoundsMetadata(t *testing.T) {
 	skill := builtinSkillDefinition{
 		SkillID:     "test-builtin-skill",

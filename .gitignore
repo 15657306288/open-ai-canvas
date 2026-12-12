@@ -42,6 +42,7 @@ docs/content/docs/backend/*
 !docs/content/docs/canvas/
 docs/content/docs/canvas/*
 !docs/content/docs/canvas/pose-library.mdx
+!docs/content/docs/canvas/audio-stem.mdx
 # Keep the creative Agent design versioned without unignoring generated docs.
 !docs/content/docs/overview/
 docs/content/docs/overview/*
@@ -113,4 +114,11 @@ backend/tmp_*
 .zocde/
 # Generated locally by scripts/export-theme-skins.ts.
 /web/theme-skins-install.js
-web/dist-test/
+
+# Built plugin artifacts
+/plugin-packages/*.yingce-plugin
+
+!/docs/screenshots/
+!/docs/screenshots/*.png
+!/docs/community/
+!/docs/community/wechat.png

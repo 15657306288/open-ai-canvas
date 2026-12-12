@@ -1,8 +1,6 @@
 package assets
 
-import (
-	"strings"
-)
+import "strings"
 
 func FileURL(id string) string {
 	return "/api/resources/" + id + "/file"
@@ -48,15 +46,4 @@ func ValidID(value string) string {
 		}
 	}
 	return value
-}
-
-func ThumbnailFileExtension(mimeType string) string {
-	switch strings.ToLower(strings.TrimSpace(mimeType)) {
-	case "image/png":
-		return ".png"
-	case "image/jpeg", "image/jpg":
-		return ".jpg"
-	default:
-		return ""
-	}
 }

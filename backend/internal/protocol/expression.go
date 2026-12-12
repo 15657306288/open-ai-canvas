@@ -287,6 +287,12 @@ func evaluateManifestOperator(operator string, operand any, env map[string]any) 
 		}
 		text, _ := value.(string)
 		return len(match.FindAllStringIndex(text, -1)), nil
+	case "$utf8Bytes":
+		value, err := evaluateManifestValue(operand, env)
+		if err != nil {
+			return nil, err
+		}
+		return len([]byte(manifestString(value))), nil
 	case "$split":
 		spec, ok := operand.([]any)
 		if !ok || len(spec) != 2 {
@@ -310,6 +316,50 @@ func evaluateManifestOperator(operator string, operand any, env map[string]any) 
 			result = append(result, part)
 		}
 		return result, nil
+	case "$replaceAll":
+		// {"$replaceAll": {"in": 文本, "pairs": [[原文, 替换], ...]}}：一次扫描完成全部替换，
+		// 较长的原文优先匹配（@图片10 不会被 @图片1 截走），替换结果不会被再次替换。
+		spec, ok := operand.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("$replaceAll requires an object")
+		}
+		source, err := evaluateManifestValue(spec["in"], env)
+		if err != nil {
+			return nil, err
+		}
+		rawPairs, err := evaluateManifestValue(spec["pairs"], env)
+		if err != nil {
+			return nil, err
+		}
+		type replacement struct{ from, to string }
+		replacements := make([]replacement, 0)
+		for _, item := range manifestArray(rawPairs) {
+			var from, to string
+			switch typed := item.(type) {
+			case []any:
+				if len(typed) != 2 {
+					return nil, fmt.Errorf("$replaceAll pair requires [from, to]")
+				}
+				from, to = manifestString(typed[0]), manifestString(typed[1])
+			case map[string]any:
+				from, to = manifestString(typed["from"]), manifestString(typed["to"])
+			default:
+				return nil, fmt.Errorf("$replaceAll pair requires [from, to]")
+			}
+			if from != "" {
+				replacements = append(replacements, replacement{from: from, to: to})
+			}
+		}
+		text := manifestString(source)
+		if len(replacements) == 0 {
+			return text, nil
+		}
+		sort.SliceStable(replacements, func(i, j int) bool { return len(replacements[i].from) > len(replacements[j].from) })
+		args := make([]string, 0, len(replacements)*2)
+		for _, item := range replacements {
+			args = append(args, item.from, item.to)
+		}
+		return strings.NewReplacer(args...).Replace(text), nil
 	case "$if":
 		spec, ok := operand.(map[string]any)
 		if !ok {

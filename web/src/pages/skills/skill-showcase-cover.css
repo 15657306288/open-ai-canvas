@@ -1,0 +1,52 @@
+/* 技能卡片和详情的能力示意图；复用工作台 token，固定比例防止图片加载引起跳动。 */
+.skill-showcase-image {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    border-radius: var(--r-md);
+    background: var(--user-surface-muted);
+}
+.skill-showcase-image img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.skill-showcase-detail {
+    position: relative;
+    float: inline-end;
+    width: 144px;
+    margin-inline-start: var(--space-4);
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-md);
+    background: transparent;
+    cursor: zoom-in;
+}
+.skill-showcase-detail:focus-visible {
+    outline: 2px solid var(--control-focus-ring);
+    outline-offset: 2px;
+}
+.skill-showcase-zoom {
+    position: absolute;
+    inset-inline-end: var(--space-1);
+    bottom: var(--space-1);
+    display: grid;
+    width: 24px;
+    height: 24px;
+    place-items: center;
+    border-radius: var(--r-xs);
+    background: var(--user-surface);
+    color: var(--user-ink);
+}
+.skill-showcase-zoom svg {
+    width: 14px;
+    height: 14px;
+}
+@media (max-width: 560px) {
+    .skill-showcase-detail {
+        width: 96px;
+        margin-inline-start: var(--space-2);
+    }
+}

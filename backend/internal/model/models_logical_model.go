@@ -11,15 +11,19 @@ type IDSequence struct {
 }
 
 type LogicalModel struct {
-	ImagePricing *ImagePricing `json:"imagePricing,omitempty" gorm:"serializer:json;type:text"`
-	ID           string        `json:"id" gorm:"primaryKey;size:36"`
-	Code         string        `json:"code" gorm:"size:80;uniqueIndex:idx_logical_models_code,where:archived_at IS NULL"`
-	Name         string        `json:"name" gorm:"size:120"`
-	Icon         string        `json:"icon" gorm:"size:80"`
-	Description  string        `json:"description" gorm:"size:500"`
-	Capability   string        `json:"capability" gorm:"size:32;index"`
-	Enabled      bool          `json:"enabled" gorm:"index"`
-	SortOrder    int           `json:"sortOrder" gorm:"index"`
+	ID          string `json:"id" gorm:"primaryKey;size:36"`
+	Code        string `json:"code" gorm:"size:80;uniqueIndex:idx_logical_models_code,where:archived_at IS NULL"`
+	Name        string `json:"name" gorm:"size:120"`
+	Icon        string `json:"icon" gorm:"size:80"`
+	Description string `json:"description" gorm:"size:500"`
+	Capability  string `json:"capability" gorm:"size:32;index"`
+	Enabled     bool   `json:"enabled" gorm:"index"`
+	SortOrder   int    `json:"sortOrder" gorm:"index"`
+	// Publication is independent of the smart router admission policy.
+	// Existing rows retain legacy visibility until an administrator chooses a scope.
+	PublicationScope            string        `json:"publicationScope" gorm:"size:16;not null;default:legacy;index"`
+	PublicationAllowUserIDsJSON string        `json:"-" gorm:"type:text;not null;default:'[]'"`
+	ImagePricing                *ImagePricing `json:"imagePricing,omitempty" gorm:"serializer:json;type:text"`
 	// RevisionSequence 记录已经分配的 revision 版本号，由数据库原子递增。
 	RevisionSequence int    `json:"-" gorm:"not null;default:0"`
 	ActiveRevisionID string `json:"activeRevisionId" gorm:"size:36;index"`
@@ -37,9 +41,10 @@ type LogicalModel struct {
 	// 这只是目录兼容信息，任务、路由尝试和账单仍固定引用其创建时的 ID 快照。
 	LegacyModelIDsJSON string `json:"-" gorm:"type:text"`
 	// ArchivedAt 仅从可选目录隐藏模型；历史任务、计费和审计仍需读取主体及不可变 revision。
-	ArchivedAt *time.Time `json:"-" gorm:"index"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	UpdatedAt  time.Time  `json:"updatedAt"`
+	ArchivedAt  *time.Time `json:"-" gorm:"index"`
+	ArchiveKind string     `json:"archiveKind,omitempty" gorm:"size:16"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	UpdatedAt   time.Time  `json:"updatedAt"`
 }
 
 // LogicalModelRevision 固化一次可发布的前台能力合同。默认值属于前台模型，不能由供应商隐式决定。
@@ -64,6 +69,23 @@ type LogicalModelRoute struct {
 	UpdatedAt              time.Time `json:"updatedAt"`
 }
 
+// SmartRoutePolicy opts an existing public logical model into the new router.
+// No row means the pre-existing routing contract remains in force.
+type SmartRoutePolicy struct {
+	LogicalModelID                string     `json:"logicalModelId" gorm:"primaryKey;size:36"`
+	Enabled                       bool       `json:"enabled"`
+	Mode                          string     `json:"mode" gorm:"size:16;not null;default:priority"`
+	FailoverEnabled               bool       `json:"failoverEnabled"`
+	GrayPercent                   int        `json:"grayPercent"`
+	MaxAttempts                   int        `json:"maxAttempts"`
+	MaxUpstreamCostMicrocredits   int64      `json:"maxUpstreamCostMicrocredits"`
+	CompatibleChannelModelIDsJSON string     `json:"-" gorm:"type:text"`
+	ArchivedAt                    *time.Time `json:"archivedAt,omitempty" gorm:"index"`
+	ArchiveKind                   string     `json:"archiveKind,omitempty" gorm:"size:16"`
+	CreatedAt                     time.Time  `json:"createdAt"`
+	UpdatedAt                     time.Time  `json:"updatedAt"`
+}
+
 type RouteAttempt struct {
 	ID                     string     `json:"id" gorm:"primaryKey;size:36"`
 	TaskID                 string     `json:"taskId" gorm:"size:36;index;uniqueIndex:idx_route_attempt_run_number,priority:1"`
@@ -77,6 +99,19 @@ type RouteAttempt struct {
 	Status                 string     `json:"status" gorm:"size:32;index"`
 	DispatchState          string     `json:"dispatchState" gorm:"size:32;index"`
 	ProviderRequestID      string     `json:"providerRequestId" gorm:"size:160;index"`
+	SubmissionKey          string     `json:"-" gorm:"size:64;index"`
+	OutboundStartedAt      *time.Time `json:"outboundStartedAt,omitempty"`
+	RequestCorrelationID   string     `json:"requestCorrelationId,omitempty" gorm:"size:160;index"`
+	ReconciliationState    string     `json:"reconciliationState,omitempty" gorm:"size:32;index"`
+	ReconciliationChecks   int        `json:"reconciliationChecks,omitempty"`
+	ReconcileNextAt        *time.Time `json:"reconcileNextAt,omitempty" gorm:"index"`
+	ReconcileDeadlineAt    *time.Time `json:"reconcileDeadlineAt,omitempty"`
+	ReconcileLastCheckedAt *time.Time `json:"reconcileLastCheckedAt,omitempty"`
+	ReconciliationEvidence string     `json:"reconciliationEvidence,omitempty" gorm:"size:500"`
+	ReconciledBy           string     `json:"reconciledBy,omitempty" gorm:"size:36"`
+	ReconciledAt           *time.Time `json:"reconciledAt,omitempty"`
+	HTTPStatus             int        `json:"httpStatus"`
+	AcceptedAt             *time.Time `json:"acceptedAt"`
 	ProtocolBindingJSON    string     `json:"-" gorm:"type:text"`
 	FailureCode            string     `json:"failureCode" gorm:"size:80"`
 	FailureMessage         string     `json:"failureMessage" gorm:"size:1000"`

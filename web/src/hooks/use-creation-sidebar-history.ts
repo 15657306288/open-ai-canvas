@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { useLocation } from "react-router";
 
 import { getActiveUserScope } from "@/lib/user-scope";
-import type { CreationConversation, CreationMode } from "@/pages/create/creation-types";
+import type { CreationConversation, CreationMode } from "@/components/creation-shared/creation-types";
 import { loadCreationConversations } from "@/services/creation-conversation-store";
 import { readCreationConversationNavigation, readCreationConversationSnapshot, subscribeCreationConversationSnapshot, writeCreationConversationSnapshot } from "@/services/creation-conversation-snapshot";
 import { useUserStore } from "@/stores/use-user-store";

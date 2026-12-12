@@ -22,7 +22,9 @@ func (s *Service) hydrateGenerationMedia(userID string, input *canvasGenerationI
 		mediaPolicy := policy
 		// 识图规划与 Agent 看图都发送归属校验后的实际像素，避免供应商无法读取签名 URL。
 		// 视频、音频及其他普通生成任务保留原来的协议策略。
-		inlineVision := input.Mode == "text" && ((input.AgentRequests != nil && input.AgentRequests.Canonical != nil) || metadataString(input.Metadata, "edit") == "layer-planning")
+		// Text providers may be behind gateways that cannot fetch our private
+		// signed URLs. Send the verified image bytes for every text vision task.
+		inlineVision := input.Mode == "text" && groupIndex == 0 && len(group) > 0
 		if groupIndex == 0 && inlineVision {
 			mediaPolicy = providerMediaHydrationPolicy{imageOnly: true}
 			if input.Config.CapabilityConfig != nil && input.Config.CapabilityConfig.Text != nil {
@@ -45,6 +47,9 @@ func (s *Service) hydrateGenerationMedia(userID string, input *canvasGenerationI
 		for index := range group {
 			if err := s.hydrateProviderMedia(userID, &group[index], mediaPolicy); err != nil {
 				return err
+			}
+			if inlineVision && ecommerceDirectionsVisionTask(input) {
+				shrinkInlineVisionMedia(&group[index], ecommerceDirectionsVisionEdge)
 			}
 		}
 	}

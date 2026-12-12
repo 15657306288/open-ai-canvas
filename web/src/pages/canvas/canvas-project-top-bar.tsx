@@ -1,12 +1,13 @@
 import { workspacePath } from "@/lib/workspace-routes";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Clapperboard, CloudDownload, CopyPlus, Focus, FolderKanban, Home, ImagePlus, LayoutGrid, Workflow, LoaderCircle, Menu, PanelsLeftBottom, Pencil, Plus, Redo2, Save, Search, Share2, Trash2, Undo2, Upload } from "lucide-react";
+import { Clapperboard, CloudDownload, CloudUpload, CopyPlus, Focus, FolderKanban, Home, ImagePlus, LayoutGrid, Workflow, LoaderCircle, Menu, PanelsLeftBottom, Pencil, Plus, Redo2, Save, Search, Share2, Trash2, Undo2, Upload } from "lucide-react";
 import { Button, Dropdown } from "antd";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 
 import { WorkspaceCreditGiftMark } from "@/components/layout/workspace-credit-gift-mark";
 import { useWalletBalance } from "@/hooks/use-wallet-balance";
+import { formatCredits } from "@/constant/credits";
 import { openWorkspaceWallet } from "@/lib/workspace-wallet";
 import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
 import type { CanvasContextSummary } from "@/lib/canvas/canvas-context-summary";
@@ -48,6 +49,7 @@ type CanvasTopBarProps = Pick<CanvasProjectHeadingProps, "view" | "onViewChange"
     onImportTapNow: () => void;
     onImportJimeng: () => void;
     onShare?: () => void;
+    onUploadTemplate?: () => void;
     shortcutRequestNonce: number;
     onEnterFocusMode: () => void;
     shortDramaGuide?: { progress: CanvasShortDramaProgress; collapsed: boolean; onToggle: () => void };
@@ -180,7 +182,7 @@ export function CanvasProjectHeading({
     );
 }
 
-export function CanvasTopBar({ projectHeading, view, onViewChange, onOpenSearch, onImportLibTV, onImportTapNow, onImportJimeng, onShare, shortcutRequestNonce, onEnterFocusMode, shortDramaGuide }: CanvasTopBarProps) {
+export function CanvasTopBar({ projectHeading, view, onViewChange, onOpenSearch, onImportLibTV, onImportTapNow, onImportJimeng, onShare, onUploadTemplate, shortcutRequestNonce, onEnterFocusMode, shortDramaGuide }: CanvasTopBarProps) {
     const theme = canvasThemes[useCanvasThemeStore((state) => state.theme)];
     const dockStyle = canvasDockStyle(theme, theme.node.text);
     const user = useUserStore((state) => state.user);
@@ -211,6 +213,20 @@ export function CanvasTopBar({ projectHeading, view, onViewChange, onOpenSearch,
                             aria-label="搜索画布节点"
                         />
                     </CanvasTopBarTooltip> */}
+                    {onUploadTemplate ? (
+                        <CanvasTopBarTooltip label="上传成片和画布工程，审核通过后展示在首页">
+                            <Button
+                                type="text"
+                                className="canvas-topbar-action canvas-topbar-import-button !h-10 !rounded-xl !px-2 !font-medium"
+                                style={{ color: theme.node.text }}
+                                icon={<CloudUpload className="size-4" />}
+                                onClick={onUploadTemplate}
+                                aria-label="上传模版"
+                            >
+                                <span className="hidden lg:inline">上传模版</span>
+                            </Button>
+                        </CanvasTopBarTooltip>
+                    ) : null}
                     <CanvasTopBarTooltip label="导入第三方画布" suppressed={importMenuOpen}>
                         <Dropdown
                             trigger={["click"]}
@@ -239,7 +255,7 @@ export function CanvasTopBar({ projectHeading, view, onViewChange, onOpenSearch,
                                 onClick={() => openWorkspaceWallet()}
                             >
                                 {refreshing && availableMicrocredits === null ? <LoaderCircle className="size-3.5 animate-spin opacity-60" style={{ color: theme.accent.primary }} /> : <WorkspaceCreditGiftMark className="is-compact" />}
-                                <span>{availableMicrocredits === null ? "--" : (availableMicrocredits / 1_000_000).toLocaleString("zh-CN", { maximumFractionDigits: 3 })}</span>
+                                <span>{availableMicrocredits === null ? "--" : formatCredits(availableMicrocredits, 6)}</span>
                             </button>
                         </CanvasTopBarTooltip>
                     ) : null}

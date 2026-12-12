@@ -45,46 +45,49 @@ type SkillEffectiveUser struct {
 }
 
 type SkillItem struct {
-	SkillID           string               `json:"skillId"`
-	SkillName         string               `json:"skillName"`
-	Description       string               `json:"description"`
-	Instruction       string               `json:"instruction,omitempty"`
-	VersionID         string               `json:"versionId"`
-	Version           string               `json:"version"`
-	ContentHash       string               `json:"contentHash"`
-	FileCount         int                  `json:"fileCount"`
-	TotalBytes        int64                `json:"totalBytes"`
-	SourceType        string               `json:"sourceType"`
-	SourceURL         string               `json:"sourceUrl"`
-	SourceRef         string               `json:"sourceRef"`
-	SourceSubdir      string               `json:"sourceSubdir"`
-	SourceCommit      string               `json:"sourceCommit"`
-	SyncStatus        string               `json:"syncStatus"`
-	SyncError         string               `json:"syncError,omitempty"`
-	AutoUpdate        bool                 `json:"autoUpdate"`
-	LastCheckedAt     *time.Time           `json:"lastCheckedAt,omitempty"`
-	LastSyncedAt      *time.Time           `json:"lastSyncedAt,omitempty"`
-	Status            int                  `json:"status"`
-	MarkdownURL       string               `json:"markdownUrl"`
-	CreatedAt         time.Time            `json:"createdAt"`
-	UpdatedAt         time.Time            `json:"updatedAt"`
-	Source            int                  `json:"source"`
-	Tag               string               `json:"tag"`
-	SortWeight        int                  `json:"sortWeight"`
-	IsPrivate         bool                 `json:"isPrivate"`
-	LikeCount         int64                `json:"likeCount"`
-	IsLike            bool                 `json:"isLike"`
-	OwnerUID          string               `json:"ownerUid"`
-	EffectiveUser     SkillEffectiveUser   `json:"effectiveUser"`
-	OriginalSkillID   *string              `json:"originalSkillId"`
-	ShowcaseMedia     []SkillShowcaseMedia `json:"showcaseMedia"`
-	AddedCount        int64                `json:"addedCount"`
-	IsTest            bool                 `json:"isTest"`
-	ExtraInfo         string               `json:"extraInfo"`
-	IsAdded           bool                 `json:"isAdded"`
-	IsOwner           bool                 `json:"isOwner"`
-	LibraryCategoryID string               `json:"libraryCategoryId,omitempty"`
-	// AgentMode 只对已安装或自建的技能有意义：auto 允许 Agent 自动发现，manual 只在点名或固定时使用。
+	SkillID            string               `json:"skillId"`
+	SkillName          string               `json:"skillName"`
+	Description        string               `json:"description"`
+	Instruction        string               `json:"instruction,omitempty"`
+	VersionID          string               `json:"versionId"`
+	Version            string               `json:"version"`
+	ContentHash        string               `json:"contentHash"`
+	FileCount          int                  `json:"fileCount"`
+	TotalBytes         int64                `json:"totalBytes"`
+	SourceType         string               `json:"sourceType"`
+	SourceURL          string               `json:"sourceUrl"`
+	SourceRef          string               `json:"sourceRef"`
+	SourceSubdir       string               `json:"sourceSubdir"`
+	SourceCommit       string               `json:"sourceCommit"`
+	SyncStatus         string               `json:"syncStatus"`
+	SyncError          string               `json:"syncError,omitempty"`
+	AutoUpdate         bool                 `json:"autoUpdate"`
+	LastCheckedAt      *time.Time           `json:"lastCheckedAt,omitempty"`
+	LastSyncedAt       *time.Time           `json:"lastSyncedAt,omitempty"`
+	Status             int                  `json:"status"`
+	MarkdownURL        string               `json:"markdownUrl"`
+	CreatedAt          time.Time            `json:"createdAt"`
+	UpdatedAt          time.Time            `json:"updatedAt"`
+	Source             int                  `json:"source"`
+	Tag                string               `json:"tag"`
+	SortWeight         int                  `json:"sortWeight"`
+	IsPrivate          bool                 `json:"isPrivate"`
+	LikeCount          int64                `json:"likeCount"`
+	IsLike             bool                 `json:"isLike"`
+	OwnerUID           string               `json:"ownerUid"`
+	EffectiveUser      SkillEffectiveUser   `json:"effectiveUser"`
+	OriginalSkillID    *string              `json:"originalSkillId"`
+	ShowcaseMedia      []SkillShowcaseMedia `json:"showcaseMedia"`
+	DisplayCoverURL    string               `json:"displayCoverUrl,omitempty"`
+	DisplayTagline     string               `json:"displayTagline,omitempty"`
+	DisplayCoverSource string               `json:"displayCoverSource,omitempty"`
+	AddedCount         int64                `json:"addedCount"`
+	IsTest             bool                 `json:"isTest"`
+	ExtraInfo          string               `json:"extraInfo"`
+	IsAdded            bool                 `json:"isAdded"`
+	IsOwner            bool                 `json:"isOwner"`
+	LibraryCategoryID  string               `json:"libraryCategoryId,omitempty"`
+	// AgentMode controls whether the Agent discovers an installed skill automatically.
 	AgentMode string `json:"agentMode,omitempty"`
 }
 
@@ -143,6 +146,14 @@ type SkillMutationRequest struct {
 	MarkdownURL   string               `json:"markdownUrl"`
 	ShowcaseMedia []SkillShowcaseMedia `json:"showcaseMedia"`
 	ExtraInfo     string               `json:"extraInfo"`
+}
+
+// SkillVisualUpdate changes only display metadata; package versions and usage
+// instructions stay untouched.
+type SkillVisualUpdate struct {
+	CoverURL    string `json:"coverUrl"`
+	Tagline     string `json:"tagline"`
+	CoverSource string `json:"coverSource"`
 }
 
 func (s *Service) Skills(userID string, req SkillListRequest) (*SkillList, error) {
@@ -288,6 +299,41 @@ func (s *Service) UpdateSkill(userID string, id string, req SkillMutationRequest
 		return nil, err
 	}
 	return s.SkillDetail(userID, skill.ID)
+}
+
+func (s *Service) UpdateSkillVisual(actor *model.User, id string, req SkillVisualUpdate) (*SkillItem, error) {
+	if actor == nil || actor.Role != model.UserRoleAdmin || actor.Status != model.UserStatusActive {
+		return nil, kernel.Forbidden("只有管理员可以维护技能展示封面")
+	}
+	req.CoverURL = strings.TrimSpace(req.CoverURL)
+	req.Tagline = strings.TrimSpace(req.Tagline)
+	req.CoverSource = strings.TrimSpace(req.CoverSource)
+	if utf8.RuneCountInString(req.Tagline) > 100 || utf8.RuneCountInString(req.CoverSource) > 300 || len(req.CoverURL) > 2000 {
+		return nil, kernel.BadAuthRequest("展示文案或封面来源过长")
+	}
+	internalCover := strings.HasPrefix(req.CoverURL, "/api/public/skills/covers/") && validSkillCoverResourceID(strings.TrimPrefix(req.CoverURL, "/api/public/skills/covers/"))
+	if req.CoverURL != "" && (!(internalCover || (strings.HasPrefix(req.CoverURL, "https://") && validSkillURL(req.CoverURL))) || req.CoverSource == "") {
+		return nil, kernel.BadAuthRequest("封面需要有效的 HTTPS 地址或已上传图片，并填写来源记录")
+	}
+	if err := s.repo.UpdateSkillVisual(id, req.CoverURL, req.Tagline, req.CoverSource); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, kernel.NotFound("技能不存在或已下架")
+		}
+		return nil, err
+	}
+	return s.SkillDetail(actor.ID, id)
+}
+
+func validSkillCoverResourceID(id string) bool {
+	if len(id) == 0 || len(id) > 80 {
+		return false
+	}
+	for _, char := range id {
+		if (char < 'a' || char > 'z') && (char < 'A' || char > 'Z') && (char < '0' || char > '9') && char != '-' && char != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) DeleteSkill(userID string, id string) error {
@@ -439,6 +485,7 @@ func (s *Service) skillItems(userID string, skills []model.Skill, includeInstruc
 			Source: skill.Source, Tag: skill.Tag, SortWeight: skill.SortWeight, IsPrivate: skill.IsPrivate,
 			LikeCount: metric.LikeCount, IsLike: state.Liked, OwnerUID: skill.OwnerID,
 			EffectiveUser: SkillEffectiveUser{Name: ownerName, AvatarURL: ownerAvatarURL, UID: skill.OwnerID}, ShowcaseMedia: showcaseMedia,
+			DisplayCoverURL: skill.DisplayCoverURL, DisplayTagline: skill.DisplayTagline, DisplayCoverSource: skill.DisplayCoverSource,
 			AddedCount: metric.AddedCount, ExtraInfo: skill.ExtraInfo, IsAdded: state.Added || skill.OwnerID == userID, IsOwner: skill.OwnerID == userID,
 			LibraryCategoryID: state.LibraryCategoryID, AgentMode: agentMode,
 		})

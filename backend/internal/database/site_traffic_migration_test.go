@@ -13,13 +13,13 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func TestSiteTrafficMigration99IsAdditiveAndPreservesPublishedLedger(t *testing.T) {
-	if CurrentSchemaVersion < 100 {
+func TestSiteTrafficMigration108IsAdditiveAndPreservesPublishedLedger(t *testing.T) {
+	if CurrentSchemaVersion < 108 {
 		t.Fatalf("schema version/plan = %d/%d", CurrentSchemaVersion, len(schemaMigrations))
 	}
 	trafficIndex := -1
 	for i, item := range schemaMigrations {
-		if item.version == 100 {
+		if item.name == "site_traffic_events" {
 			trafficIndex = i
 			break
 		}
@@ -28,7 +28,7 @@ func TestSiteTrafficMigration99IsAdditiveAndPreservesPublishedLedger(t *testing.
 		t.Fatal("missing traffic migration")
 	}
 	migration := schemaMigrations[trafficIndex]
-	if migration.version != 100 || migration.name != "site_traffic_events" || migration.checksum != "sha256:site-traffic-events-v100-20261111" || migration.apply == nil {
+	if migration.version != 108 || migration.name != "site_traffic_events" || migration.checksum != "sha256:site-traffic-events-v99-20261111" || migration.apply == nil {
 		t.Fatalf("unexpected traffic migration: %+v", migration)
 	}
 	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: ":memory:"}, &gorm.Config{})
@@ -42,7 +42,8 @@ func TestSiteTrafficMigration99IsAdditiveAndPreservesPublishedLedger(t *testing.
 	connection.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = connection.Close() })
 	createUnrelatedUpgradeTables(t, db)
-	if err := db.AutoMigrate(&schemaMigration{}); err != nil {
+	createPreMembershipTables(t, db)
+	if err := db.AutoMigrate(&schemaMigration{}, &model.VideoReplicationProject{}); err != nil {
 		t.Fatal(err)
 	}
 	// 仅登记上游截至 v98 的真实迁移身份，隔离验证 v99，不重跑历史业务转换。

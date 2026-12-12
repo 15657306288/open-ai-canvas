@@ -31,6 +31,7 @@ func cloudAgentToolHandlers() map[string]cloudAgentToolHandler {
 		agenttool.SkillReadFile:          {Read: cloudAgentHandleSkillReadFile},
 		agenttool.SkillSearch:            {Read: cloudAgentHandleSkillSearch},
 		agenttool.SkillMarketSearch:      {Read: cloudAgentHandleSkillMarketSearch},
+		agenttool.WebSearch:              {Read: cloudAgentHandleWebSearch},
 		agenttool.SkillRecommend:         {Read: cloudAgentHandleSkillRecommend},
 		agenttool.TaskGet:                {Read: cloudAgentHandleTaskGet},
 		agenttool.CanvasInspectImage:     {Pipeline: cloudAgentToolVision},

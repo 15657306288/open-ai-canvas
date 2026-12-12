@@ -1,5 +1,5 @@
 import { mediaSettingIssues } from "@/lib/media-settings";
-import { modelCapabilityConfigFor, videoProfileForOperation } from "@/lib/model-capabilities";
+import { modelCapabilityConfigFor, videoDraftCapabilityFor, videoProfileForOperation } from "@/lib/model-capabilities";
 import { InputNumber } from "antd";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { Tooltip } from "@/components/ui/base/tooltip";
@@ -15,9 +15,11 @@ import { PROMPT_EDITOR_VIEWPORT_MARGIN } from "@/lib/canvas/canvas-prompt-editor
 import { useCanvasPromptPreferencesStore } from "@/stores/canvas/use-canvas-prompt-preferences-store";
 import { CanvasPromptFontSizeControl } from "./canvas-prompt-font-size-control";
 import { CreditSymbol, requestCreditCost } from "@/constant/credits";
+import { RollingCreditAmount } from "@/components/rolling-credit-text";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { modelQuoteDescription, modelQuoteRequest } from "@/lib/model-pricing";
-import { modelCompatibilityError, modelRequestOptions, type ModelRequirements } from "@/lib/model-selection";
+import { useModelQuote } from "@/hooks/use-model-quote";
+import { modelCompatibilityError, defaultImageParamsForModel, modelRequestOptions, type ModelRequirements } from "@/lib/model-selection";
 import { canvasVideoFrameIssue, canvasVideoOperation, canvasVideoReferenceMode, usesProjectedVideoReferences, videoMediaMentionIssue, videoReferenceOperation } from "@/lib/canvas/canvas-video-reference-mode";
 import { videoRemakeInputIssue } from "@/lib/canvas/canvas-video-regeneration";
 import { useGenerationBatchLimit, batchQuoteTotal } from "@/lib/generation-batch-limit";
@@ -59,10 +61,10 @@ import { promptOptimizerPlugin, PROMPT_OPTIMIZER_PLUGIN_ID } from "@/lib/plugins
 import { createPluginHostContext } from "@/services/plugin-host";
 import { usePluginStore } from "@/stores/use-plugin-store";
 import { useResolvedCanvasResourceReferences } from "./use-resolved-canvas-resource-references";
-import { quoteModel, type LogicalModelQuote } from "@/services/api/logical-models";
 import { ConnectedReferenceShelf, ReferenceToolsPopover, referenceShelfHeading } from "./canvas-node-prompt-references";
 import { PromptModalResizeHandle, PromptResizeHandle, clampExpandedModalSize, clampPromptHeight, estimatePromptContentHeight, promptEditorBounds } from "./canvas-node-prompt-resize";
 import { audioConfigPatch, buildNodeConfig, defaultMode, modeDisplayName, promptPlaceholder, videoConfigPatch } from "./canvas-node-prompt-config";
+import { workspaceTeamId } from "@/lib/workspace-routes";
 
 export { buildNodeConfig } from "./canvas-node-prompt-config";
 
@@ -76,7 +78,7 @@ type CanvasNodePromptPanelProps = {
     onConfigChange: (nodeId: string, patch: Partial<CanvasNodeMetadata>) => void;
     onGenerate: (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string) => void;
     mentionReferences?: CanvasResourceReference[];
-    onAddReference?: (nodeId: string, reference: CanvasResourceReference) => CanvasResourceReference | undefined;
+    onAddReference?: (nodeId: string, reference: CanvasResourceReference, isCurrent?: () => boolean) => CanvasResourceReference | undefined | Promise<CanvasResourceReference | undefined>;
     onRemoveReference?: (nodeId: string, reference: CanvasResourceReference) => void;
     onReorderReferences?: (nodeId: string, orderedNodeIds: string[]) => void;
     onReplaceReference?: (nodeId: string, oldReference: CanvasResourceReference, sourceNodeId: string) => void;
@@ -185,7 +187,8 @@ export function CanvasNodePromptPanel({
     // 当前提示词持有的运镜工具标签（可多个），用于运镜按钮回显与菜单高亮。
     const activeMotionTools = useMemo(() => parseToolMentionTokens(prompt).filter((tool) => tool.type === "motion"), [prompt]);
     const activeMotionTool = activeMotionTools[0];
-    const normalizedSavedPrompt = useMemo(() => normalizeCanvasNodeMentionTokens(savedPrompt, mentionReferences), [mentionReferences, savedPrompt]);
+    const normalizedSavedPrompt = useMemo(() => normalizeCanvasNodeMentionTokens(savedPrompt, resolvedMentionReferences), [resolvedMentionReferences, savedPrompt]);
+    const editorPrompt = useMemo(() => normalizeCanvasNodeMentionTokens(prompt, resolvedMentionReferences), [prompt, resolvedMentionReferences]);
     const activeReferences = resolvedMentionReferences.filter((item) => item.active && item.kind !== "skill" && item.kind !== "tool");
     const assetIds = useMemo(() => (mode === "video" ? canvasPromptAssetMentionIds(prompt) : []), [mode, prompt]);
     const assets = useAssetStore((state) => (assetIds.length ? state.assets : undefined));
@@ -256,8 +259,8 @@ export function CanvasNodePromptPanel({
     // 服务端按单任务报价，图片按每单 1 张询价，显示时再乘实际单数。
     const quoteRequirements: ModelRequirements = mode === "image" ? { ...resolvedRequirements, options: { ...resolvedRequirements.options, count: 1 } } : resolvedRequirements;
     const quoteRequest = modelQuoteRequest(config, config.model, mode, quoteRequirements);
-    const quoteRequestKey = JSON.stringify(quoteRequest || null);
-    const [routeQuote, setRouteQuote] = useState<LogicalModelQuote | null>(null);
+    const selectedCost = priceChannel.modelCosts?.find((item) => item.model === modelOptionName(config.model));
+    const routeQuote = useModelQuote(quoteRequest, creditsEnabled, selectedCost);
     const credits = routeQuote ? batchQuoteTotal(routeQuote.amountMicrocredits, mode === "image" ? generationCount : 1) : configuredCredits;
     const activeReferenceCount = activeReferences.length;
     const canPickReferences = Boolean(onAddReference && !node.metadata?.locked);
@@ -294,7 +297,9 @@ export function CanvasNodePromptPanel({
     const mentionIssue = (videoMode === "text" || videoMode === "frames") && mediaMentions.some((item) => videoMode === "text" || !frameIds.includes(item.nodeId)) ? videoMediaMentionIssue(videoMode) : "";
     const remakeIssue = videoRemakeInputIssue(node.metadata, inputSummary.imageCount + inputSummary.characterCount, inputSummary.videoDurationsMs || [], config);
     const videoIssue = remakeIssue || frameIssue || mentionIssue || (videoMode && config.model ? modelCompatibilityError(config, config.model, resolvedRequirements) : "");
-    const isSubmitDisabled = Boolean(settingsError || videoIssue || !prompt.trim() || isRunning);
+    const teamGenerationIssue = workspaceTeamId && mode !== "text" ? "团队空间当前仅支持文本生成，图片和视频模型暂不可用" : "";
+    const hasDraftReferences = config.videoDraftMode && videoDraftCapabilityFor(config, config.model)?.referenceOnly && activeReferences.some((reference) => reference.kind !== "text");
+    const isSubmitDisabled = Boolean(settingsError || videoIssue || teamGenerationIssue || (!prompt.trim() && !hasDraftReferences) || isRunning);
     const canExpandPrompt = mode === "image" || mode === "video";
     const canOptimizePrompt = Boolean(promptOptimizerProvider) && canExpandPrompt;
     const isPortraitTexture = mode === "image" && Boolean(node.metadata?.portraitTexture);
@@ -305,6 +310,10 @@ export function CanvasNodePromptPanel({
         promptRef.current = normalizedSavedPrompt;
         setPrompt(normalizedSavedPrompt);
     }, [node.id, normalizedSavedPrompt]);
+
+    useEffect(() => {
+        if (normalizedSavedPrompt !== savedPrompt && !node.metadata?.locked) onPromptChange(node.id, normalizedSavedPrompt);
+    }, [node.id, node.metadata?.locked, normalizedSavedPrompt, onPromptChange, savedPrompt]);
 
     useEffect(() => {
         setExpandedPromptOpen(false);
@@ -328,27 +337,11 @@ export function CanvasNodePromptPanel({
         return () => window.removeEventListener("resize", constrainSize);
     }, [expandedPromptOpen]);
 
-    useEffect(() => {
-        if (!creditsEnabled || !quoteRequest) {
-            setRouteQuote(null);
-            return;
-        }
-        const controller = new AbortController();
-        setRouteQuote(null);
-        quoteModel(quoteRequest, controller.signal)
-            .then(({ quote }) => setRouteQuote(quote))
-            .catch(() => {
-                if (!controller.signal.aborted) setRouteQuote(null);
-            });
-        return () => controller.abort();
-        // quoteRequestKey captures the full normalized request without retriggering on object identity.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [creditsEnabled, quoteRequestKey]);
-
     const skillReferences = useMemo(() => resolvedMentionReferences.filter((item) => item.kind === "skill"), [resolvedMentionReferences]);
 
-    const updatePrompt = (value: string) => {
+    const updatePrompt = (input: string) => {
         if (node.metadata?.locked) return false;
+        const value = normalizeCanvasNodeMentionTokens(input, resolvedMentionReferences);
         if (value === promptRef.current) return true;
         if (onPromptChange(node.id, value) === false) return false;
         promptRef.current = value;
@@ -384,7 +377,11 @@ export function CanvasNodePromptPanel({
     const removeMotionToolMention = () => updatePromptFromCurrent((currentPrompt) => removeToolMentions(currentPrompt, "motion"));
 
     const changeModel = (model: string) => {
-        if (model !== config.model) onConfigChange(node.id, { model });
+        if (model !== config.model)
+            onConfigChange(node.id, {
+                model,
+                ...(node.metadata?.videoDraftStage ? { videoDraftStage: undefined, videoDraftSourceTaskId: undefined, videoDraftResolution: undefined, videoDraftError: undefined } : {}),
+            });
     };
 
     const changeVideoMode = (next: CanvasVideoReferenceMode) => {
@@ -405,8 +402,8 @@ export function CanvasNodePromptPanel({
     };
 
     const submit = () => {
-        const text = prompt.trim();
-        if (isSubmitDisabled) return false;
+        const text = editorPrompt.trim();
+        if (!text || isSubmitDisabled) return false;
         if (mode === "text" && node.metadata?.listMode && onListGenerate) onListGenerate(node.id, text);
         else onGenerate(node.id, mode, text);
         return true;
@@ -551,11 +548,19 @@ export function CanvasNodePromptPanel({
                         <CreditSymbol />
                         <span>
                             {routeQuote?.estimated ? "约 " : ""}
-                            {formattedCredits} 积分
+                            <RollingCreditAmount value={credits} /> 积分
                         </span>
                     </span>
                 ) : null}
-                <button type="button" className="canvas-node-generate-button" disabled={isSubmitDisabled} aria-busy={isRunning} aria-label={actionLabel} title={videoIssue || actionLabel} onClick={() => (expanded ? submitExpandedPrompt() : submit())}>
+                <button
+                    type="button"
+                    className="canvas-node-generate-button"
+                    disabled={isSubmitDisabled}
+                    aria-busy={isRunning}
+                    aria-label={actionLabel}
+                    title={teamGenerationIssue || videoIssue || actionLabel}
+                    onClick={() => (expanded ? submitExpandedPrompt() : submit())}
+                >
                     {isRunning ? <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden /> : <ArrowUp aria-hidden />}
                 </button>
             </div>
@@ -574,20 +579,38 @@ export function CanvasNodePromptPanel({
         ) : (
             <div className="canvas-node-composer-footer">
                 <div className="canvas-node-composer-model">
-                    <ModelPicker
-                        className="canvas-node-composer-model-trigger"
-                        fullWidth
-                        config={config}
-                        value={config.model}
-                        onChange={changeModel}
-                        capability={mode}
-                        requirements={resolvedRequirements}
-                        onMissingConfig={() => navigateToSettings({ continueCreation: true })}
-                        showSelectedPrice={false}
-                        showOptionPrices={creditsEnabled}
-                        variant="creation"
-                        showConfiguredModelName
-                    />
+                    {teamGenerationIssue ? (
+                        <span className="truncate px-2 text-xs" style={{ color: theme.node.muted }} title={teamGenerationIssue}>
+                            团队空间仅开放文本模型
+                        </span>
+                    ) : (
+                        <ModelPicker
+                            className="canvas-node-composer-model-trigger"
+                            fullWidth
+                            config={config}
+                            value={config.model}
+                            onChange={changeModel}
+                            capability={mode}
+                            requirements={resolvedRequirements}
+                            onMissingConfig={() => navigateToSettings({ continueCreation: true })}
+                            showSelectedPrice={false}
+                            showOptionPrices={creditsEnabled}
+                            variant="creation"
+                            showConfiguredModelName
+                            videoDraftMode={mode === "video" && Boolean(node.metadata?.videoDraftMode)}
+                            onVideoDraftModeChange={
+                                mode === "video"
+                                    ? (enabled) => {
+                                          if (enabled === Boolean(node.metadata?.videoDraftMode)) return;
+                                          onConfigChange(node.id, {
+                                              videoDraftMode: enabled,
+                                              ...(node.metadata?.videoDraftStage ? { videoDraftStage: undefined, videoDraftSourceTaskId: undefined, videoDraftResolution: undefined, videoDraftError: undefined } : {}),
+                                          });
+                                      }
+                                    : undefined
+                            }
+                        />
+                    )}
                 </div>
                 <div className="canvas-node-composer-output-tools">
                     {mode === "text" ? (
@@ -686,6 +709,7 @@ export function CanvasNodePromptPanel({
                     <ConnectedReferenceShelf
                         targetNodeId={node.id}
                         references={resolvedMentionReferences}
+                        prompt={editorPrompt}
                         theme={theme}
                         onInsert={insertPromptReference}
                         onPick={canPickReferences ? () => (expanded ? expandedPromptEditorActionsRef : promptEditorActionsRef).current?.openReferencePicker() : undefined}
@@ -695,10 +719,10 @@ export function CanvasNodePromptPanel({
                         onReplaceReferenceFiles={onReplaceReferenceFiles ? (oldReference, files) => onReplaceReferenceFiles(node.id, oldReference, files) : undefined}
                     />
                     <CanvasResourceMentionTextarea
-                        value={prompt}
+                        value={editorPrompt}
                         readOnly={Boolean(node.metadata?.locked)}
                         references={textareaReferences}
-                        onSelectReference={onAddReference ? (reference) => onAddReference(node.id, reference) : undefined}
+                        onSelectReference={onAddReference ? (reference, isCurrent) => onAddReference(node.id, reference, isCurrent) : undefined}
                         includeAssetLibrary
                         // 节点生成器引用素材最多：菜单够宽时多列显示素材，右侧放大预览当前选中项。
                         mentionMenuWidth={640}
@@ -724,7 +748,11 @@ export function CanvasNodePromptPanel({
                         <CanvasVideoPromptTools metadata={node.metadata} frameOptions={videoFrameOptions} singleFrame={singleFrame} disabled={Boolean(node.metadata?.locked) || isRunning} onMetadataChange={(patch) => onConfigChange(node.id, patch)} />
                     </div>
                 )}
-                {videoIssue ? (
+                {teamGenerationIssue ? (
+                    <span role="status" className="canvas-video-reference-issue">
+                        {teamGenerationIssue}
+                    </span>
+                ) : videoIssue ? (
                     <span role="status" className="canvas-video-reference-issue">
                         {videoIssue}
                         {onUploadRemakeImage && !inputSummary.imageCount && !inputSummary.characterCount ? (

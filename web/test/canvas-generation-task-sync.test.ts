@@ -101,6 +101,18 @@ describe("applyGeneratedMediaResultMetadata", () => {
         expect(applied.updated).toBe(false);
         expect(applied.nodes).toEqual([other]);
     });
+    test("已持久化的视频无需浏览器下载完整文件即可恢复画布节点", async () => {
+        const node = { ...videoNode("", ""), metadata: { taskId: "task-video", status: "error" as const, resourceReloadAvailable: true, errorDetails: "网络异常。" } };
+        const task = {
+            id: "task-video", type: "canvas_video", status: "succeeded" as const, prompt: "镜头提示词", attempts: 1, createdAt: "", updatedAt: "",
+            resultJson: JSON.stringify({ mode: "video", video: { dataUrl: "/api/resources/saved-video/file", storageKey: "resource:saved-video", bytes: 12335855, mimeType: "video/mp4" } }),
+        };
+        const applied = await applyGenerationTaskResultToNodes([node], task, node.id);
+        expect(applied.updated).toBe(true);
+        expect(applied.node?.metadata).toMatchObject({ status: "success", storageKey: "resource:saved-video", bytes: 12335855, content: "/api/resources/saved-video/file" });
+        expect(applied.node?.metadata?.resourceReloadAvailable).toBeUndefined();
+        expect(applied.node?.metadata?.errorDetails).toBeUndefined();
+    });
     test("clears the previous asset binding when a regenerated media result lands", () => {
         const node = videoNode("asset-old", "video:old");
         const next = applyGeneratedMediaResultMetadata(

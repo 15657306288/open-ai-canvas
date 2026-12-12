@@ -55,7 +55,11 @@ type renderProject struct {
 	Width  int `json:"width,omitempty"`
 	Height int `json:"height,omitempty"`
 	// Fit 是画面适配输出画幅的方式：auto（默认，见 renderSegmentFit）、pad（留边）、crop（裁切铺满）。
-	Fit string `json:"fit,omitempty"`
+	Fit               string `json:"fit,omitempty"`
+	BurnSubtitleStyle string `json:"burnSubtitleStyle,omitempty"`
+	BurnSubtitleFont  string `json:"burnSubtitleFont,omitempty"`
+	// BurnText 携带爆款策划的字体排版方案和花字；字幕文字仍来自 subtitle 片段。
+	BurnText *ViralCaptionPlan `json:"burnText,omitempty"`
 }
 
 type renderSource struct {
@@ -66,8 +70,9 @@ type renderSource struct {
 	// HasAudio 由 ffprobe 探测得到；无音轨的媒体改为静音源，避免 map 失败。
 	HasAudio bool
 	// Width/Height 是来源画面的显示尺寸（探测优先，其次资源记录）；0 表示未知，按留边处理。
-	Width  int
-	Height int
+	Width     int
+	Height    int
+	FrameRate string
 	// AIGC 是来源文件容器里原有的 AIGC 隐式标识（原样字符串），没有时为空。
 	AIGC string
 }
@@ -85,11 +90,12 @@ type renderSegment struct {
 type renderPlan struct {
 	Segments []renderSegment
 	// AudioOverlays 是音频轨上的独立片段（配音、音乐），在主序列拼接后按 startMs 混入。
-	AudioOverlays []renderSegment
-	SubtitleSRT   string
-	HasMedia      bool
-	Width         int
-	Height        int
+	AudioOverlays   []renderSegment
+	SubtitleSRT     string
+	SubtitleASSPath string
+	HasMedia        bool
+	Width           int
+	Height          int
 	// Fit 是归一化后的适配模式（auto/pad/crop）。
 	Fit string
 	// PropagateID 写入成片 AIGC 标识的传播内容编号，取渲染任务 ID。
@@ -213,6 +219,29 @@ func (plan renderPlan) size() (int, int) {
 	return renderWidth, renderHeight
 }
 
+// frameRate 保留一致的视频源帧率，避免把原生 24 fps 片段补重复帧成 30 fps。
+// 图片、黑场和未知值不参与选择；混合已知帧率或全部未知时沿用 30 fps 的合成策略。
+func (plan renderPlan) frameRate() string {
+	rate := ""
+	for _, seg := range plan.Segments {
+		if seg.Kind != "video" || seg.Source == nil {
+			continue
+		}
+		current := normalizeMediaFrameRate(seg.Source.FrameRate)
+		if current == "" {
+			continue
+		}
+		if rate != "" && rate != current {
+			return strconv.Itoa(renderFPS)
+		}
+		rate = current
+	}
+	if rate == "" {
+		return strconv.Itoa(renderFPS)
+	}
+	return rate
+}
+
 // buildRenderFFmpegArgs 依据渲染计划生成 ffmpeg 参数（工作目录内相对路径）。
 // 视频源只读取一次；有音轨的片段复用同一输入，否则按需增加静音输入。
 // 末尾 concat 为单路输出，音频轨片段作为额外输入在拼接后按起点延迟混入。
@@ -221,7 +250,8 @@ func buildRenderFFmpegArgs(plan renderPlan, target string) []string {
 		return nil
 	}
 	width, height := plan.size()
-	black := fmt.Sprintf("color=c=black:s=%dx%d:r=%d", width, height, renderFPS)
+	frameRate := plan.frameRate()
+	black := fmt.Sprintf("color=c=black:s=%dx%d:r=%s", width, height, frameRate)
 	silence := fmt.Sprintf("anullsrc=r=%d:cl=stereo", renderSampleRate)
 	args := []string{"-nostdin", "-y"}
 	videoInputs := make([]int, len(plan.Segments))
@@ -239,7 +269,7 @@ func buildRenderFFmpegArgs(plan renderPlan, target string) []string {
 			nextInput++
 		case seg.Kind == "image":
 			videoInputs[i] = nextInput
-			args = append(args, "-loop", "1", "-t", seconds, "-i", seg.Source.Path)
+			args = append(args, "-loop", "1", "-framerate", frameRate, "-t", seconds, "-i", seg.Source.Path)
 			nextInput++
 			audioInputs[i] = nextInput
 			args = append(args, "-f", "lavfi", "-t", seconds, "-i", silence)
@@ -281,20 +311,13 @@ func buildRenderFFmpegArgs(plan renderPlan, target string) []string {
 		duration := float64(seg.DurationMs) / 1000
 		// tpad 用最后一帧补足短于片段时长的素材，trim 再裁到精确时长，保证音画时间轴对齐。
 		scale := renderFitFilter(renderSegmentFit(plan.Fit, seg.Source, width, height), width, height)
-		filters = append(filters, fmt.Sprintf("[%d:v]fps=%d,%s,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=%.3f,trim=duration=%.3f,setpts=PTS-STARTPTS%s[%s]", videoIn, renderFPS, scale, duration, duration, renderFadeFilters(seg.Clip, duration), videoLabel))
-		silent := seg.Source != nil && seg.Kind != "image" && (!seg.Source.HasAudio || seg.Clip.Volume < 0)
-		if silent {
-			silentLabel := fmt.Sprintf("silent%d", i)
-			filters = append(filters, fmt.Sprintf("%s[%s]", silence, silentLabel))
-			filters = append(filters, fmt.Sprintf("[%s]atrim=0:%.3f,asetpts=N/SR/TB[%s]", silentLabel, duration, audioLabel))
-		} else {
-			volume := 1.0
-			if seg.Clip.Volume > 0 {
-				volume = seg.Clip.Volume
-			}
-			filters = append(filters, fmt.Sprintf("[%d:a]aformat=sample_fmts=fltp:sample_rates=%d:channel_layouts=stereo,volume=%.3f,apad,atrim=0:%.3f,asetpts=N/SR/TB%s[%s]",
-				audioIn, renderSampleRate, volume, duration, renderEdgeFadeFilter(duration), audioLabel))
+		filters = append(filters, fmt.Sprintf("[%d:v]fps=%s,%s,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=%.3f,trim=duration=%.3f,setpts=PTS-STARTPTS%s[%s]", videoIn, frameRate, scale, duration, duration, renderFadeFilters(seg.Clip, duration), videoLabel))
+		volume := 1.0
+		if seg.Clip.Volume > 0 {
+			volume = seg.Clip.Volume
 		}
+		filters = append(filters, fmt.Sprintf("[%d:a]aformat=sample_fmts=fltp:sample_rates=%d:channel_layouts=stereo,volume=%.3f,apad,atrim=0:%.3f,asetpts=N/SR/TB%s[%s]",
+			audioIn, renderSampleRate, volume, duration, renderEdgeFadeFilter(duration), audioLabel))
 		labels = append(labels, videoLabel, audioLabel)
 	}
 	var concatInputs strings.Builder
@@ -305,7 +328,12 @@ func buildRenderFFmpegArgs(plan renderPlan, target string) []string {
 	if len(overlays) > 0 {
 		audioOut = "abase"
 	}
+	videoOut := "vout"
 	filters = append(filters, fmt.Sprintf("%sconcat=n=%d:v=1:a=1[vout][%s]", concatInputs.String(), len(plan.Segments), audioOut))
+	if plan.SubtitleASSPath != "" {
+		filters = append(filters, fmt.Sprintf("[vout]ass=filename='%s'[vsub]", strings.ReplaceAll(plan.SubtitleASSPath, "'", "\\\\'")))
+		videoOut = "vsub"
+	}
 	if len(overlays) > 0 {
 		var mixInputs strings.Builder
 		mixInputs.WriteString("[abase]")
@@ -331,8 +359,8 @@ func buildRenderFFmpegArgs(plan renderPlan, target string) []string {
 
 	args = append(args,
 		"-filter_complex", strings.Join(filters, ";"),
-		"-map", "[vout]", "-map", "[aout]",
-		"-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+		"-map", fmt.Sprintf("[%s]", videoOut), "-map", "[aout]",
+		"-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-r", frameRate,
 		"-c:a", "aac", "-b:a", "128k",
 		// 不继承任何来源的容器元数据，只写本次合成的 AIGC 隐式标识与说明；use_metadata_tags 让 mp4
 		// 以 mdta 键保存自定义的 AIGC 字段（默认的 iTunes 元数据会丢弃未知键）。

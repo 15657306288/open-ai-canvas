@@ -16,12 +16,13 @@ type (
 	LoginRequest                = auth.LoginRequest
 	LoginContext                = auth.LoginContext
 	PublicAuthSettings          = auth.PublicAuthSettings
+	PhoneAuthConfirm            = auth.PhoneAuthConfirm
+	WeChatStart                 = auth.WeChatStart
+	WeChatCallbackResult        = auth.WeChatCallbackResult
 	AuthSessionResult           = auth.AuthSessionResult
 	AuthUser                    = auth.AuthUser
 	RegistrationSettingRequest  = auth.RegistrationSettingRequest
 	PublicRegistrationSetting   = auth.PublicRegistrationSetting
-	TurnstileSettingRequest     = auth.TurnstileSettingRequest
-	PublicTurnstileSetting      = auth.PublicTurnstileSetting
 	PasswordResetRequest        = auth.PasswordResetRequest
 	EmailSettingRequest         = auth.EmailSettingRequest
 	PublicEmailSetting          = auth.PublicEmailSetting
@@ -32,9 +33,6 @@ type (
 	LinuxDOCallbackResult       = auth.OAuthCallbackResult
 	LibTVSettingRequest         = auth.LibTVSettingRequest
 	PublicLibTVSetting          = auth.PublicLibTVSetting
-	LibTVConnectStartRequest    = auth.LibTVConnectStartRequest
-	LibTVConnectStartResult     = auth.LibTVConnectStartResult
-	LibTVConnectCompleteRequest = auth.LibTVConnectCompleteRequest
 	LibTVImportRequest          = auth.LibTVImportRequest
 	LibTVImportResult           = auth.LibTVImportResult
 	LibTVCanvasConnection       = auth.LibTVCanvasConnection
@@ -49,6 +47,11 @@ type (
 	TapNowImportIssue           = auth.TapNowImportIssue
 	TapNowImportMetadata        = auth.TapNowImportMetadata
 	TapNowImportWarning         = auth.TapNowImportWarning
+	TurnstileSettingRequest     = auth.TurnstileSettingRequest
+	PublicTurnstileSetting      = auth.PublicTurnstileSetting
+	LibTVConnectStartRequest    = auth.LibTVConnectStartRequest
+	LibTVConnectStartResult     = auth.LibTVConnectStartResult
+	LibTVConnectCompleteRequest = auth.LibTVConnectCompleteRequest
 	JimengImportRequest         = auth.JimengImportRequest
 	JimengImportResult          = auth.JimengImportResult
 	JimengCanvasConnection      = auth.JimengCanvasConnection
@@ -63,6 +66,10 @@ type (
 
 type authHost struct {
 	svc *Service
+}
+
+func (h authHost) StoreWeChatAvatar(ctx context.Context, userID, rawURL string) (string, error) {
+	return h.svc.StoreWeChatAvatar(ctx, userID, rawURL)
 }
 
 func (h authHost) RequireAdmin(user *model.User) error {
@@ -98,13 +105,6 @@ func (h authHost) BrandName() string {
 		return auth.DefaultBrandName
 	}
 	return h.svc.appearanceBrandName()
-}
-
-func (h authHost) EnsureSignupBonus(userID string) error {
-	if h.svc == nil {
-		return nil
-	}
-	return h.svc.ensureSignupBonus(userID)
 }
 
 func (h authHost) BindReferral(inviteeID string, code string) {
@@ -148,6 +148,34 @@ func (s *Service) authDomain() *auth.Service {
 
 func (s *Service) PublicAuthSettings() (*PublicAuthSettings, error) {
 	return s.authDomain().PublicAuthSettings()
+}
+
+func (s *Service) StartPhoneAuth(ctx context.Context, phone, ip string) (*auth.VerificationTicket, error) {
+	return s.authDomain().StartPhoneAuth(ctx, phone, ip)
+}
+
+func (s *Service) CompletePhoneAuth(ctx context.Context, req PhoneAuthConfirm, ip string) (*AuthSessionResult, error) {
+	return s.authDomain().CompletePhoneAuth(ctx, req, ip)
+}
+
+func (s *Service) WeChatAvailable() bool {
+	return s.authDomain().WeChatAvailable()
+}
+
+func (s *Service) BeginWeChatLogin(ctx context.Context, next, ip string) (*WeChatStart, error) {
+	return s.authDomain().BeginWeChatLogin(ctx, next, ip)
+}
+
+func (s *Service) WeChatBindingStatus(user *model.User) (bool, error) {
+	return s.authDomain().WeChatBindingStatus(user)
+}
+
+func (s *Service) BeginWeChatBind(ctx context.Context, sessionCookie, password, ip string) (*WeChatStart, error) {
+	return s.authDomain().BeginWeChatBind(ctx, sessionCookie, password, ip)
+}
+
+func (s *Service) CompleteWeChatLogin(ctx context.Context, state, code, browserToken, sessionCookie, ip string) (*WeChatCallbackResult, error) {
+	return s.authDomain().CompleteWeChatLogin(ctx, state, code, browserToken, sessionCookie, ip)
 }
 
 func (s *Service) Register(req RegisterRequest) (*AuthSessionResult, error) {

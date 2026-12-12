@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  title: 影策 HTTP API
+  title: MeiyeAI HTTP API
   version: "1.0.0"
   description: |
     路径前缀是 `/api`。前后端一起发布，不按路径做 API 版本。
@@ -34,6 +34,7 @@ tags:
   - name: skills
     description: 有效登录用户可浏览、读取可见技能并加入自己的技能库使用；上传创建、编辑、GitHub安装或同步、删除及平台管理仅限管理员，旧技能所有者身份不授予管理权限。
   - name: workbench
+  - name: ecommerce-agent
   - name: dramas
     description: 短剧作品与角色、场景、道具设定
   - name: feedback
@@ -46,7 +47,101 @@ tags:
     description: 灵感大厅上新（定时同步的上游中文提示词）
   - name: pose-library
     description: 站点姿势库：浏览、选用，管理员导入与图片同步
+  - name: discover
+    description: 发现广场公开浏览、点赞、模板复刻与管理员上架管理
 paths:
+  /video-replication/projects/{id}/execution:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [workbench]
+      summary: 查看分析后的分段、参考图、声音和费用
+      responses:
+        "200": { description: 方案摘要及分项费用 }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [workbench]
+      summary: 确认当前费用并继续生成
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [digest]
+              properties: { digest: { type: string } }
+      responses:
+        "200": { description: 确认后的项目 }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /video-replication/projects/{id}/viral-reference:
+    put:
+      tags: [workbench]
+      summary: 保存爆款策划参考视频脚本
+      description: 检查项目归属及已完成分析，保留参考镜头时间轴；保存后成品脚本预览失效。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [overview, sceneLighting, alignment, forbidden, shots]
+              properties:
+                overview: { type: string, maxLength: 4000 }
+                sceneLighting: { type: string, maxLength: 4000 }
+                alignment: { type: string, maxLength: 4000 }
+                forbidden: { type: string, maxLength: 4000 }
+                shots:
+                  type: array
+                  minItems: 1
+                  maxItems: 120
+                  items:
+                    type: object
+                    required: [index, startMs, endMs]
+                    properties:
+                      index: { type: integer }
+                      startMs: { type: integer, format: int64 }
+                      endMs: { type: integer, format: int64 }
+                    additionalProperties: true
+      responses:
+        "200": { description: 返回更新后的项目 JSON 信封 }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /video-replication/projects/{id}/outputs/{outputId}/comparison-download:
+    post:
+      tags: [workbench]
+      summary: 下载原片与成片并排对比视频
+      description: 左原片右成片，优先使用成片音轨、否则使用原片音轨；不创建付费任务。校验项目、成片及资源归属。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: outputId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: MP4 附件
+          content:
+            video/mp4:
+              schema: { type: string, format: binary }
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
   /teams:
     get:
       tags: [teams]
@@ -209,9 +304,68 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
-  /payments/orders:
+  /payments/membership:
     get:
-      summary: 当前用户的充值与扩容订单
+      summary: 查询本人当前与后续会员时段
+      responses:
+        "200": { description: "data 包含 salesEnabled、baseGroup、periods，每个时段含 productName、membershipGroup、startsAt、endsAt" }
+        "401": { $ref: "#/components/responses/Error" }
+  /admin/payments/membership/sales:
+    put:
+      tags: [admin]
+      summary: 切换会员销售
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [enabled], properties: { enabled: { type: boolean } } }
+      responses:
+        "200": { description: 已保存销售开关 }
+        "403": { $ref: "#/components/responses/Error" }
+  /admin/payments/membership/cards/{term}:
+    put:
+      tags: [admin]
+      summary: 配置单张会员卡
+      parameters:
+        - { in: path, name: term, required: true, schema: { type: string, enum: [week, month, quarter, year] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amountFen, currency, membershipGroup, creditsMicrocredits, enabled]
+              properties:
+                amountFen: { type: integer, minimum: 1, maximum: 100000000 }
+                currency: { type: string, enum: [CNY, USD] }
+                membershipGroup: { type: string, minLength: 1 }
+                creditsMicrocredits: { type: integer, format: int64, minimum: 0 }
+                enabled: { type: boolean }
+      responses:
+        "200": { description: 已保存会员卡 }
+        "403": { $ref: "#/components/responses/Error" }
+  /payments/orders:
+    post:
+      summary: 创建当前用户的支付订单
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [productId, providerId, idempotencyKey]
+              properties:
+                productId: { type: string }
+                providerId: { type: string }
+                idempotencyKey: { type: string }
+                method: { type: string }
+                membershipVersion: { type: string, description: 会员卡必填，使用商品 updatedAt 的原值 }
+      responses:
+        "200": { description: 支付订单与收银台 }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    get:
+      summary: 当前用户的积分、扩容与会员订单
       description: 按创建时间倒序分页；仅返回当前登录用户的订单，不接受指定用户。订单含当前状态及仍有效的支付入口，可通过既有单笔接口继续支付、查询或关闭。
       parameters:
         - { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
@@ -508,6 +662,65 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /dramas/{id}/episodes/{episodeId}/segments/{index}:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+      - { in: path, name: episodeId, required: true, schema: { type: string } }
+      - { in: path, name: index, required: true, schema: { type: integer, minimum: 0 } }
+    patch:
+      tags: [dramas]
+      summary: 修改段提示词及参考素材
+      description: 快捷插入或置顶必须提供当前 expectedRevision，身份为 cast 或 resource 前缀加冒号和对象 ID。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expectedRevision: { type: integer, minimum: 0 }
+                mentionReference: { type: string }
+                prioritizeReference: { type: string }
+                referencePrompt: { type: string }
+                videoPromptOverride: { type: string }
+                autoReferences: { type: boolean }
+                referenceCastIds: { type: array, items: { type: string }, maxItems: 30 }
+                referenceImages: { type: array, items: { type: object } }
+                audioCastIds: { type: array, items: { type: string } }
+                autoAudioReferences: { type: boolean }
+      responses:
+        "200": { description: 参考顺序和正文已保存 }
+        "409": { $ref: "#/components/responses/Error" }
+  /dramas/{id}/shots/{shotId}:
+    parameters: &dramaShotParams
+      - { in: path, name: id, required: true, schema: { type: string } }
+      - { in: path, name: shotId, required: true, schema: { type: string } }
+    delete:
+      tags: [dramas]
+      summary: 删除分镜
+      parameters:
+        - { in: query, name: undo, schema: { type: string, enum: ["1"] }, description: 开启 5 秒撤销窗口 }
+      responses:
+        "200": { description: 启用撤销时返回 deleteAfter }
+        "409": { $ref: "#/components/responses/Error" }
+  /dramas/{id}/shots/{shotId}/undo-delete:
+    parameters: *dramaShotParams
+    post:
+      tags: [dramas]
+      summary: 在截止时间前恢复镜头
+      responses:
+        "200": { description: 已恢复 }
+        "409": { $ref: "#/components/responses/Error" }
+  /dramas/{id}/episodes/{episodeId}/shots:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+      - { in: path, name: episodeId, required: true, schema: { type: string } }
+    post:
+      tags: [dramas]
+      summary: 在已清空的分集中创建首镜
+      responses:
+        "200": { description: 返回新建的 shot }
         "409": { $ref: "#/components/responses/Error" }
   /dramas/{id}/episodes/{episodeId}/final:
     parameters:
@@ -879,18 +1092,15 @@ paths:
       tags: [admin]
       summary: 管理员读取已安装电商技能、来源、固定版本和启停状态
       responses:
-        "200":
-          {
-            description: data.skills 为技能列表，包含 id、name、enabled、instructions、contentHash、sourceUrl 和 sourceCommit,
-          }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
+        "200": {description: data.skills 为技能列表，包含 id、name、enabled、instructions、contentHash、sourceUrl 和 sourceCommit}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
   /admin/ecommerce/skills/{id}:
     patch:
       tags: [admin]
       summary: 管理员启停指定电商技能，对新策划及关联知识检索生效
       parameters:
-        - { in: path, name: id, required: true, schema: { type: string } }
+        - {in: path, name: id, required: true, schema: {type: string}}
       requestBody:
         required: true
         content:
@@ -899,172 +1109,99 @@ paths:
               type: object
               required: [enabled]
               properties:
-                enabled: { type: boolean }
+                enabled: {type: boolean}
       responses:
-        "200": { description: data.enabled 为已保存状态 }
-        "400": { $ref: "#/components/responses/Error" }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
+        "200": {description: data.enabled 为已保存状态}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
   /agent/quote:
     post:
       tags: [ecommerce-agent]
       summary: 读取图像渠道定价并计算本次预留积分，不创建订单
-      requestBody:
-        {
-          required: true,
-          content:
-            {
-              application/json:
-                {
-                  schema:
-                    { $ref: "#/components/schemas/EcommerceAgentRequest" },
-                },
-            },
-        }
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/EcommerceAgentRequest"}}}}
       responses:
-        "200":
-          {
-            description: data 含 pageCount、unitMicrocredits、totalMicrocredits、modelKey 和 channel,
-          }
-        "400": { $ref: "#/components/responses/Error" }
+        "200": {description: data 含 pageCount、unitMicrocredits、totalMicrocredits、modelKey 和 channel}
+        "400": {$ref: "#/components/responses/Error"}
   /agent/analyze:
     post:
       tags: [ecommerce-agent]
       summary: 分析商品图并给出平台相关设计方向
-      requestBody:
-        {
-          required: true,
-          content:
-            {
-              application/json:
-                {
-                  schema:
-                    { $ref: "#/components/schemas/EcommerceAgentRequest" },
-                },
-            },
-        }
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/EcommerceAgentRequest"}}}}
       responses:
-        "200": { description: data 含 brief、recommendations、styleLibrary }
-        "400": { $ref: "#/components/responses/Error" }
+        "200": {description: data 含 brief、recommendations、styleLibrary}
+        "400": {$ref: "#/components/responses/Error"}
   /agent/recommend:
     post:
       tags: [ecommerce-agent]
       summary: 根据商品与平台重新推荐方向
-      requestBody:
-        {
-          required: true,
-          content:
-            {
-              application/json:
-                {
-                  schema:
-                    { $ref: "#/components/schemas/EcommerceAgentRequest" },
-                },
-            },
-        }
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/EcommerceAgentRequest"}}}}
       responses:
-        "200": { description: data 含 4 至 6 个推荐方向 }
+        "200": {description: data 含 4 至 6 个推荐方向}
   /agent/projects/{projectId}/task:
     get:
       tags: [ecommerce-agent]
       summary: 按当前用户的项目读取最新 Agent 任务，供页面刷新恢复
       parameters:
-        - {
-            in: path,
-            name: projectId,
-            required: true,
-            schema: { type: string },
-          }
+        - {in: path, name: projectId, required: true, schema: {type: string}}
       responses:
-        "200": { description: data 含 task、pages、posterCanvas }
-        "404": { $ref: "#/components/responses/Error" }
+        "200": {description: data 含 task、pages、posterCanvas}
+        "404": {$ref: "#/components/responses/Error"}
   /agent/generate:
     post:
       tags: [ecommerce-agent]
       summary: 同步生成整套商品图片与可编辑画布
-      requestBody:
-        {
-          required: true,
-          content:
-            {
-              application/json:
-                {
-                  schema:
-                    { $ref: "#/components/schemas/EcommerceAgentRequest" },
-                },
-            },
-        }
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/EcommerceAgentRequest"}}}}
       responses:
-        "200": { description: data 含 task、pages、posterCanvas }
-        "402": { $ref: "#/components/responses/Error" }
+        "200": {description: data 含 task、pages、posterCanvas}
+        "402": {$ref: "#/components/responses/Error"}
   /agent/generate/stream:
     post:
       tags: [ecommerce-agent]
       summary: 逐页流式生成，data 行包含 event 字段
       description: 事件为 workflow_started、node_finished、iteration_completed、message、PING。断开连接取消上游，已成功页按实际页数结算。
-      requestBody:
-        {
-          required: true,
-          content:
-            {
-              application/json:
-                {
-                  schema:
-                    { $ref: "#/components/schemas/EcommerceAgentRequest" },
-                },
-            },
-        }
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/EcommerceAgentRequest"}}}}
       responses:
-        "200": { description: text/event-stream }
+        "200": {description: text/event-stream}
   /agent/help-write:
     post:
       tags: [ecommerce-agent]
       summary: 优化商品出图需求
       responses:
-        "200": { description: data 含 status、optimized、reason、alternatives }
+        "200": {description: data 含 status、optimized、reason、alternatives}
   /canvas/placeholder:
     post:
       tags: [ecommerce-agent]
       summary: 返回 1 至 15 页灰格画布骨架
       responses:
-        "200": { $ref: "#/components/responses/Envelope" }
+        "200": {$ref: "#/components/responses/Envelope"}
   /canvas/save:
     post:
       tags: [ecommerce-agent]
       summary: 保存当前用户电商项目的画布版本
       responses:
-        "200": { $ref: "#/components/responses/Envelope" }
+        "200": {$ref: "#/components/responses/Envelope"}
   /canvas/{projectId}:
     get:
       tags: [ecommerce-agent]
       summary: 读取最新画布和最近 20 个版本的元数据
-      parameters:
-        [
-          {
-            in: path,
-            name: projectId,
-            required: true,
-            schema: { type: string },
-          },
-        ]
+      parameters: [{in: path, name: projectId, required: true, schema: {type: string}}]
       responses:
-        "200": { $ref: "#/components/responses/Envelope" }
+        "200": {$ref: "#/components/responses/Envelope"}
   /task/{taskId}:
     get:
       tags: [ecommerce-agent]
       summary: 断线后读取电商出图任务及逐页结果
-      parameters:
-        [{ in: path, name: taskId, required: true, schema: { type: string } }]
+      parameters: [{in: path, name: taskId, required: true, schema: {type: string}}]
       responses:
-        "200": { $ref: "#/components/responses/Envelope" }
+        "200": {$ref: "#/components/responses/Envelope"}
   /task/{taskId}/cancel:
     post:
       tags: [ecommerce-agent]
       summary: 请求取消电商出图任务
-      parameters:
-        [{ in: path, name: taskId, required: true, schema: { type: string } }]
+      parameters: [{in: path, name: taskId, required: true, schema: {type: string}}]
       responses:
-        "200": { $ref: "#/components/responses/Envelope" }
+        "200": {$ref: "#/components/responses/Envelope"}
   /projects/{id}/assets/{assetId}/image:
     put:
       tags: [projects, assets]
@@ -1916,9 +2053,34 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/ToolMutation" }
       responses:
-        "200": { description: 标准信封 data 为完整工具 }
-        "400": { description: 参数无效或预览资源不符合要求 }
-        "401": { description: 未登录 }
+        "200": {description: 标准信封 data 为完整工具}
+        "400": {description: 参数无效或预览资源不符合要求}
+        "401": {description: 未登录}
+  /skills/discover/github:
+    post:
+      tags: [skills]
+      summary: 识别公开 GitHub 仓库中的技能目录
+      description: 只读操作，需要登录。指定目录存在 SKILL.md 时优先返回该技能，否则列出其下的技能入口供选择；不创建技能或版本。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: {type: string, format: uri}
+                ref: {type: string, description: 留空使用默认分支}
+                subdir: {type: string, description: 可选的仓库内相对目录}
+      responses:
+        "200":
+          description: 信封 data 包含 sourceUrl、sourceRef、sourceCommit 和 skills；每个候选包含 name 与仓库内完整 subdir，根目录使用空字符串
+        "400":
+          description: 地址或目录无效、没有 SKILL.md 或仓库目录不完整
+        "401":
+          description: 未登录
+        "502":
+          description: GitHub 读取失败
   /skills/presets:
     get:
       tags: [skills]
@@ -2531,6 +2693,9 @@ paths:
                   format: int64
                   minimum: 0
                   description: 生成 operations 时已确认的画布 revision，用于诊断和响应
+                preserveRemovedCanvas:
+                  type: boolean
+                  description: 自动同步启用。已提交过且云端已不存在的画布返回 404，保留本地草稿。不计入 mutation 摘要。
                 editProofs:
                   type: array
                   maxItems: 500
@@ -2577,8 +2742,187 @@ paths:
     patch:
       tags: [admin]
       summary: 管理员修改功能开关并记录审计，未提交的字段保持原值
-      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { teamsEnabled: { type: boolean, default: false }, creditsEnabled: { type: boolean }, welcomeEnabled: { type: boolean } } } } } }
-      responses: { '200': { description: data.features 为保存后的完整设置 }, '403': { $ref: '#/components/responses/Error' } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { teamsEnabled: { type: boolean, default: false }, creditsEnabled: { type: boolean }, welcomeEnabled: { type: boolean }, homeHallMode: { type: string, enum: [inspirations, discover, both], default: inspirations } } } } } }
+      responses: { '200': { description: data.features 为保存后的完整设置，homeHallMode 为 inspirations、discover 或 both }, '403': { $ref: '#/components/responses/Error' } }
+  /public/home-hall:
+    get:
+      tags: [meta]
+      security: []
+      summary: 匿名读取首页灵感大厅与发现广场展示模式
+      responses:
+        '200': { description: 'data={homeHallMode,inspirationSourcesVisible}；homeHallMode 为 inspirations、discover 或 both；Cache-Control 为 no-store' }
+        '500': { $ref: '#/components/responses/Error' }
+  /public/discover/canvases:
+    get:
+      tags: [discover]
+      security: []
+      summary: 匿名分页读取已上架的发现画布
+      parameters:
+        - { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
+        - { in: query, name: pageSize, schema: { type: integer, minimum: 1, maximum: 60, default: 20 } }
+        - { in: query, name: category, schema: { type: string } }
+        - { in: query, name: q, schema: { type: string } }
+        - { in: query, name: sort, schema: { type: string } }
+      responses:
+        '200': { description: 'data={items,categories,page,pageSize,total,hasMore}，仅返回 published 快照' }
+        '429': { $ref: '#/components/responses/Error' }
+  /public/discover/canvases/{id}:
+    get:
+      tags: [discover]
+      security: []
+      summary: 读取已上架发现画布的脱敏只读快照
+      parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: 'data.item 为卡片信息，data.project 为脱敏画布快照；响应 Cache-Control 为 no-store' }
+        '404': { $ref: '#/components/responses/Error' }
+  /public/discover/canvases/{id}/resources/{resourceId}/file:
+    get:
+      tags: [discover]
+      security: []
+      summary: 读取公开发现画布快照白名单中的媒体
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+        - { in: path, name: resourceId, required: true, schema: { type: string } }
+        - { in: header, name: Range, schema: { type: string } }
+      responses:
+        '200': { description: 媒体内容，响应带 sandbox CSP }
+        '206': { description: Range 分段媒体内容 }
+        '404': { $ref: '#/components/responses/Error' }
+  /discover/canvases/{id}/like:
+    post:
+      tags: [discover]
+      summary: 登录用户幂等切换发现画布点赞
+      parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: 'data={liked,likeCount}' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /discover/canvases/{id}/clone:
+    post:
+      tags: [discover]
+      summary: 创建发现画布的一键同款物理深拷贝
+      parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: 'data.clone 为 running 或已完成的复刻状态，异步任务可通过 cloneId 轮询' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { description: 存储配额不足或模板资源不可用 }
+  /discover/clones/{cloneId}:
+    get:
+      tags: [discover]
+      summary: 读取当前用户的一键同款进度
+      parameters: [{ in: path, name: cloneId, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: 'data.clone 包含 status、progress、stage、newCanvasId、copiedAssetCount、copiedBytes' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /admin/discover/source-canvases:
+    get:
+      tags: [discover, admin]
+      summary: 管理员查询可上架的源画布
+      parameters:
+        - { in: query, name: q, schema: { type: string } }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+      responses:
+        '200': { description: 'data.items 为源画布摘要' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /admin/discover/canvases:
+    get:
+      tags: [discover, admin]
+      summary: 管理员分页查询发现画布及状态
+      parameters:
+        - { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
+        - { in: query, name: pageSize, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { in: query, name: category, schema: { type: string } }
+        - { in: query, name: q, schema: { type: string } }
+        - { in: query, name: status, schema: { type: string, enum: [draft, published, unpublished] } }
+        - { in: query, name: sort, schema: { type: string } }
+      responses:
+        '200': { description: 'data={items,categories,page,pageSize,total,hasMore}' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [discover, admin]
+      summary: 管理员从源画布创建发现快照
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sourceCanvasId]
+              properties:
+                sourceCanvasId: { type: string }
+                title: { type: string }
+                description: { type: string }
+                coverResourceId: { type: string }
+                category: { type: string }
+                tags: { type: array, items: { type: string }, maxItems: 12 }
+                sortOrder: { type: integer }
+                publish: { type: boolean }
+      responses:
+        '200': { description: 'data.item 为已创建的发现快照' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /admin/discover/canvases/{id}:
+    get:
+      tags: [discover, admin]
+      summary: 管理员读取发现快照详情
+      parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: 'data.item 与 data.project 包含后台预览信息' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [discover, admin]
+      summary: 管理员更新发现元数据或刷新源画布快照
+      parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                description: { type: string }
+                coverResourceId: { type: string }
+                category: { type: string }
+                tags: { type: array, items: { type: string }, maxItems: 12 }
+                sortOrder: { type: integer }
+                refreshSnapshot: { type: boolean }
+      responses:
+        '200': { description: 'data.item 为更新后的发现快照' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [discover, admin]
+      summary: 管理员软删除发现画布
+      parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: 'data.id 为已删除的发现画布 ID' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /admin/discover/canvases/{id}/resources/{resourceId}/file:
+    get:
+      tags: [discover, admin]
+      summary: 管理员读取发现快照中的媒体
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+        - { in: path, name: resourceId, required: true, schema: { type: string } }
+        - { in: header, name: Range, schema: { type: string } }
+      responses:
+        '200': { description: 媒体内容，响应带 sandbox CSP }
+        '206': { description: Range 分段媒体内容 }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
   /public/welcome:
     get:
       tags: [meta]
@@ -3399,6 +3743,41 @@ paths:
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
+  /agent/canvases/{canvasId}/conversations:
+    parameters:
+      - name: canvasId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [agent]
+      summary: 读取当前账号画布的 Agent 对话文档
+      responses:
+        "200":
+          description: 信封 data 包含 revision 和 document
+        "404":
+          description: 画布不存在或不属于当前账号
+    put:
+      tags: [agent]
+      summary: 以期望 revision 保存 Agent 对话文档
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, document]
+              properties:
+                revision:
+                  type: integer
+                document:
+                  type: object
+      responses:
+        "200":
+          description: 信封 data 包含更新后的 revision 和 document
+        "409":
+          description: 对话文档已被其他设备更新，需重新读取并合并
   /agent/conversations:
     get:
       tags: [agent]
@@ -4606,6 +4985,46 @@ paths:
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
+  /auth/phone/start:
+    post:
+      tags: [auth]
+      security: []
+      summary: 阿里云号码认证发送手机号登录或注册验证码
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone: {type: string, description: 中国大陆手机号，支持 +86 前缀}
+      responses:
+        "200": {description: "标准信封 data 为 ticket、expiresIn、retryAfter；仅真实发送成功返回"}
+        "429": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /auth/phone/confirm:
+    post:
+      tags: [auth]
+      security: []
+      summary: 阿里云号码认证核验并创建普通用户或登录
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, ticket, code]
+              properties:
+                phone: {type: string}
+                ticket: {type: string}
+                code: {type: string, pattern: '^[0-9]{6}$'}
+      responses:
+        "200": {description: "标准信封 data.user；同时设置原有会话 Cookie"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
   /auth/register:
     post:
       tags: [auth]
@@ -4903,6 +5322,20 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "401":
+          $ref: "#/components/responses/Error"
+  /public/inspirations/videos/{digest}:
+    get:
+      tags: [resources]
+      summary: 跳转到已迁移精选视频的短期签名 CDN 地址
+      parameters:
+        - in: path
+          name: digest
+          required: true
+          schema: { type: string, pattern: "^[0-9a-f]{64}$" }
+      responses:
+        "307":
+          description: 临时跳转到阿里云 CDN 视频地址
+        "400":
           $ref: "#/components/responses/Error"
   /resources/{id}/file:
     servers: *workspaceContentServers
@@ -5255,7 +5688,8 @@ paths:
     post:
       summary: 按稳定消息 ID 和修订增量保存或永久删除创作历史
       description: 不覆盖整数组；metadata 与每条消息独立检查修订。成功结果 conflicts 给出采用云端版本的 metadata 或消息
-        ID；非法输入或资源/任务越权整批回滚。delete 不混合其他修改，不级联删除任务或媒体，旧设备不得复活同 ID。
+        ID。默认非法输入或资源/任务引用不合法时整批回滚。启用 allowPartial 后，引用不可用的消息保留在本机，其他消息继续保存。
+        delete 不混合其他修改，不级联删除任务或媒体，旧设备不得复活同 ID。
       parameters:
         - in: path
           name: id
@@ -5295,6 +5729,9 @@ paths:
                 delete:
                   type: boolean
                   description: 永久删除标记，可先于首次上传建立
+                allowPartial:
+                  type: boolean
+                  description: 启用后仅延后有不可用资源或任务引用的消息，其余通过校验的消息继续保存。
       responses:
         "200":
           description: 成功信封 data 为 CreationHistoryDetail，conflicts 非空表示部分修改冲突；删除过的 ID 返回
@@ -5403,33 +5840,36 @@ components:
   schemas:
     EcommerceAgentRequest:
       type: object
+      required: [fileInfoList, platform]
       properties:
         fileInfoList:
           type: array
+          minItems: 1
+          maxItems: 5
           items:
             type: object
-            properties:
-              url: { type: string }
-        query: { type: string }
-        platform: { type: string }
-        language: { type: string }
-        panelType: { type: string }
-        generateType: { type: integer }
-        imageCount: { type: integer }
-        aspectRatio: { type: string }
-        selectedRecommendationId: { type: string }
-        modelKey: { type: string }
-        channel: { type: string }
-        needText: { type: boolean, nullable: true }
-        userSellingPoints: { type: string }
+            required: [url]
+            properties: {url: {type: string}}
+        query: {type: string, maxLength: 4000}
+        platform: {type: string, enum: [淘宝, 1688, 拼多多, Amazon, Temu, Shopee, TikTok Shop, AliExpress, OZON]}
+        language: {type: string}
+        panelType: {type: string}
+        generateType: {type: integer, enum: [100, 101, 102, 103, 200, 400]}
+        imageCount: {type: integer, minimum: 1, maximum: 15}
+        selectedRecommendationId: {type: string}
+        modelKey: {type: string}
+        channel: {type: string, enum: [promotion, premium]}
+        aspectRatio: {type: string}
+        needText: {type: boolean, nullable: true}
+        userSellingPoints: {type: string}
         brand:
           type: object
           properties:
-            brandName: { type: string }
-            styleDesc: { type: string }
-            themeColors: { type: string }
-        projectId: { type: string }
-        idempotencyKey: { type: string }
+            brandName: {type: string}
+            styleDesc: {type: string}
+            themeColors: {type: string}
+        projectId: {type: string}
+        idempotencyKey: {type: string, maxLength: 150}
     SystemUpdateSources:
       type: object
       required: [githubSource, imageSource]
@@ -5511,6 +5951,10 @@ components:
           type: array
           items: {type: string}
           description: metadata 或采用云端版本的消息 ID
+        deferredMessageIds:
+          type: array
+          items: {type: string}
+          description: 此次未在云端保存的消息 ID。原消息由客户端保留以供重试。
     MCPParameter:
       type: object
       additionalProperties: false
@@ -5769,6 +6213,12 @@ components:
             reviewMode: { type: string, enum: [sample, every, auto] }
             mediaMode: { type: string, enum: [manual, auto] }
             concurrency: { type: integer, minimum: 1, maximum: 16 }
+            imageConcurrency: { type: integer, minimum: 0, maximum: 16 }
+            videoConcurrency: { type: integer, minimum: 0, maximum: 16 }
+            mediaRetries: { type: integer, minimum: 1, maximum: 5, default: 3 }
+            confirmBatch: { type: boolean, default: false }
+            confirmDelete: { type: boolean, default: false }
+            passthrough: { type: boolean }
             referenceLimit: { type: integer, minimum: 0, maximum: 20 }
             assets: { type: object, description: 参考图方案与提示词, required: [mode, characterPrompt, scenePrompt, characterRatio] }
             storyboard: &dramaPresetStoryboard { type: object, description: 分段、节奏、对白与转场, required: [segmentMode, segmentSeconds, segmentMinSeconds, segmentMaxSeconds, pacing, dialogue, transition, transitionMs, performance, cameraMotion] }
@@ -6784,7 +7234,28 @@ components:
           type: string
         permissionMode:
           type: string
-          enum: [read_only, request_approval, auto]
+          enum: [read_only, request_approval, auto, omni_auto]
+        omniAuthorization:
+          type: object
+          description: 全能自动独立项目授权；先读取 /agent/omni/quote，确认后提交对应 hash，其他模式不得携带。
+          required: [version, confirmed, scope, maxCredits, maxGenerationTasks, maxVideoSeconds, estimateHash]
+          properties:
+            version:
+              type: integer
+              enum: [1]
+            confirmed:
+              type: boolean
+            scope:
+              type: string
+              enum: [canvas_creation]
+            maxCredits:
+              type: number
+            maxGenerationTasks:
+              type: integer
+            maxVideoSeconds:
+              type: integer
+            estimateHash:
+              type: string
         reasoningMode:
           type: string
           enum: [off, auto, deep, minimal, low, medium, high, max]

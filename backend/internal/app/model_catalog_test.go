@@ -69,3 +69,37 @@ func newModelCatalogTestService(t *testing.T) (*Service, *gorm.DB) {
 	}
 	return New(repository.New(db), t.TempDir()), db
 }
+
+func TestSmartRouterTestChannelIsAbsentFromDirectCatalogs(t *testing.T) {
+	svc, db := newModelCatalogTestService(t)
+	for _, id := range []string{"normal", "fault"} {
+		if err := db.Create(&model.ModelChannel{ID: id, Scope: model.ChannelScopeSystem, Enabled: true, Name: id, BaseURL: "https://example.com/v1"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Create(&model.SystemSetting{Key: smartRouterTestChannelsSettingKey, ValueJSON: `["fault"]`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if hidden, err := svc.IsSmartRouterTestChannel("fault"); err != nil || !hidden {
+		t.Fatalf("test channel restriction = %v, %v", hidden, err)
+	}
+	channels, err := svc.PublicSystemChannels()
+	if err != nil || len(channels) != 1 || channels[0].ID != "normal" {
+		t.Fatalf("direct channel catalog = %+v, %v", channels, err)
+	}
+	catalog, err := svc.ModelCatalog(testGroupAccess(svc), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, channel := range catalog.Channels {
+		if channel.ID == "fault" {
+			t.Fatal("fault channel leaked into the direct model catalog")
+		}
+	}
+	if _, err := svc.QuoteChannelModel(testGroupUserID(svc), ChannelModelQuoteRequest{ChannelID: "fault", ModelKey: "gpt-test", Intent: ModelRequestIntent{Capability: "text"}}); err == nil {
+		t.Fatal("direct quote admitted the test channel")
+	}
+	if _, err := svc.CreateTask("ordinary", CreateTaskRequest{Type: "canvas_text", Prompt: "hello", Input: map[string]any{"config": map[string]any{"channelId": "fault"}}}); err == nil {
+		t.Fatal("direct task admitted the test channel")
+	}
+}

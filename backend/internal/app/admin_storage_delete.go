@@ -103,6 +103,19 @@ func (s *Service) DeleteAdminResources(actor *model.User, req AdminResourceDelet
 			blockedByID[resourceID] = blocked
 		}
 	}
+	skillCoverReferences, err := s.skillCoverResourceReferences(resourceIDs)
+	if err != nil {
+		return nil, err
+	}
+	for resourceID, references := range skillCoverReferences {
+		for _, reference := range references {
+			blocked := blockedByID[resourceID]
+			blocked.ID = resourceID
+			blocked.Reason = "资源仍被业务数据引用"
+			blocked.References = appendUniqueAdminResourceReference(blocked.References, reference)
+			blockedByID[resourceID] = blocked
+		}
+	}
 
 	deletable := make([]model.Resource, 0, len(resources))
 	deletableIDs := make([]string, 0, len(resources))

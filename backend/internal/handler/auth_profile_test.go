@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"image"
 	"image/png"
@@ -50,10 +51,14 @@ func profileHandlerFixture(t *testing.T) (*gin.Engine, *gorm.DB, string) {
 		t.Fatal(err)
 	}
 	svc := service.New(repository.New(db), dir)
+	svc.SetProfileAvatarModerator(func(context.Context, []byte) (auth.ProfileAvatarDecision, error) {
+		return auth.ProfileAvatarDecision{Action: "pass"}, nil
+	})
 	ConfigureRuntime(svc)
 	t.Cleanup(func() { ConfigureRuntime(nil); svc.Close(); sqlDB, _ := db.DB(); _ = sqlDB.Close() })
 	router := gin.New()
 	RegisterAuthRoutes(router.Group("/api"), svc)
+	RegisterAdminRoutes(router.Group("/api"), svc)
 	return router, db, "profile-session.fixture-token"
 }
 
@@ -78,11 +83,62 @@ func TestProfileRoutesRejectAnonymousBeforeMutation(t *testing.T) {
 		{"POST", "/api/auth/profile/avatar/default"},
 		{"POST", "/api/auth/profile/password"}, {"POST", "/api/auth/profile/email-code"},
 		{"POST", "/api/auth/profile/email"}, {"GET", "/api/auth/profile/linuxdo/start"},
+		{"GET", "/api/admin/profile-moderation"},
 	} {
 		rec := profileRequest(router, route.method, route.path, "{}", "")
 		if rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s %s returned %d", route.method, route.path, rec.Code)
 		}
+	}
+}
+
+func TestProfileModerationAdminAPIRequiresAdmin(t *testing.T) {
+	router, _, cookie := profileHandlerFixture(t)
+	for _, path := range []string{"/api/admin/profile-moderation", "/api/admin/profile-moderation/private-image/image"} {
+		rec := profileRequest(router, "GET", path, "", cookie)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("non-admin moderation endpoint %s status %d, want 403: %s", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestProfileModerationAdminListsFiltersAndReadsImages(t *testing.T) {
+	router, db, cookie := profileHandlerFixture(t)
+	if err := db.Model(&model.User{}).Where("id = ?", "profile-user").Update("role", model.UserRoleAdmin).Error; err != nil {
+		t.Fatal(err)
+	}
+	empty := profileRequest(router, "GET", "/api/admin/profile-moderation", "", cookie)
+	if empty.Code != 200 || !strings.Contains(empty.Body.String(), `"records":[]`) {
+		t.Fatalf("empty moderation page: %d %s", empty.Code, empty.Body.String())
+	}
+	repo := repository.New(db)
+	for _, record := range []model.ProfileModerationRecord{
+		{ID: "blocked-nickname", UserID: "profile-user", Kind: "nickname", Status: "blocked", OriginalValue: "色.情", ResultValue: "违规昵称"},
+		{ID: "blocked-image", UserID: "profile-user", Kind: "avatar", Status: "block", ContentType: "image/png", ImageData: []byte("private-image")},
+		{ID: "passed-nickname", UserID: "profile-user", Kind: "nickname", Status: "pass", OriginalValue: "Creator", ResultValue: "Creator"},
+	} {
+		if err := repo.CreateProfileModeration(&record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	filtered := profileRequest(router, "GET", "/api/admin/profile-moderation?status=blocked", "", cookie)
+	var response struct {
+		Data struct {
+			Records []model.ProfileModerationRecord `json:"records"`
+			Total   int64                           `json:"total"`
+		} `json:"data"`
+	}
+	if filtered.Code != 200 || json.Unmarshal(filtered.Body.Bytes(), &response) != nil || response.Data.Total != 2 || len(response.Data.Records) != 2 {
+		t.Fatalf("filtered moderation page: %d %s", filtered.Code, filtered.Body.String())
+	}
+	for _, record := range response.Data.Records {
+		if record.Username != "profile-user" || record.UserDisplayName != "Creator" {
+			t.Fatalf("joined user identity missing: %+v", record)
+		}
+	}
+	image := profileRequest(router, "GET", "/api/admin/profile-moderation/blocked-image/image", "", cookie)
+	if image.Code != 200 || image.Body.String() != "private-image" || image.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("moderation image: %d %s", image.Code, image.Body.String())
 	}
 }
 

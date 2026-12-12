@@ -61,7 +61,7 @@ export function videoModelCapability(model: string, label: string, profile: Vide
         referenceMode: reference.mode,
         maxReferenceImages: reference.max,
         referenceVideoInput: (profile.references.maxVideos || 0) > 0,
-        maxReferenceVideoSeconds: profile.references.maxTotalVideoDurationSeconds || 0,
+        maxReferenceVideoSeconds: profile.references.maxVideoDurationSeconds || 0,
         firstFrame: operations.includes("image_to_video") && (profile.references.maxImages || 0) > 0,
         lastFrame: false,
         nativeAudio: profile.generateAudio.supported,
@@ -140,19 +140,21 @@ export function segmentSecondOptions(allowed: number[]) {
  * 按单段上限预估生成次数，服务端可在同样的次数内调整切点。
  */
 export function estimateSegments(totalMs: number, segmentSeconds: number, allowed: number[] = []) {
-    // 与服务端一致：整片只比单段上限多出不到 1 秒时裁尾成一段。
+    // 与服务端一致：整片只比单段上限多出不到 1 秒时裁尾成一段（30.88 秒按 30 秒一段，31 秒才分段）。
     const overMs = totalMs - segmentSeconds * 1000;
-    const total = overMs > 0 && overMs <= 1000 ? segmentSeconds : Math.max(4, Math.round(totalMs / 1000));
+    // 每段不短于后台给模型配的最短时长（不低于 4 秒）：31 秒对 30 秒、最短 4 秒切成 27+4，不会出现 30+1。
+    const minSeconds = Math.max(4, ...(allowed.length ? [Math.min(...allowed)] : []));
+    const total = overMs > 0 && overMs < 1000 ? segmentSeconds : Math.max(minSeconds, Math.round(totalMs / 1000));
     const seconds: number[] = [];
     let left = total;
     while (left > 0) {
         if (left <= segmentSeconds) {
-            seconds.push(Math.max(4, left));
+            seconds.push(Math.max(minSeconds, left));
             break;
         }
         const rest = left - segmentSeconds;
-        if (rest < 4) {
-            seconds.push(Math.max(4, left - 4), 4);
+        if (rest < minSeconds) {
+            seconds.push(Math.max(minSeconds, left - minSeconds), minSeconds);
             break;
         }
         seconds.push(segmentSeconds);

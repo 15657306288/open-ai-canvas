@@ -49,13 +49,18 @@ describe("account storage meter", () => {
 });
 
 describe("workspace sidebar storage meter", () => {
-    test("sits above the signed-in profile and shows used, remaining and total", () => {
+    test("lives in the top-right account menu and shows used, remaining and total", () => {
         const sidebar = readFileSync(resolve(import.meta.dir, "../src/components/layout/workspace-sidebar-nav.tsx"), "utf8");
+        const menu = readFileSync(resolve(import.meta.dir, "../src/components/layout/workspace-account-menu.tsx"), "utf8");
         const meter = readFileSync(resolve(import.meta.dir, "../src/components/layout/workspace-sidebar-storage-meter.tsx"), "utf8");
         const css = readFileSync(resolve(import.meta.dir, "../src/styles/globals.css"), "utf8");
 
-        expect(sidebar).toContain("<WorkspaceSidebarStorageMeter collapsed={collapsed} />");
-        expect(sidebar.indexOf("WorkspaceSidebarStorageMeter")).toBeLessThan(sidebar.indexOf("app-workspace-sidebar-profile-row"));
+        expect(sidebar).not.toContain("WorkspaceSidebarStorageMeter");
+        expect(menu).toContain("<AccountStorageCard onNavigate={close} />");
+        expect(menu).toContain('t("account.layout.storage.used", { size: meter.usedLabel })');
+        expect(menu).toContain('t("account.layout.storage.remaining", { size: meter.remainingLabel })');
+        expect(menu).toContain('t("account.layout.storage.total", { size: meter.totalLabel })');
+        expect(menu).toContain('to="/assets"');
         expect(meter).toContain("HardDrive");
         expect(meter).toContain("app-workspace-sidebar-storage-icon");
         expect(meter).toContain('t("account.layout.storage.used", { size: meter.usedLabel })');

@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
 )
 
@@ -69,6 +71,9 @@ func runProtocolAdapterTaskWithPolicy(ctx context.Context, input canvasGeneratio
 	// create、poll、download 是同一个外部任务的三个阶段：任一阶段失败都向上返回真实错误，
 	// 不把“已提交但结果未知”伪装成成功，也不把下载失败降级成空结果。
 	request := protocolRequestFromInput(input)
+	if strings.HasPrefix(input.Config.InterfaceType, "bria-v2-") && input.Mode == "video" {
+		policy.MaxNotFoundMisses = max(policy.MaxNotFoundMisses, 6)
+	}
 	taskID := resumedProviderRequestID(ctx)
 	detached := protocolDetachedPolling(adapter, input.Mode)
 	var created protocol.CreateResult
@@ -84,6 +89,55 @@ func runProtocolAdapterTaskWithPolicy(ctx context.Context, input canvasGeneratio
 			key = uuid.NewString()
 		}
 		request.Extra["idempotencyKey"] = key
+		if input.Mode == "video" {
+			draftID := metadataString(input.Metadata, "videoDraftProviderTaskId")
+			creatingDraft, _ := input.Metadata["videoDraft"].(bool)
+			if creatingDraft || draftID != "" {
+				draft, ok := adapter.Metadata().VideoDrafts[request.Model]
+				if !ok {
+					return nil, errors.New("当前上游型号未声明样片能力")
+				}
+				resolutions := draft.FinalResolutions
+				if creatingDraft {
+					resolutions = []string{draft.Resolution}
+				}
+				resolution := videoResolutionNameRequest(&VideoCapabilityConfig{Resolutions: resolutions}, request.Resolution)
+				if resolution == "" {
+					return nil, errors.New("所选分辨率不符合上游样片协议")
+				}
+				request.Resolution, request.Output.Resolution = resolution, resolution
+				request.VideoDraft = &protocol.VideoDraftRequest{Create: creatingDraft, TaskID: draftID}
+				if referenceOnly, _ := input.Metadata["videoDraftReferenceOnly"].(bool); referenceOnly || draftID != "" {
+					request.Prompt = ""
+				}
+				if draftID != "" {
+					request.Inputs, request.Images, request.Videos, request.Audios = nil, nil, nil, nil
+					request.Duration, request.AspectRatio = 0, ""
+					request.GenerateAudio, request.Watermark = false, false
+					request.Output = protocol.OutputOptions{Resolution: resolution}
+					delete(request.Extra, "videoSeconds")
+				}
+			}
+		}
+		seedanceOptions := request.ProviderOptions[string(model.ChannelInterfaceVolcengineArkSeedance25)]
+		if referenceOnly, _ := input.Metadata["seedanceReferenceOnlyDraft"].(bool); referenceOnly {
+			draft, _ := seedanceOptions["draft"].(bool)
+			if adapter.Metadata().ID != string(model.ChannelInterfaceVolcengineArkSeedance25) || !draft || len(request.Inputs) == 0 {
+				return nil, errors.New("仅参考素材的样片任务必须使用 Seedance 2.5 样片模式并提供参考素材")
+			}
+			request.Prompt = ""
+		}
+		draftTaskID, _ := seedanceOptions["draft_task_id"].(string)
+		if strings.TrimSpace(draftTaskID) != "" {
+			source := metadataString(input.Metadata, "source")
+			if source != "drama_production" && source != "canvas_video" {
+				return nil, errors.New("Seedance Draft 升级缺少受支持的任务来源")
+			}
+			if source == "canvas_video" && adapter.Metadata().ID == string(model.ChannelInterfaceVolcengineArkSeedance25) {
+				// 画布任务标题用于任务中心，Seedance 升级只接收样片任务 ID。
+				request.Prompt = ""
+			}
+		}
 		if err := uploadProtocolMedia(ctx, input, adapter, &request); err != nil {
 			return nil, err
 		}
@@ -161,6 +215,7 @@ func runProtocolAdapterTaskWithPolicy(ctx context.Context, input canvasGeneratio
 			}
 			return videoPollOutcome{Done: err == nil, Result: result}, err
 		case protocol.StatusFailed, protocol.StatusCancelled:
+
 			return videoPollOutcome{}, protocolTaskFailure(ctx, state.Status, state.Message, taskID)
 		}
 		if detached {
@@ -168,6 +223,24 @@ func runProtocolAdapterTaskWithPolicy(ctx context.Context, input canvasGeneratio
 		}
 		return videoPollOutcome{RetryAfter: retryAfter}, nil
 	})
+}
+
+// Bria may return UNKNOWN briefly before a newly created asynchronous task is
+// visible to its status endpoint. An explicit error remains a terminal failure.
+func briaStatusAwaitingRegistration(interfaceType string, body []byte) bool {
+	if !strings.HasPrefix(interfaceType, "bria-v2-") {
+		return false
+	}
+	var response struct {
+		Status  string          `json:"status"`
+		Message string          `json:"message"`
+		Error   json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(body, &response) != nil || !strings.EqualFold(strings.TrimSpace(response.Status), "UNKNOWN") || strings.TrimSpace(response.Message) != "" {
+		return false
+	}
+	errorBody := strings.TrimSpace(string(response.Error))
+	return errorBody == "" || errorBody == "null"
 }
 
 func extractProviderTaskID(body []byte) (string, error) {
@@ -197,10 +270,15 @@ func queryProtocolAdapterVideoTask(ctx context.Context, input canvasGenerationIn
 	ctx = withProviderProtocol(ctx, adapter.Metadata())
 	request := protocolRequestFromInput(input)
 	state, err := pollProtocolTask(ctx, input.Config, adapter, request, taskID)
+	var pending providerStatePendingError
+	if errors.As(err, &pending) {
+		return nil, "UNKNOWN", nil
+	}
 	if err != nil {
 		return nil, "", err
 	}
 	providerStatus := string(state.Status)
+
 	switch state.Status {
 	case protocol.StatusSucceeded:
 		result, err := finishProtocolAdapterResult(ctx, input, adapter, request, taskID, state.Result, defaultVideoPollPolicy())
@@ -221,6 +299,10 @@ func pollProtocolTask(ctx context.Context, config providerConfig, adapter protoc
 		return protocol.PollResult{}, err
 	}
 	receipt := protocolHTTPReceipt{parse: func(body []byte) (protocol.CreateResult, error) {
+		if briaStatusAwaitingRegistration(config.InterfaceType, body) {
+			return protocol.CreateResult{}, providerStatePendingError{TaskID: taskID, Cause: providerHTTPError{StatusCode: http.StatusNotFound, Status: "Bria status UNKNOWN"}}
+		}
+		// parseProtocolPoll 内含任务 ID 一致性校验（上游 v1.9.0）。
 		state, err := parseProtocolPoll(ctx, poll, body, adapter, config.videoResultParser)
 		return protocol.CreateResult(state), err
 	}}

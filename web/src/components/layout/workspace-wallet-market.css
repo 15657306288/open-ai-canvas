@@ -1,0 +1,380 @@
+.workspace-wallet-market .ant-modal {
+    top: 0;
+    max-width: 100%;
+    margin: 0;
+    padding-bottom: 0;
+    transform-origin: center bottom !important;
+}
+html body .workspace-wallet-modal.workspace-wallet-market .ant-modal-container {
+    height: 100dvh;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: var(--user-page-bg);
+}
+.workspace-wallet-market .ant-modal-container::before,
+.workspace-wallet-market .workspace-wallet-shell::before,
+.workspace-wallet-market .workspace-wallet-shell::after {
+    display: none;
+}
+.workspace-wallet-market .ant-modal-close {
+    top: 22px;
+    right: 28px;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: var(--user-surface-muted);
+    color: var(--user-ink);
+}
+.workspace-wallet-market .workspace-wallet-shell {
+    height: 100dvh;
+    min-height: 0;
+    background: var(--user-page-bg);
+}
+.workspace-wallet-market .workspace-wallet-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: none;
+    min-height: 84px;
+    padding: 20px 92px 20px 40px;
+    border: 0;
+}
+.wallet-market-identity {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    font-size: 16px;
+}
+.wallet-market-identity > strong {
+    max-width: 200px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+}
+.wallet-market-balance {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-left: 16px;
+    margin-left: 4px;
+    border-left: 1px solid var(--user-border-strong);
+    font-variant-numeric: tabular-nums;
+}
+.wallet-market-balance svg {
+    width: 16px;
+    color: var(--meiye-logo, var(--product-accent-blue));
+}
+.wallet-market-balance b {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.wallet-market-balance > span {
+    font-size: 13px;
+    color: var(--user-ink-muted);
+}
+.wallet-market-storage-link {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: transparent;
+    border: 0;
+    color: var(--user-ink-muted);
+    cursor: pointer;
+    font-size: 14px;
+}
+.wallet-market-storage-link:hover {
+    color: var(--meiye-logo, var(--product-accent-blue));
+}
+.workspace-wallet-market .workspace-wallet-tabs {
+    flex: none;
+    align-self: center;
+    display: flex;
+    justify-content: center;
+    max-width: calc(100% - 48px);
+    width: max-content;
+    margin: 6px auto 20px;
+    padding: 5px;
+    gap: 4px;
+    border: 1px solid var(--user-border);
+    border-radius: 999px;
+    background: var(--user-surface-muted);
+    overflow-x: auto;
+}
+.workspace-wallet-market .workspace-wallet-tabs button {
+    flex: none;
+    min-height: 46px;
+    padding: 10px 22px;
+    border-radius: 999px;
+    font-size: 16px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition:
+        color 0.2s,
+        background 0.25s;
+}
+.workspace-wallet-market .workspace-wallet-tabs button[aria-selected="true"] {
+    background: var(--user-surface-raised);
+    color: var(--meiye-logo, var(--product-accent-blue));
+    box-shadow: none;
+}
+.workspace-wallet-market .workspace-wallet-tabs button svg {
+    width: 18px;
+    height: 18px;
+}
+.wallet-market-view {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    width: min(1400px, calc(100% - 80px));
+    margin-inline: auto;
+    animation: wallet-view-enter 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.workspace-wallet-market .workspace-wallet-content {
+    flex: 1;
+    min-height: 0;
+    margin: 0;
+}
+.workspace-wallet-market .workspace-wallet-content.is-history {
+    padding: 28px 32px;
+    margin-bottom: 32px;
+    border: 1px solid var(--user-border);
+    border-radius: 24px;
+    background: var(--user-surface);
+}
+.workspace-wallet-market .workspace-wallet-history-toolbar {
+    padding-bottom: 24px;
+    gap: 16px;
+}
+.workspace-wallet-market .workspace-wallet-history-toolbar h3 {
+    font-size: 28px;
+    font-weight: 600;
+}
+.workspace-wallet-market .workspace-wallet-history-toolbar p {
+    font-size: 15px;
+    line-height: 1.6;
+    margin-top: 8px;
+}
+.workspace-wallet-market .workspace-wallet-history-scroll {
+    font-size: 16px;
+}
+.workspace-wallet-market .workspace-wallet-history-scroll li {
+    padding-block: 20px;
+}
+.workspace-wallet-market .workspace-wallet-history-scroll small,
+.workspace-wallet-market .workspace-wallet-history-scroll time {
+    font-size: 13px;
+}
+.workspace-wallet-market .workspace-wallet-history-scroll strong {
+    font-size: 16px;
+    font-weight: 600;
+}
+.workspace-wallet-market .workspace-wallet-ledger-day h4 {
+    font-size: 15px;
+    padding-block: 14px;
+}
+.workspace-wallet-market .workspace-wallet-ledger-v2-row {
+    padding-block: 18px;
+}
+.workspace-wallet-market .workspace-wallet-empty {
+    min-height: 280px;
+    gap: 16px;
+    font-size: 16px;
+}
+.workspace-wallet-market .workspace-wallet-empty strong {
+    font-size: 22px;
+}
+.workspace-wallet-market .workspace-wallet-empty > svg {
+    width: 36px;
+    height: 36px;
+}
+.workspace-wallet-market .workspace-wallet-pagination {
+    padding-top: 20px;
+    font-size: 14px;
+}
+.workspace-wallet-market .workspace-wallet-content.is-redeem {
+    padding-top: 44px;
+    align-items: flex-start;
+    overflow: auto;
+}
+.workspace-wallet-market .workspace-wallet-section.is-redeem {
+    width: min(780px, 100%);
+    flex: none;
+    margin-inline: auto;
+    padding: 44px;
+    border: 1px solid var(--user-border);
+    border-radius: 24px;
+    background: var(--user-surface);
+}
+.workspace-wallet-market .workspace-wallet-section-heading {
+    margin-bottom: 32px;
+}
+.workspace-wallet-market .workspace-wallet-section-heading h3 {
+    font-size: 32px;
+    font-weight: 600;
+}
+.workspace-wallet-market .workspace-wallet-section-heading p {
+    margin-top: 12px;
+    font-size: 16px;
+    line-height: 1.8;
+}
+.workspace-wallet-market .workspace-wallet-redeem-row {
+    gap: 12px;
+}
+.workspace-wallet-market .workspace-wallet-redeem-row .ant-input {
+    min-height: 52px;
+    font-size: 17px;
+}
+.workspace-wallet-market .workspace-wallet-redeem-row .ant-btn {
+    height: 52px;
+    font-size: 16px;
+}
+.wallet-market-slide-appear,
+.wallet-market-slide-enter {
+    animation: wallet-market-enter 0.62s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.wallet-market-slide-leave {
+    animation: wallet-market-leave 0.32s cubic-bezier(0.4, 0, 1, 1) both;
+    pointer-events: none;
+}
+@keyframes wallet-market-enter {
+    from {
+        transform: translate3d(0, 100dvh, 0);
+        opacity: 0.5;
+    }
+    to {
+        transform: translate3d(0, 0, 0);
+        opacity: 1;
+    }
+}
+@keyframes wallet-market-leave {
+    to {
+        transform: translate3d(0, 100dvh, 0);
+        opacity: 0;
+    }
+}
+@keyframes wallet-view-enter {
+    from {
+        opacity: 0;
+        transform: translateY(14px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+@media (max-width: 1100px) {
+    .workspace-wallet-market .workspace-wallet-tabs button {
+        padding-inline: 15px;
+        font-size: 15px;
+    }
+    .wallet-market-view {
+        width: calc(100% - 48px);
+    }
+}
+@media (max-width: 700px) {
+    .workspace-wallet-market .workspace-wallet-header {
+        min-height: 80px;
+        padding: 18px 62px 12px 18px;
+    }
+    .workspace-wallet-market .ant-modal-close {
+        right: 14px;
+        top: 18px;
+        width: 34px;
+        height: 34px;
+    }
+    .wallet-market-identity {
+        gap: 8px;
+        flex-wrap: wrap;
+        font-size: 14px;
+    }
+    .wallet-market-identity > strong {
+        max-width: 140px;
+    }
+    .wallet-market-balance {
+        margin: 0;
+        padding: 0;
+        border: 0;
+        gap: 6px;
+    }
+    .wallet-market-storage-link {
+        display: none;
+    }
+    .workspace-wallet-market .workspace-wallet-tabs {
+        justify-content: flex-start;
+        width: calc(100% - 28px);
+        max-width: none;
+        margin: 8px 14px 12px;
+        border-radius: 18px;
+    }
+    .workspace-wallet-market .workspace-wallet-tabs button {
+        min-height: 42px;
+        padding-inline: 14px;
+        font-size: 14px;
+    }
+    .workspace-wallet-market .workspace-wallet-tabs button svg {
+        display: none;
+    }
+    .wallet-market-view {
+        width: calc(100% - 32px);
+    }
+    .workspace-wallet-market .workspace-wallet-content.is-history {
+        padding: 20px 16px;
+        margin-bottom: 16px;
+        border-radius: 18px;
+    }
+    .workspace-wallet-market .workspace-wallet-history-toolbar {
+        align-items: flex-start;
+        flex-wrap: wrap;
+    }
+    .workspace-wallet-market .workspace-wallet-history-toolbar h3 {
+        font-size: 24px;
+    }
+    .workspace-wallet-market .workspace-wallet-history-toolbar p {
+        font-size: 14px;
+    }
+    .workspace-wallet-market .workspace-wallet-content.is-redeem {
+        padding-top: 16px;
+    }
+    .workspace-wallet-market .workspace-wallet-section.is-redeem {
+        padding: 24px;
+    }
+    .workspace-wallet-market .workspace-wallet-section-heading h3 {
+        font-size: 26px;
+    }
+    .workspace-wallet-market .workspace-wallet-redeem-row {
+        flex-direction: column;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .wallet-market-slide-appear,
+    .wallet-market-slide-enter,
+    .wallet-market-slide-leave,
+    .wallet-market-view {
+        animation-duration: 0.01ms;
+    }
+    .workspace-wallet-market .workspace-wallet-tabs button {
+        transition: none;
+    }
+}
+.wallet-market-avatar {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    color: var(--user-ink-muted);
+    background: var(--user-surface-muted);
+}
+.workspace-wallet-market .is-ledger-v2 .workspace-wallet-ledger-main > span {
+    font-size: 14px;
+}
+.workspace-wallet-market .is-ledger-v2 .workspace-wallet-ledger-side b {
+    font-size: 18px;
+}
+.workspace-wallet-market .workspace-wallet-ledger-title em,
+.workspace-wallet-market .workspace-wallet-ledger-title code {
+    font-size: 12px;
+}

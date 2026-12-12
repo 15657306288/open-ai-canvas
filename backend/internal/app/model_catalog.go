@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"yingce/backend/internal/imagebilling"
@@ -64,6 +65,7 @@ type PublicChannelCatalog struct {
 	DisplayName string               `json:"displayName"`
 	SortOrder   int                  `json:"sortOrder"`
 	Models      []PublicChannelModel `json:"models"`
+	sourceName  string
 }
 
 // PublicChannelModel 公开的渠道模型信息（脱敏）
@@ -86,7 +88,9 @@ type PublicChannelModel struct {
 	DisplayPrice     *int64                        `json:"displayPrice,omitempty"`
 	PriceLabel       string                        `json:"priceLabel"`
 	Available        bool                          `json:"available"`
+	ManagedNodeOnly  bool                          `json:"managedNodeOnly,omitempty"`
 	Availability     *PublicModelAvailability      `json:"availability,omitempty"`
+	configuredLabel  string
 	// ReferenceVideoBilling 仅视频模型可能为 true：挂参考视频的请求按带参考视频价格另计费。
 	ReferenceVideoBilling bool `json:"referenceVideoBilling"`
 }
@@ -99,11 +103,17 @@ type PublicChannelModelPriceTier struct {
 	Resolution                       string              `json:"resolution"`
 	VideoSeconds                     int                 `json:"videoSeconds"`
 	BillingMode                      string              `json:"billingMode"`
+	PriceCurrency                    string              `json:"priceCurrency"`
 	UnitPriceMicrocredits            int64               `json:"unitPriceMicrocredits"`
+	UnitPriceCredits                 string              `json:"priceCredits,omitempty"`
 	InputTokenPriceMicrocredits      int64               `json:"inputTokenPriceMicrocredits"`
+	InputTokenPriceCredits           string              `json:"inputPriceCredits,omitempty"`
 	OutputTokenPriceMicrocredits     int64               `json:"outputTokenPriceMicrocredits"`
+	OutputTokenPriceCredits          string              `json:"outputPriceCredits,omitempty"`
 	CachedTokenPriceMicrocredits     int64               `json:"cachedTokenPriceMicrocredits"`
+	CachedTokenPriceCredits          string              `json:"cachedPriceCredits,omitempty"`
 	CacheWriteTokenPriceMicrocredits int64               `json:"cacheWriteTokenPriceMicrocredits"`
+	CacheWriteTokenPriceCredits      string              `json:"cacheWritePriceCredits,omitempty"`
 	// TokenPriceRules 是启用中的分时与上下文规则（东八区），单价与基础价同样已换算为当前分组实扣微积分。
 	TokenPriceRules []model.TokenPriceRule `json:"tokenPriceRules,omitempty"`
 	// 带参考视频的价格只在模型开启参考视频计费时发布，否则为 0。
@@ -136,6 +146,105 @@ func (s *Service) ModelCatalog(access *userGroupAccess, intent *ModelRequestInte
 	return response, nil
 }
 
+// ModelCatalogForUser keeps the routing IDs and public prices while hiding
+// system channel identity from non-admin users.
+func (s *Service) ModelCatalogForUser(actor *model.User, intent *ModelRequestIntent) (*ModelCatalogResponse, error) {
+	if actor == nil || actor.ID == "" {
+		return nil, Unauthorized("请先登录")
+	}
+	access, err := s.userGroupAccessForUser(actor)
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := s.ModelCatalog(access, intent)
+	if err != nil {
+		return catalog, err
+	}
+	groups, err := s.publicSmartRouteGroups(actor.ID, intent)
+	if err != nil {
+		return nil, err
+	}
+	catalog.Models = append(catalog.Models, groups...)
+	if actor.Role == model.UserRoleAdmin {
+		// The public projection intentionally omits channel names. Restore those
+		// names only for authenticated administrators, without exposing keys or URLs.
+		channels, channelErr := s.repo.SystemChannels(true)
+		if channelErr != nil {
+			return nil, channelErr
+		}
+		names := make(map[string]string, len(channels))
+		for _, channel := range channels {
+			names[channel.ID] = channel.Name
+		}
+		for i := range catalog.Channels {
+			if name, ok := names[catalog.Channels[i].ID]; ok {
+				catalog.Channels[i].Name = name
+				catalog.Channels[i].DisplayName = name
+			}
+		}
+		return catalog, nil
+	}
+	redactCatalogChannelIdentity(catalog)
+	return catalog, nil
+}
+
+func redactCatalogChannelIdentity(catalog *ModelCatalogResponse) {
+	for i := range catalog.Channels {
+		catalog.Channels[i].Name = "系统渠道"
+		catalog.Channels[i].DisplayName = "系统渠道"
+		for j := range catalog.Channels[i].Models {
+			item := &catalog.Channels[i].Models[j]
+			// The default display label contains the upstream model key.
+			// Only an explicitly configured label may reach regular users.
+			if strings.EqualFold(item.configuredLabel, catalog.Channels[i].sourceName) {
+				item.ChannelLabel = ""
+			} else {
+				item.ChannelLabel = item.configuredLabel
+			}
+		}
+	}
+}
+
+func (s *Service) publicSmartRouteGroups(userID string, intent *ModelRequestIntent) ([]PublicLogicalModel, error) {
+	result := make([]PublicLogicalModel, 0)
+	if !s.repo.HasLogicalModelCatalog() {
+		return result, nil
+	}
+	access, err := s.userGroupAccess(userID)
+	if err != nil {
+		return nil, err
+	}
+	models, err := s.PublicLogicalModels(access, intent)
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := s.routeCatalogSnapshot()
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range models {
+		cached, ok := snapshot.Models[item.ID]
+		if !ok || !item.Available {
+			continue
+		}
+		visible, visibilityErr := s.publicationVisibleForUser(userID, cached.Model)
+		if visibilityErr != nil {
+			return nil, visibilityErr
+		}
+		if visible {
+			result = append(result, item)
+		}
+	}
+	return result, nil
+}
+
+func (s *Service) PublicLogicalModelsForUser(actor *model.User, intent *ModelRequestIntent) ([]PublicLogicalModel, error) {
+	if actor == nil || actor.ID == "" {
+		return nil, Unauthorized("请先登录")
+	}
+	return s.publicSmartRouteGroups(actor.ID, intent)
+}
+
 // publicSystemChannelCatalog 组装普通用户可见的系统渠道读模型，不暴露密钥、Base URL 等执行凭证。
 // 这是读展示路径：单个损坏模型被隔离并记录诊断；仓储查询失败仍整体返回错误，避免伪装成空目录。
 func (s *Service) publicSystemChannelCatalog(access *userGroupAccess, intent *ModelRequestIntent) ([]PublicChannelCatalog, error) {
@@ -150,10 +259,14 @@ func (s *Service) publicSystemChannelCatalog(access *userGroupAccess, intent *Mo
 	if err != nil {
 		return nil, err
 	}
+	testChannels, err := s.smartRouterTestChannels()
+	if err != nil {
+		return nil, err
+	}
 
 	result := make([]PublicChannelCatalog, 0, len(channels))
 	for _, channel := range channels {
-		if !channel.Enabled || !access.allowsChannel(channel.ID) {
+		if !channel.Enabled || testChannels[channel.ID] || !access.allowsChannel(channel.ID) {
 			continue
 		}
 
@@ -165,6 +278,9 @@ func (s *Service) publicSystemChannelCatalog(access *userGroupAccess, intent *Mo
 		publicModels := make([]PublicChannelModel, 0, len(channelModels))
 		for _, cm := range channelModels {
 			if !cm.Enabled {
+				continue
+			}
+			if channel.APIFormat == "bria" && briaManagedCanvasNode(string(cm.Protocol)) == "" {
 				continue
 			}
 
@@ -193,6 +309,7 @@ func (s *Service) publicSystemChannelCatalog(access *userGroupAccess, intent *Mo
 				}
 				continue
 			}
+			publicModel.ManagedNodeOnly = channel.APIFormat == "bria"
 			publicModels = append(publicModels, publicModel)
 		}
 
@@ -205,6 +322,7 @@ func (s *Service) publicSystemChannelCatalog(access *userGroupAccess, intent *Mo
 				DisplayName: "",
 				SortOrder:   channel.SortOrder,
 				Models:      publicModels,
+				sourceName:  channel.Name,
 			})
 		}
 	}
@@ -243,6 +361,7 @@ func (s *Service) sanitizeChannelModel(cm *model.ChannelModel) (PublicChannelMod
 			Resolution:                       tier.Resolution,
 			VideoSeconds:                     tier.VideoSeconds,
 			BillingMode:                      tier.BillingMode,
+			PriceCurrency:                    cm.PriceCurrency,
 			UnitPriceMicrocredits:            tier.UnitPriceMicrocredits,
 			InputTokenPriceMicrocredits:      tier.InputTokenPriceMicrocredits,
 			OutputTokenPriceMicrocredits:     tier.OutputTokenPriceMicrocredits,
@@ -282,6 +401,7 @@ func (s *Service) sanitizeChannelModel(cm *model.ChannelModel) (PublicChannelMod
 		ID:               cm.ID,
 		ModelKey:         cm.ModelKey,
 		ChannelLabel:     firstNonEmpty(cm.ChannelLabel, cm.ProviderModelKey, cm.ModelKey),
+		configuredLabel:  strings.TrimSpace(cm.ChannelLabel),
 		Tags:             cm.Tags,
 		Description:      cm.Description,
 		DisplayName:      cm.DisplayName,

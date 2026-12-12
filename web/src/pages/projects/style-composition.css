@@ -1,3 +1,4 @@
+/* 短剧预设库与自由组合；复用工作台选择态 token，不改变全局控件。 */
 .drama-style-composition {
     display: grid;
     gap: var(--space-4);
@@ -67,6 +68,38 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
+}
+
+.drama-style-collections {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.drama-style-cover-image {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.drama-style-no-results {
+    grid-column: 1 / -1;
+    padding: var(--space-8);
+    color: var(--text-secondary);
+    font-size: var(--fs-ui);
+    text-align: center;
+}
+
+.drama-style-no-results button {
+    margin-left: var(--space-2);
+    text-decoration: underline;
+}
+
+.drama-style-collections button:focus-visible,
+.drama-style-no-results button:focus-visible {
+    outline: var(--focus-ring-width) solid var(--ring);
+    outline-offset: 2px;
 }
 
 .drama-style-composition-theme {

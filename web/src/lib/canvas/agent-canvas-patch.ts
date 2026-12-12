@@ -176,7 +176,11 @@ export function mergeAgentCanvasEditor(previous: CanvasProject, incoming: Canvas
             connections: changes(previous.connections, incoming.connections),
         },
     );
-    projected.connections = mergeConnectionOrder(previous.connections, incoming.connections, editorState.connections, projected.connections);
+    // Node/task progress patches preserve the connection array by reference.
+    // Avoid the order merge's per-target scans when there was no edge change.
+    if (previous.connections !== incoming.connections || projected.connections !== editorState.connections) {
+        projected.connections = mergeConnectionOrder(previous.connections, incoming.connections, editorState.connections, projected.connections);
+    }
     const merged = { ...projected } as CanvasProject & Record<string, unknown>;
     const before = previous as CanvasProject & Record<string, unknown>;
     const after = incoming as CanvasProject & Record<string, unknown>;

@@ -1,3 +1,5 @@
+import { commercePlatformNoText } from "./platform-knowledge";
+
 export const platforms = [
     ["taobao", "淘宝"],
     ["tmall", "天猫"],
@@ -222,6 +224,7 @@ export function displayImageSizeChoices(values: string[], current?: string) {
  * model's own choice, so they have none.
  */
 export function commerceAutoRatio(platform: string, imageType: string, purpose = ""): string | undefined {
+    if (platform === "tiktok" && commercePlatformNoText(platform, imageType, purpose)) return "1:1";
     if (imageType === "marketing" || (imageType === "single" && purpose.includes("Banner"))) return undefined;
     if (platform === "shein") return "3:4";
     if (["xiaohongshu", "douyin", "kuaishou"].includes(platform)) return "3:4";

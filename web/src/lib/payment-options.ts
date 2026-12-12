@@ -22,6 +22,15 @@ export function paymentOptionsFromProviders(providers: PaymentProvider[]): Payme
 }
 
 const RATE_SCALE = BigInt(1_000_000);
+/** 精确匹配插件声明的支付品牌；同品牌优先可结算的官方入口。 */
+export function purchaseOptionForBrand(options: PaymentOption[], brand: "alipay" | "wechat", payable: (option: PaymentOption) => boolean): PaymentOption | undefined {
+    const icons = brand === "alipay" ? "brand:alipay" : "brand:wechat-pay";
+    const providers = brand === "alipay" ? ["alipay-page-pay", "official-payment-alipay-page"] : ["wechat-native", "official-payment-wechat-native"];
+    const methods = brand === "alipay" ? ["alipay"] : ["wxpay", "wechat", "wechat_pay"];
+    const matches = options.filter((option) => option.icon === icons || (option.method ? methods.includes(option.method) : providers.includes(option.providerId)));
+    return matches.find((option) => providers.includes(option.providerId) && payable(option)) || matches.find(payable);
+}
+
 const ZERO = BigInt(0);
 const TWO = BigInt(2);
 const MAX_RATE_MICROS = BigInt(10_000) * RATE_SCALE;

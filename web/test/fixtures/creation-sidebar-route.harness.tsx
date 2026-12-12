@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { Window } from "happy-dom";
-import type { CreationConversation } from "@/pages/create/creation-types";
+import type { CreationConversation } from "@/components/creation-shared/creation-types";
 
 const dom = new Window({ url: "http://localhost/" });
 for (const [key, value] of Object.entries({
@@ -25,7 +25,7 @@ const { MemoryRouter, useLocation, useNavigate } = await import("react-router");
 const { setActiveUserScope } = await import("@/lib/user-scope");
 const { clearCreationConversationSnapshot, writeCreationConversationSnapshot, readCreationConversationSnapshot, readCreationConversationNavigation } = await import("@/services/creation-conversation-snapshot");
 const { useCreationSidebarHistory } = await import("@/hooks/use-creation-sidebar-history");
-const { useCreationConversationRoute } = await import("@/pages/create/use-creation-conversation-route");
+const { useCreationConversationRoute } = await import("@/components/creation-shared/use-creation-conversation-route");
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 let history: ReturnType<typeof useCreationSidebarHistory>;

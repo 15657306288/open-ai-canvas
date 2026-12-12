@@ -518,3 +518,36 @@ func TestSystemTextThinkingSurvivesAdmissionAndProviderResolution(t *testing.T) 
 		t.Fatal("invalid server text capability must fail closed, not fall back to medium")
 	}
 }
+
+func TestQianwenDetailThinkingDefault(t *testing.T) {
+	input := canvasGenerationInput{
+		Config:      providerConfig{Model: "qwen3.8-flash", BaseURL: "https://maas.qianwenaiapi.com/compatible-mode/v1"},
+		TextOptions: canvasTextOptions{ThinkingLevel: ThinkingIntentAuto},
+		Metadata: map[string]any{
+			"source": "ecommerce-agent", "stage": "planning", "ecommerceProgressive": true,
+			"ecommerceDraft": map[string]any{"imageType": "detail"},
+		},
+	}
+	body := map[string]any{}
+	if !applyQianwenDetailThinking(body, input, "chat-completion") || body["enable_thinking"] != false {
+		t.Fatalf("expected the official Flash detail planner to disable default thinking: %#v", body)
+	}
+	input.TextOptions.ThinkingLevel = ThinkingIntentDeep
+	if applyQianwenDetailThinking(map[string]any{}, input, "chat-completion") {
+		t.Fatal("explicit thinking choice was overridden")
+	}
+	input.TextOptions.ThinkingLevel = ThinkingIntentAuto
+	input.Config.Model = "qwen3.8-omni-flash"
+	if applyQianwenDetailThinking(map[string]any{}, input, "chat-completion") {
+		t.Fatal("legacy omni tasks changed")
+	}
+	input.Metadata["ecommerceFreeDetailQualityVersion"] = 2
+	body = map[string]any{}
+	if applyQianwenDetailThinking(body, input, "chat-completion") || len(body) != 0 {
+		t.Fatalf("free detail must preserve Omni's configured thinking: %#v", body)
+	}
+	input.TextOptions.ThinkingLevel = ThinkingIntentDeep
+	if applyQianwenDetailThinking(map[string]any{}, input, "chat-completion") {
+		t.Fatal("explicit omni thinking overridden")
+	}
+}

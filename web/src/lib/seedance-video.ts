@@ -4,7 +4,7 @@ import type { ReferenceImage } from "@/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
 
 // Existing channel contract values; these are not a claim about every provider's current limits.
-export const SEEDANCE_REFERENCE_LIMITS = { images: 9, videos: 3, audios: 3, imageMaxBytes: 30 * 1048576, videoMaxBytes: 50 * 1048576, audioMaxBytes: 15 * 1048576 };
+export const SEEDANCE_REFERENCE_LIMITS = { images: 9, videos: 3, audios: 3, imageMaxBytes: 30 * 1048576, videoMaxBytes: 200 * 1048576, audioMaxBytes: 15 * 1048576 };
 export const seedanceResolutionOptions = [
     { label: "480P", value: "480p" },
     { label: "720P", value: "720p" },
@@ -38,15 +38,16 @@ export function isSeedanceVideoModel(model: string): boolean {
     return /seedance/i.test(model);
 }
 export function isSeedanceFastModel(model: string): boolean {
-    return isSeedanceVideoModel(model) && /fast/i.test(model);
+    return isSeedanceVideoModel(model) && /(?:^|[-_.])(fast|mini|flash)(?:$|[-_.0-9])/i.test(model);
 }
 export function isArkPlanBaseUrl(baseUrl: string): boolean {
     return /\/api\/plan\/v3/i.test(baseUrl);
 }
 
 export function isSeedanceVideoConfig(config: AiConfig | Pick<AiConfig, "model" | "videoModel" | "baseUrl">): boolean {
+    if ("interfaceType" in config && ["nezhagate-seedance-25", "nezhagate-seedance-25-30s"].includes(String(config.interfaceType))) return false;
     const request = "channels" in config ? resolveModelRequestConfig(config, config.model || config.videoModel) : config;
-    if ("interfaceType" in request && ["volcengine-ark-image", "volcengine-ark-agent-plan-image"].includes(String(request.interfaceType))) return false;
+    if ("interfaceType" in request && ["volcengine-ark-image", "volcengine-ark-agent-plan-image", "nezhagate-seedance-25", "nezhagate-seedance-25-30s"].includes(String(request.interfaceType))) return false;
     return isArkPlanBaseUrl(request.baseUrl || "") || isSeedanceVideoModel(modelOptionName(request.model || request.videoModel));
 }
 
@@ -99,7 +100,7 @@ export function buildSeedancePromptText(prompt: string, _images: ReferenceImage[
 
 type VideoRule = { valid: (video: ReferenceVideo) => boolean; message: string };
 const videoRules: VideoRule[] = [
-    { valid: (v) => !v.bytes || v.bytes <= SEEDANCE_REFERENCE_LIMITS.videoMaxBytes, message: "超过 50MB，请压缩后再上传" },
+    { valid: (v) => !v.bytes || v.bytes <= SEEDANCE_REFERENCE_LIMITS.videoMaxBytes, message: "超过 200MB，请压缩后再上传" },
     { valid: (v) => !v.durationMs || (v.durationMs >= 2000 && v.durationMs <= 15000), message: "时长需要在 2-15 秒之间" },
     { valid: (v) => !v.width || !v.height || [v.width, v.height].every((edge) => edge >= 300 && edge <= 6000), message: "宽高需要在 300-6000px 之间" },
     { valid: (v) => !v.width || !v.height || (v.width / v.height >= 0.4 && v.width / v.height <= 2.5), message: "宽高比需要在 0.4-2.5 之间" },

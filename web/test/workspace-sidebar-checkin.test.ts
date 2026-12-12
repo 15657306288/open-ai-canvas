@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { zhCN as accountZh } from "../src/i18n/messages/areas/account/zh-CN";
+import { zhCN as workspaceZh } from "../src/i18n/messages/areas/workspace/zh-CN";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { sidebarCheckinTitle, shouldShowSidebarCheckin } from "../src/lib/sidebar-checkin";
 
 describe("sidebar checkin offer", () => {
-    test("shows only when credits and a checkin bonus are enabled and today is unclaimed", () => {
+    test("keeps the card visible for the claimed state", () => {
         expect(shouldShowSidebarCheckin({ creditsEnabled: true, checkinBonusMicrocredits: 100_000_000, checkedInToday: false })).toBe(true);
         expect(shouldShowSidebarCheckin({ creditsEnabled: false, checkinBonusMicrocredits: 100_000_000, checkedInToday: false })).toBe(false);
         expect(shouldShowSidebarCheckin({ creditsEnabled: true, checkinBonusMicrocredits: 0, checkedInToday: false })).toBe(false);
@@ -14,9 +15,9 @@ describe("sidebar checkin offer", () => {
     });
 
     test("uses the configured brand name instead of Buddy", () => {
-        expect(sidebarCheckinTitle("影策")).toBe("影策加油站");
+        expect(sidebarCheckinTitle("MeiyeAI")).toBe("MeiyeAI加油站");
         expect(sidebarCheckinTitle(" 本地工作室 ")).toBe("本地工作室加油站");
-        expect(sidebarCheckinTitle("")).toBe("影策加油站");
+        expect(sidebarCheckinTitle("")).toBe("MeiyeAI加油站");
     });
 });
 
@@ -39,17 +40,17 @@ describe("workspace sidebar checkin card", () => {
         const card = readFileSync(resolve(import.meta.dir, "../src/components/layout/workspace-sidebar-checkin.tsx"), "utf8");
         const css = readFileSync(resolve(import.meta.dir, "../src/styles/globals.css"), "utf8");
         const checkinIndex = sidebar.indexOf("<WorkspaceSidebarCheckin collapsed={collapsed} />");
-        const storageIndex = sidebar.indexOf("<WorkspaceSidebarStorageMeter collapsed={collapsed} />");
         const start = css.indexOf(".app-user-workspace .app-workspace-sidebar-checkin {");
         const end = css.indexOf(".app-user-workspace .app-workspace-sidebar-storage {", start);
         const block = css.slice(start, end);
 
+        // 容量条已移到右上角头像菜单，侧栏底部只剩签到卡片。
         expect(checkinIndex).toBeGreaterThan(-1);
-        expect(storageIndex).toBeGreaterThan(checkinIndex);
-        expect(card).toContain('t("account.layout.checkin.claim")');
-        expect(accountZh.layout.checkin.claim).toBe("立即领取");
-        expect(card).toContain('{t("account.layout.checkin.offerBefore")}\n                    <em>{amount}</em>\n                    {t("account.layout.checkin.offerAfter")}');
-        expect(accountZh.layout.checkin).toMatchObject({ offerBefore: "今日", offerAfter: "积分" });
+        expect(sidebar).not.toContain("WorkspaceSidebarStorageMeter");
+        expect(card).toContain('t("account.layout.checkin.claimToday", { amount })');
+        expect(accountZh.layout.checkin.claimToday).toBe("立即领取今日 {{amount}} 积分");
+        expect(card).toContain('<Trans i18nKey="workspace.checkin.offer" values={{ amount }} components={{ em: <em /> }} />');
+        expect(workspaceZh.checkin.offer).toBe("领取<em>{{amount}}</em>积分 · 今晚失效");
         expect(card).toContain("checkinCredits()");
         expect(block).toContain("background: #fff;");
         expect(block).toContain("background: #171717;");

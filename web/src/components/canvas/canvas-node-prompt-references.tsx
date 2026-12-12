@@ -1,12 +1,19 @@
 // 节点提示词面板的参考素材区：已连接参考的缩略图货架、自动 @ 引用工具与拖拽排序。
 
+import { useNativeDropState } from "@/hooks/use-native-drop-state";
 import { Image as AntImage, Popover } from "antd";
+import { AppModal } from "@/components/ui/product/app-modal";
+import { CachedResourceImage } from "@/components/cached-resource-image";
 import { AtSign, FileText, GripVertical, ImageIcon, Link2, Maximize2, Music2, Pencil, Plus, SlidersHorizontal, UserRound, Video, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
-import { useState } from "react";
+import { splitMentionText } from "./canvas-mention-editable";
+import { getResourceAccess, resolveResourceAccessURL } from "@/services/api/resources";
+import { resolveVideoMediaUrl } from "@/services/file-storage";
+import { useEffect, useState } from "react";
 import { usePopoverAnchorAlign } from "@/hooks/use-popover-anchor-align";
 import { CanvasNodeType } from "@/types/canvas";
+import { hydrateCanvasVideoPreview } from "@/services/canvas-video-preview";
 import type { CanvasTheme } from "./canvas-node-prompt-panel";
 
 export function ReferenceToolsPopover({
@@ -89,6 +96,7 @@ export function referenceShelfHeading(references: CanvasResourceReference[]) {
 export function ConnectedReferenceShelf({
     targetNodeId,
     references,
+    prompt,
     theme,
     onInsert,
     onPick,
@@ -99,6 +107,7 @@ export function ConnectedReferenceShelf({
 }: {
     targetNodeId?: string;
     references: CanvasResourceReference[];
+    prompt: string;
     theme: CanvasTheme;
     onInsert: (reference: CanvasResourceReference) => void;
     onPick?: () => void;
@@ -109,9 +118,31 @@ export function ConnectedReferenceShelf({
 }) {
     const { t } = useTranslation();
     const activeReferences = references.filter((item) => item.active && item.kind !== "skill" && item.kind !== "tool");
+    const mentionedIds = new Set(splitMentionText(prompt, activeReferences).flatMap((part) => (part.type === "mention" ? [part.reference.id] : [])));
     const [imagePreview, setImagePreview] = useState<CanvasResourceReference | null>(null);
+    const [videoPreview, setVideoPreview] = useState<CanvasResourceReference | null>(null);
+    const [imagePreviewUrl, setImagePreviewUrl] = useState("");
+    useEffect(() => {
+        const reference = imagePreview;
+        if (!reference) return;
+        const storageKey = reference.kind === "video" ? reference.previewStorageKey : reference.storageKey;
+        let cancelled = false;
+        setImagePreviewUrl(storageKey ? "" : reference.previewUrl || "");
+        if (storageKey?.startsWith("resource:")) {
+            void getResourceAccess(storageKey, "display", "original")
+                .then((access) => {
+                    if (!cancelled) setImagePreviewUrl(resolveResourceAccessURL(access.url));
+                })
+                .catch(() => {
+                    if (!cancelled) setImagePreviewUrl("");
+                });
+        }
+        return () => {
+            cancelled = true;
+        };
+    }, [imagePreview]);
     const [draggedReferenceId, setDraggedReferenceId] = useState<string | null>(null);
-    const [dropTargetReferenceId, setDropTargetReferenceId] = useState<string | null>(null);
+    const [dropTargetReferenceId, setDropTargetReferenceId] = useNativeDropState<string | null>(undefined, null);
     if (!activeReferences.length && !onPick) return null;
 
     const moveReference = (sourceId: string, targetId: string) => {
@@ -135,9 +166,12 @@ export function ConnectedReferenceShelf({
     return (
         <>
             <div className="canvas-node-composer-references" role="group" aria-label="已连接素材">
+                <div className="canvas-node-composer-reference-status">已连接的素材参与生成；“文中已引用”表示提示词明确提到该图。点击缩略图可放大。</div>
                 <div className="canvas-node-composer-references-track thin-scrollbar">
                     {activeReferences.map((reference, index) => {
-                        const canPreview = Boolean(reference.previewUrl) && (reference.kind === "image" || reference.kind === "character" || reference.kind === "video");
+                        const canPreview =
+                            (reference.kind === "image" || reference.kind === "character" || reference.kind === "video") &&
+                            Boolean(reference.previewUrl || (reference.kind === "video" ? reference.previewStorageKey || reference.mediaUrl || reference.storageKey : reference.storageKey));
                         const isDropTarget = dropTargetReferenceId === reference.id;
                         return (
                             <span
@@ -233,9 +267,9 @@ export function ConnectedReferenceShelf({
                                     type="button"
                                     className="canvas-node-reference-preview"
                                     style={{ background: theme.toolbar.itemHover, color: theme.node.text, outlineColor: theme.node.activeStroke }}
-                                    title={canPreview ? `预览 ${reference.title}` : `插入 @${reference.label}`}
+                                    title={canPreview ? `放大 ${reference.label} · ${reference.title}` : `插入 @${reference.label}`}
                                     aria-label={canPreview ? `预览 ${reference.title}` : `插入 @${reference.label}`}
-                                    onClick={() => (canPreview ? setImagePreview(reference) : onInsert(reference))}
+                                    onClick={() => (canPreview ? (reference.kind === "video" ? setVideoPreview(reference) : setImagePreview(reference)) : onInsert(reference))}
                                 >
                                     <ReferenceThumbnail reference={reference} />
                                     {canPreview ? (
@@ -244,9 +278,12 @@ export function ConnectedReferenceShelf({
                                         </span>
                                     ) : null}
                                 </button>
-                                <button type="button" className="canvas-node-reference-label" aria-label={`插入 @${reference.label}`} title={`插入 @${reference.label}`} onClick={() => onInsert(reference)}>
-                                    <span className="opacity-55">@</span>
-                                    <span className="truncate">{reference.displayLabel || reference.title || reference.label}</span>
+                                <button type="button" className="canvas-node-reference-label" aria-label={`插入 @${reference.label}`} title={`插入 @${reference.label} · ${reference.title}`} onClick={() => onInsert(reference)}>
+                                    <span className="truncate">
+                                        <span className="opacity-55">@</span>
+                                        {reference.displayLabel || reference.title || reference.label}
+                                    </span>
+                                    <span className="canvas-node-reference-state">{mentionedIds.has(reference.id) ? "文中已引用" : "已连接"}</span>
                                 </button>
                                 {onRemove ? (
                                     <button
@@ -274,9 +311,9 @@ export function ConnectedReferenceShelf({
                     ) : null}
                 </div>
             </div>
-            {imagePreview?.previewUrl ? (
+            {imagePreview && imagePreviewUrl ? (
                 <AntImage
-                    src={imagePreview.previewUrl}
+                    src={imagePreviewUrl}
                     alt={imagePreview.title || imagePreview.label}
                     style={{ display: "none" }}
                     preview={{
@@ -289,19 +326,95 @@ export function ConnectedReferenceShelf({
                     }}
                 />
             ) : null}
+            <AppModal open={Boolean(videoPreview)} title={videoPreview?.title || "视频预览"} width={640} footer={null} onCancel={() => setVideoPreview(null)} destroyOnHidden>
+                {videoPreview ? <VideoReferenceFrame reference={videoPreview} controls className="w-full max-h-[75vh] bg-black object-contain" /> : null}
+            </AppModal>
         </>
     );
 }
 
 export function ReferenceThumbnail({ reference }: { reference: CanvasResourceReference }) {
-    if (reference.kind === "image" && reference.previewUrl) return <img src={reference.previewUrl} alt="" className="size-full object-cover" />;
-    if (reference.kind === "video" && reference.previewUrl) return <img src={reference.previewUrl} alt="" className="size-full bg-black object-cover" loading="lazy" decoding="async" />;
+    if (reference.kind === "image" && (reference.previewUrl || reference.storageKey)) return <CachedResourceImage src={reference.previewUrl} storageKey={reference.storageKey} variant="thumbnail-small" alt="" className="size-full object-cover" />;
+    if (reference.kind === "video") {
+        const fallback = <VideoReferenceFrame reference={reference} className="size-full bg-black object-cover" />;
+        return reference.previewUrl || reference.previewStorageKey ? (
+            <CachedResourceImage
+                src={reference.previewUrl}
+                storageKey={reference.previewStorageKey}
+                variant="thumbnail-small"
+                alt=""
+                className="size-full bg-black object-cover"
+                loading="lazy"
+                decoding="async"
+                fallback={fallback}
+                loadingFallback={<VideoReferenceIcon />}
+            />
+        ) : (
+            fallback
+        );
+    }
     if (reference.kind === "character" && reference.previewUrl) return <img src={reference.previewUrl} alt="" className="size-full bg-black/5 object-contain" />;
 
-    const Icon = reference.sourceType === CanvasNodeType.Drawing ? Pencil : reference.kind === "character" ? UserRound : reference.kind === "audio" ? Music2 : reference.kind === "video" ? Video : reference.kind === "image" ? ImageIcon : FileText;
+    const Icon = reference.sourceType === CanvasNodeType.Drawing ? Pencil : reference.kind === "character" ? UserRound : reference.kind === "audio" ? Music2 : reference.kind === "image" ? ImageIcon : FileText;
     return (
         <span className="grid size-full place-items-center bg-black/10 text-current dark:bg-white/10">
             <Icon className="size-3.5 opacity-75" />
         </span>
     );
+}
+
+function VideoReferenceIcon() {
+    return (
+        <span className="grid size-full place-items-center bg-black/10 text-current dark:bg-white/10">
+            <Video className="size-3.5 opacity-75" />
+        </span>
+    );
+}
+
+function VideoReferenceFrame({ reference, controls = false, className }: { reference: CanvasResourceReference; controls?: boolean; className: string }) {
+    return controls ? <VideoReferencePlayer reference={reference} className={className} /> : <VideoReferencePoster reference={reference} className={className} />;
+}
+
+function VideoReferencePoster({ reference, className }: { reference: CanvasResourceReference; className: string }) {
+    const [poster, setPoster] = useState("");
+    useEffect(() => {
+        const controller = new AbortController();
+        let localUrl = "";
+        setPoster("");
+        void hydrateCanvasVideoPreview({ id: reference.nodeId, metadata: { storageKey: reference.storageKey, content: reference.mediaUrl } }, controller.signal)
+            .then((result) => {
+                if (!result) return;
+                localUrl = result.localUrl;
+                if (controller.signal.aborted) URL.revokeObjectURL(localUrl);
+                else setPoster(localUrl);
+            })
+            .catch(() => undefined);
+        return () => {
+            controller.abort();
+            if (localUrl) URL.revokeObjectURL(localUrl);
+        };
+    }, [reference.nodeId, reference.mediaUrl, reference.storageKey]);
+    return poster ? <img src={poster} alt="" className={className} /> : <VideoReferenceIcon />;
+}
+
+function VideoReferencePlayer({ reference, className }: { reference: CanvasResourceReference; className: string }) {
+    const [source, setSource] = useState("");
+    const [failed, setFailed] = useState(false);
+    useEffect(() => {
+        let cancelled = false;
+        setSource("");
+        setFailed(false);
+        void resolveVideoMediaUrl(reference.storageKey, reference.mediaUrl || "")
+            .then((url) => {
+                if (!cancelled) setSource(url);
+            })
+            .catch(() => {
+                if (!cancelled) setSource(reference.mediaUrl || "");
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [reference.mediaUrl, reference.storageKey]);
+    if (!source || failed) return <VideoReferenceIcon />;
+    return <video src={source} controls playsInline preload="metadata" aria-label={reference.title || "参考视频"} className={className} onError={() => setFailed(true)} />;
 }

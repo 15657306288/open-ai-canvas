@@ -63,9 +63,14 @@ type ChannelModel struct {
 	CacheWriteTokenPriceMicrocredits int64 `json:"cacheWriteTokenPriceMicrocredits" gorm:"not null;default:0"`
 	PriceConfigured                  bool  `json:"priceConfigured" gorm:"index"`
 	Enabled                          bool  `json:"enabled" gorm:"index"`
-	PriceVersion                     int64 `json:"priceVersion"`
-	// PriceCurrency 决定价格档售价的单位：credits 直接是微积分；USD/CNY 是百万分之一货币单位，
-	// 下单时按用户分组兑换比例换算为积分。
+	// Upstream catalog observations are kept with the model so a restart cannot turn
+	// one incomplete response into a removal. Historical tasks retain this row.
+	UpstreamLastSeenAt    *time.Time `json:"upstreamLastSeenAt,omitempty"`
+	UpstreamLastCheckedAt *time.Time `json:"upstreamLastCheckedAt,omitempty"`
+	UpstreamMissingChecks int        `json:"upstreamMissingChecks" gorm:"not null;default:0"`
+	UpstreamRemovedAt     *time.Time `json:"upstreamRemovedAt,omitempty"`
+	PriceVersion          int64      `json:"priceVersion"`
+	// PriceCurrency controls conversion of the model price into credits.
 	PriceCurrency        string         `json:"priceCurrency" gorm:"size:16;not null;default:credits"`
 	CapabilityConfigJSON string         `json:"-" gorm:"type:text"`
 	CapabilityVersion    int64          `json:"capabilityVersion"`
@@ -136,9 +141,13 @@ type ApiCallLog struct {
 	RequestID              string        `json:"requestId,omitempty" gorm:"index;size:96"`
 	UserDisplayName        string        `json:"userDisplayName,omitempty" gorm:"-"`
 	UserAccount            string        `json:"userAccount,omitempty" gorm:"-"`
+	UserAvatarURL          string        `json:"userAvatarUrl,omitempty" gorm:"-"`
+	UserAvatarMode         string        `json:"userAvatarMode,omitempty" gorm:"-"`
+	UserAvatarPreset       string        `json:"userAvatarPreset,omitempty" gorm:"-"`
 	ChannelID              string        `json:"channelId" gorm:"index;size:36;index:idx_api_logs_channel_created,priority:1"`
 	ChannelName            string        `json:"channelName" gorm:"-"`
 	TaskID                 string        `json:"taskId,omitempty" gorm:"index;size:36"`
+	RouteAttemptID         string        `json:"routeAttemptId,omitempty" gorm:"index;size:36"`
 	TaskStatus             TaskStatus    `json:"taskStatus,omitempty" gorm:"-"`
 	MediaStage             string        `json:"mediaStage,omitempty" gorm:"-"`
 	BillingOrderID         string        `json:"billingOrderId,omitempty" gorm:"index;size:36"`
@@ -190,6 +199,27 @@ type ApiCallLog struct {
 	StartedAt             time.Time                 `json:"startedAt"`
 	CreatedAt             time.Time                 `json:"createdAt" gorm:"index;index:idx_api_logs_user_created,priority:2;index:idx_api_logs_channel_created,priority:2;index:idx_api_logs_model_created,priority:2;index:idx_api_logs_status_created,priority:2;index:idx_api_logs_kind_status_created,priority:3"`
 	CreatedAtEpoch        int64                     `json:"-" gorm:"index:idx_api_logs_created_epoch"`
+	// TaskPrompt 是关联生成任务的用户提示词：列表接口只返回摘要，详情接口返回全文。
+	TaskPrompt string `json:"taskPrompt,omitempty" gorm:"-"`
+	// MediaItems 只在单条详情接口返回：任务产出的全部可预览媒体，首项与 MediaPreviewURL 相同。
+	MediaItems []ApiCallLogMediaItem `json:"mediaItems,omitempty" gorm:"-"`
+	// ReferenceItems 只在单条详情接口返回：任务带给上游的参考素材，Label 与提示词里的 @视频N / @图片N / @音频N 编号一致。
+	ReferenceItems []ApiCallLogReferenceItem `json:"referenceItems,omitempty" gorm:"-"`
+}
+
+// ApiCallLogReferenceItem 是后台请求明细中一件参考素材。
+type ApiCallLogReferenceItem struct {
+	URL   string `json:"url"`
+	Kind  string `json:"kind"`
+	Label string `json:"label"`
+	Note  string `json:"note,omitempty"`
+	Role  string `json:"role,omitempty"`
+}
+
+// ApiCallLogMediaItem 是后台请求明细中一件可预览的生成媒体。
+type ApiCallLogMediaItem struct {
+	URL  string `json:"url"`
+	Kind string `json:"kind"`
 }
 
 func (a *ApiCallLog) BeforeCreate(tx *gorm.DB) error {

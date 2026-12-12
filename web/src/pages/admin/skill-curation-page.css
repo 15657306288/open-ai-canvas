@@ -1096,3 +1096,12 @@
         transition: none;
     }
 }
+
+.admin-skill-visual-editor { display: grid; gap: 12px; margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--user-border); }
+.admin-skill-visual-editor h3 { margin: 0; color: var(--user-ink); font-size: 15px; font-weight: 650; }
+.admin-skill-visual-editor p { margin: 0; color: var(--user-ink-muted); font-size: 12px; }
+.admin-skill-visual-editor .skill-visual-cover { max-width: 360px; }
+.admin-skill-visual-editor > button { justify-self: start; }
+.admin-skill-cover-upload { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.admin-skill-cover-upload input { display: none; }
+.admin-skill-cover-upload span { color: var(--user-ink-muted); font-size: 12px; }

@@ -19,12 +19,14 @@ type CachedResourceImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, "src">
  * Blob 缓存仍可用于导出、抽帧等字节处理，但不作为媒体展示 src，避免把
  * `blob:http(s)://...` 泄露到节点、素材库和浏览器媒体链路中。
  */
-export function CachedResourceImage({ storageKey, src = "", fallback = null, loadingFallback = fallback, eager = false, variant = "original", onError, ...props }: CachedResourceImageProps) {
+export function CachedResourceImage({ storageKey, src = "", fallback = null, loadingFallback = fallback, eager = false, variant = "thumbnail", onError, ...props }: CachedResourceImageProps) {
     const resourceId = resourceIdFromStorageKey(storageKey);
     const remoteResource = Boolean(resourceId);
     const localImageResource = Boolean(storageKey && storageKey.startsWith("image:"));
     const scope = getActiveUserScope();
-    const identity = `${scope}:${resourceId || storageKey || src}`;
+    // 变体必须参与身份：同一资源的缩略图和原图可能同时出现在不同组件里，
+    // 不能在切换变体时短暂复用另一档位的缓存地址。
+    const identity = `${scope}:${resourceId || storageKey || src}:${variant}`;
     const targetRef = useRef<HTMLSpanElement>(null);
     const [nearViewport, setNearViewport] = useState(eager || !remoteResource);
     const [displayed, setDisplayed] = useState<{ identity: string; src: string } | null>(null);
@@ -64,14 +66,8 @@ export function CachedResourceImage({ storageKey, src = "", fallback = null, loa
         const load = async () => {
             let candidate = src;
             if (remoteResource && resourceId) {
-                try {
-                    const access = await getResourceAccess(storageKey, "display", variant);
-                    candidate = resolveResourceAccessURL(access.url);
-                } catch (error) {
-                    if (variant !== "thumbnail") throw error;
-                    const access = await getResourceAccess(storageKey, "display", "original");
-                    candidate = resolveResourceAccessURL(access.url);
-                }
+                const access = await getResourceAccess(storageKey, "display", variant);
+                candidate = resolveResourceAccessURL(access.url);
             } else if (localImageResource && storageKey) {
                 candidate = (await resolveImageUrl(storageKey, src)) || src;
             }
@@ -79,16 +75,8 @@ export function CachedResourceImage({ storageKey, src = "", fallback = null, loa
             try {
                 await prepareCanvasImage(candidate, controller.signal);
             } catch (error) {
-                if (!remoteResource || variant !== "thumbnail") {
-                    if (candidate !== src && src) await prepareCanvasImage(src, controller.signal);
-                    else throw error;
-                } else {
-                    const access = await getResourceAccess(storageKey, "display", "original");
-                    const originalURL = resolveResourceAccessURL(access.url);
-                    if (!originalURL || originalURL === candidate) throw error;
-                    await prepareCanvasImage(originalURL, controller.signal);
-                    candidate = originalURL;
-                }
+                if (!remoteResource && candidate !== src && src) await prepareCanvasImage(src, controller.signal);
+                else throw error;
             }
             if (isCurrent()) {
                 setDisplayed({ identity, src: candidate });

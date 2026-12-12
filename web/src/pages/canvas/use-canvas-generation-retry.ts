@@ -151,6 +151,32 @@ export function useCanvasGenerationRetry({
                     return;
                 }
             }
+            // A recovery action must never fall through to a fresh paid request,
+            // including layer-extraction and batch nodes with stale metadata.
+            if (node.metadata?.taskCanRecoverMedia) {
+                if (!sourceTask?.mediaStage || sourceTask.status === "cancelled") {
+                    message.error("无法确认原任务的保存状态，请稍后重新获取；没有提交新的生成任务");
+                    return;
+                }
+                const controller = startGenerationRequest(node.id, node.id, node.id);
+                try {
+                    const initialTask = sourceTask.status === "failed" ? await recoverGenerationTaskMedia(sourceTask.id) : sourceTask;
+                    if (controller.signal.aborted) return;
+                    bindGenerationTask(node.id, initialTask);
+                    const completed = await waitForGenerationTask(initialTask.id, {
+                        initialTask,
+                        signal: controller.signal,
+                        timeoutMs: 25 * 60_000,
+                        onTaskUpdate: (task) => bindGenerationTask(node.id, task),
+                    });
+                    await applyGenerationTaskResult(node.id, completed);
+                } catch (error) {
+                    if (!controller.signal.aborted) message.error(error instanceof Error ? error.message : "恢复作品保存失败");
+                } finally {
+                    finishGenerationRequest(node.id, controller);
+                }
+                return;
+            }
             if (
                 (node.metadata?.layerDecomposition || node.metadata?.layerExtraction) &&
                 sourceTask?.status === "succeeded" &&
@@ -404,7 +430,7 @@ export function useCanvasGenerationRetry({
                 }
             }
             const prompt = (context?.characterReferences.length ? context.prompt : savedImageMetadata?.prompt || context?.prompt || "").trim();
-            if (!prompt) {
+            if (!prompt && !generationConfig.videoDraftMode) {
                 message.warning(translate("canvasPage.retry.promptMissing"));
                 return;
             }
@@ -549,6 +575,7 @@ export function useCanvasGenerationRetry({
                                           generateAudio: generationConfig.videoGenerateAudio,
                                           watermark: generationConfig.videoWatermark,
                                           ...videoGenerationMetadata,
+                                          ...(generationConfig.videoDraftMode ? { videoDraftStage: "draft_generating" as const, videoDraftSourceTaskId: undefined, videoDraftResolution: undefined, videoDraftError: undefined } : {}),
                                           ...styleMetadata,
                                           ...skillMetadata,
                                           references: videoContext ? generationReferenceUrls(videoContext) : item.metadata?.references,

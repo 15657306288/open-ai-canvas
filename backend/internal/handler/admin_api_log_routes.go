@@ -3,7 +3,9 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
+	"strconv"
 
 	"strings"
 	"time"
@@ -14,6 +16,21 @@ import (
 )
 
 func registerAdminAPILogRoutes(r *gin.RouterGroup, svc *service.Service) {
+	r.GET("/admin/api-log-users/:id/avatar", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		payload, err := svc.AdminAPICallLogUserAvatar(user, c.Param("id"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Header("Cache-Control", "private, no-cache")
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Data(http.StatusOK, "image/png", payload)
+	})
 	r.GET("/admin/api-logs", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -38,7 +55,27 @@ func registerAdminAPILogRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		delivery, err := svc.PrepareAdminAPICallLogMediaDelivery(user, c.Param("id"), resourceAccessOptions(c), c.GetHeader("Range"))
+		mediaIndex := 0
+		if raw := strings.TrimSpace(c.Query("index")); raw != "" {
+			parsed, parseErr := strconv.Atoi(raw)
+			if parseErr != nil || parsed < 0 {
+				fail(c, http.StatusBadRequest, errors.New("媒体序号无效"))
+				return
+			}
+			mediaIndex = parsed
+		}
+		var delivery *service.ResourceDelivery
+		if raw := strings.TrimSpace(c.Query("ref")); raw != "" {
+			// ref=N：任务的第 N 件参考素材（详情 referenceItems 的顺序）。
+			refIndex, parseErr := strconv.Atoi(raw)
+			if parseErr != nil || refIndex < 0 {
+				fail(c, http.StatusBadRequest, errors.New("参考素材序号无效"))
+				return
+			}
+			delivery, err = svc.PrepareAdminAPICallLogReferenceIndexDelivery(user, c.Param("id"), refIndex, resourceAccessOptions(c), c.GetHeader("Range"))
+		} else {
+			delivery, err = svc.PrepareAdminAPICallLogMediaDelivery(user, c.Param("id"), mediaIndex, resourceAccessOptions(c), c.GetHeader("Range"))
+		}
 		if err != nil {
 			failService(c, err)
 			return

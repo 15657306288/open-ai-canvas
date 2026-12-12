@@ -43,6 +43,14 @@ func TestApplyCanvasOperationsReplaysSameMutationAndRejectsDifferentPayload(t *t
 	if second.Revision != first.Revision {
 		t.Fatalf("replay revision = %d, want %d", second.Revision, first.Revision)
 	}
+	history, err := svc.CanvasHistory("user", "canvas")
+	if err != nil || len(history.Snapshots) != 1 || history.Snapshots[0].Revision != 1 {
+		t.Fatalf("operation save did not preserve its preimage: %#v, %v", history, err)
+	}
+	preview, err := svc.CanvasHistorySnapshot("user", "canvas", history.Snapshots[0].ID)
+	if err != nil || !strings.Contains(preview.PayloadJSON, `"原始"`) {
+		t.Fatalf("saved historical content is unavailable: %#v, %v", preview, err)
+	}
 	receipt, err := svc.repo.CanvasMutationReceiptForUser("user", "canvas", "mutation-1")
 	if err != nil {
 		t.Fatal(err)
@@ -546,8 +554,36 @@ func TestApplyCanvasOperationsDoesNotRecreateDeletedCanvas(t *testing.T) {
 		t.Fatal("late update recreated deleted canvas")
 	}
 	createAgain := CanvasOperationsRequest{MutationID: "explicit-recreate", Operations: []CanvasOperation{{Type: "create_canvas", ID: "canvas", Patch: map[string]json.RawMessage{"title": json.RawMessage(`"明确新建"`)}}}}
+	autoReplay := createAgain
+	autoReplay.PreserveRemovedCanvas = true
+	if _, err := svc.ApplyUserCanvasOperations("user", "canvas", autoReplay); err == nil {
+		t.Fatal("automatic replay recreated a previously saved canvas")
+	} else {
+		var appError *kernel.AppError
+		if !errors.As(err, &appError) || appError.Reason != "canvas_missing_from_cloud" {
+			t.Fatalf("unexpected replay rejection: %v", err)
+		}
+	}
 	if _, err := svc.ApplyUserCanvasOperations("user", "canvas", createAgain); err != nil {
 		t.Fatalf("explicit canvas creation after deletion failed: %v", err)
+	}
+}
+
+func TestApplyCanvasOperationsRepairsPurgedBareReferenceFields(t *testing.T) {
+	svc := newCanvasOperationTestService(t)
+	before := `{"id":"canvas","title":"before","nodes":[{"id":"image","type":"image","metadata":{"sourceResourceId":"removed-source","layoutReferenceId":"removed-layout","prompt":"keep"}}],"connections":[]}`
+	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1, Title: "before", PayloadJSON: before}); err != nil {
+		t.Fatal(err)
+	}
+	request := CanvasOperationsRequest{MutationID: "edit-with-stale-references", Operations: []CanvasOperation{{
+		Type: "set_field", Field: "title", Value: json.RawMessage(`"after"`), BeforeValue: json.RawMessage(`"before"`),
+	}}}
+	if _, err := svc.ApplyUserCanvasOperations("user", "canvas", request); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := svc.UserCanvasProject("user", "canvas")
+	if err != nil || strings.Contains(string(stored), "removed-") || !strings.Contains(string(stored), `"prompt":"keep"`) {
+		t.Fatalf("stored=%s, err=%v", stored, err)
 	}
 }
 

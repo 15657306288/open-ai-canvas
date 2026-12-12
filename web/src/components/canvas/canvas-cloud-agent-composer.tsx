@@ -54,7 +54,7 @@ export function clampAgentPromptHeight(height: number) {
  * 两组来源，都不限剧典技能：
  *  1) 配方组——只读消费 GET /skills/presets（随二进制内置的手工策展配方）
  *  2) 常用组——用户已装（其中可含已收藏）及自建的技能，按常用度排序（含官方种子库与自定义）
- * 选择只作用于本会话；缺失的技能会持久安装到当前用户的技能库。
+ * 选择只作用于本会话；全能自动要求用户先自行安装缺失技能。
  * 挂上之后具体用哪张卡由 Agent 在任务里检索判断，胶囊只负责"把对的技能送到手边"。
  */
 export type AgentSceneBucket = {
@@ -79,6 +79,7 @@ export function AgentSceneCapsules({
     installedIds,
     theme,
     disabled = false,
+    manualInstall = false,
     onPick,
     onPickSkill,
 }: {
@@ -86,6 +87,7 @@ export function AgentSceneCapsules({
     installedIds: Set<string>;
     theme: (typeof canvasThemes)[keyof typeof canvasThemes];
     disabled?: boolean;
+    manualInstall?: boolean;
     onPick: (preset: SkillPreset) => void;
     onPickSkill: (skill: Skill) => void;
 }) {
@@ -194,7 +196,7 @@ export function AgentSceneCapsules({
                     })
                 )}
             </div>
-            <p className="agent-scene-capsules-note">仅本会话生效 · 缺失技能将加入技能库 · Agent 按任务调用</p>
+            <p className="agent-scene-capsules-note">{manualInstall ? "仅本会话生效 · 缺失技能请自行安装 · Agent 仅使用本轮已启用技能" : "仅本会话生效 · 缺失技能将加入技能库 · Agent 按任务调用"}</p>
         </div>
     );
 }

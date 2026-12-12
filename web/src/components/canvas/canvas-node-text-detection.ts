@@ -5,7 +5,8 @@ import { requestCreditCost } from "@/lib/model-pricing";
 import { modelOptionName, resolveModelChannel, type AiConfig } from "@/stores/use-config-store";
 import { currentLocale, translate } from "@/i18n";
 
-export const CANVAS_TEXT_DETECTION_UNSUPPORTED = translate("canvasB.textDetection.unsupported");
+// 切换界面语言不刷新页面，提示文案在使用时取当前语言。
+const textDetectionUnsupported = () => translate("canvasB.textDetection.unsupported");
 
 export function canvasTextDetectionModel(config: Pick<AiConfig, "textModel" | "model">) {
     return config.textModel || config.model;
@@ -13,7 +14,7 @@ export function canvasTextDetectionModel(config: Pick<AiConfig, "textModel" | "m
 
 /** 文字模型未声明图片输入能力（text.references.maxImages > 0，由管理员在模型能力中开启）时返回提示文案。 */
 export function canvasTextDetectionSupportError(config: AiConfig, model: string) {
-    return model && !modelSupportsImageInspection(config, model) ? CANVAS_TEXT_DETECTION_UNSUPPORTED : "";
+    return model && !modelSupportsImageInspection(config, model) ? textDetectionUnsupported() : "";
 }
 
 /** 平台按次计价时给出单次积分；Token 计费、个人渠道等无法在前端确定金额时返回空串。 */

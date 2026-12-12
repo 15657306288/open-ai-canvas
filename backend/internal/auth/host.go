@@ -7,11 +7,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
 
-const DefaultBrandName = "影策"
+const DefaultBrandName = "MeiyeAI"
 
 // Host 由组合根注入，避免 auth → service 回环。
 type Host interface {
@@ -20,7 +21,6 @@ type Host interface {
 	DecryptSecret(value string) (string, error)
 	SettingsEncryptionKey() ([]byte, error)
 	BrandName() string
-	EnsureSignupBonus(userID string) error
 	// BindReferral 记录注册来源推广码；推广码无效或写入失败不影响注册。
 	BindReferral(inviteeID string, code string)
 	RecordActivity(userID string, event string, count int)
@@ -39,7 +39,6 @@ func (nopHost) DecryptSecret(value string) (string, error) {
 }
 func (nopHost) SettingsEncryptionKey() ([]byte, error) { return nil, nil }
 func (nopHost) BrandName() string                      { return DefaultBrandName }
-func (nopHost) EnsureSignupBonus(string) error         { return nil }
 func (nopHost) BindReferral(string, string)            {}
 func (nopHost) RecordActivity(string, string, int)     {}
 func (nopHost) AllowRequest(context.Context, string, int, time.Duration) (bool, error) {
@@ -50,16 +49,22 @@ func (nopHost) RequestRetryAfter(context.Context, string, time.Duration) time.Du
 }
 
 type Service struct {
-	repo                *repository.Repository
-	host                Host
-	mailSender          func(EmailSettingValue, string, string, string) error
-	turnstileHTTPClient *http.Client
-	emailCodeMu         sync.Mutex
-	registrationMu      sync.Mutex
-	libtvMu             sync.Mutex
-	libtv               *libTVRuntime
-	sms                 SMSDelivery
-	wechatHTTPClient    *http.Client
+	repo                      *repository.Repository
+	host                      Host
+	mailSender                func(EmailSettingValue, string, string, string) error
+	emailCodeMu               sync.Mutex
+	registrationMu            sync.Mutex
+	sms                       SMSDelivery
+	phoneRedis                *redis.Client
+	phoneVerifier             PhoneVerifier
+	wechatHTTPClient          *http.Client
+	wechatTokenURL            string
+	wechatUserInfoURL         string
+	profileAvatarModerator    func(context.Context, []byte) (ProfileAvatarDecision, error)
+	profileModerationRecorder func(*model.ProfileModerationRecord) error
+	turnstileHTTPClient       *http.Client
+	libtvMu                   sync.Mutex
+	libtv                     *libTVRuntime
 }
 
 // SetTurnstileHTTPClient is intended for tests and controlled embedders. The
@@ -78,11 +83,30 @@ type SMSDelivery interface {
 
 func (s *Service) SetSMSDelivery(delivery SMSDelivery) { s.sms = delivery }
 
+func (s *Service) SetPhoneAuth(client *redis.Client, verifier PhoneVerifier) {
+	s.phoneRedis, s.phoneVerifier = client, verifier
+}
+
 func New(repo *repository.Repository, host Host, mailSender func(EmailSettingValue, string, string, string) error) *Service {
 	if host == nil {
 		host = nopHost{}
 	}
-	return &Service{repo: repo, host: host, mailSender: mailSender}
+	return &Service{repo: repo, host: host, mailSender: mailSender,
+		wechatHTTPClient: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		wechatTokenURL:   weChatTokenEndpoint, wechatUserInfoURL: weChatUserInfoEndpoint,
+		profileAvatarModerator: ModerateProfileAvatar}
+}
+
+func (s *Service) SetProfileAvatarModerator(moderator func(context.Context, []byte) (ProfileAvatarDecision, error)) {
+	if s != nil && moderator != nil {
+		s.profileAvatarModerator = moderator
+	}
+}
+
+func (s *Service) SetProfileModerationRecorder(recorder func(*model.ProfileModerationRecord) error) {
+	if s != nil && recorder != nil {
+		s.profileModerationRecorder = recorder
+	}
 }
 
 func (s *Service) SetMailSender(fn func(EmailSettingValue, string, string, string) error) {

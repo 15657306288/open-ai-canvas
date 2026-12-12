@@ -18,13 +18,14 @@ import (
 var logicalModelCodePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,79}$`)
 
 type LogicalModelRequest struct {
-	ImagePricing                *model.ImagePricing `json:"imagePricing,omitempty"`
 	Code                        string              `json:"code"`
 	Name                        string              `json:"name"`
 	Icon                        string              `json:"icon"`
 	Description                 string              `json:"description"`
 	Capability                  string              `json:"capability"`
 	Enabled                     bool                `json:"enabled"`
+	PublicationScope            *string             `json:"publicationScope,omitempty"`
+	PublicationAllowUserIDs     []string            `json:"publicationAllowUserIds,omitempty"`
 	SortOrder                   int                 `json:"sortOrder"`
 	PricePolicy                 string              `json:"pricePolicy"`
 	BillingMode                 string              `json:"billingMode"`
@@ -33,6 +34,7 @@ type LogicalModelRequest struct {
 	OutputPriceMicrocredits     int64               `json:"outputPriceMicrocredits"`
 	CachedPriceMicrocredits     int64               `json:"cachedPriceMicrocredits"`
 	CacheWritePriceMicrocredits int64               `json:"cacheWritePriceMicrocredits"`
+	ImagePricing                *model.ImagePricing `json:"imagePricing,omitempty"`
 	// LegacyModelIDs 只用于将用户本地保存的旧目录选择迁移到当前模型家族，
 	// 不能用它重写任务、账单或路由尝试中的不可变快照。
 	LegacyModelIDs []string              `json:"legacyModelIds"`
@@ -86,11 +88,17 @@ type PublicLogicalModelPriceTier struct {
 	Resolution                       string              `json:"resolution"`
 	VideoSeconds                     int                 `json:"videoSeconds"`
 	BillingMode                      string              `json:"billingMode"`
+	PriceCurrency                    string              `json:"priceCurrency"`
 	UnitPriceMicrocredits            int64               `json:"unitPriceMicrocredits"`
+	UnitPriceCredits                 string              `json:"priceCredits,omitempty"`
 	InputTokenPriceMicrocredits      int64               `json:"inputTokenPriceMicrocredits"`
+	InputTokenPriceCredits           string              `json:"inputPriceCredits,omitempty"`
 	OutputTokenPriceMicrocredits     int64               `json:"outputTokenPriceMicrocredits"`
+	OutputTokenPriceCredits          string              `json:"outputPriceCredits,omitempty"`
 	CachedTokenPriceMicrocredits     int64               `json:"cachedTokenPriceMicrocredits"`
+	CachedTokenPriceCredits          string              `json:"cachedPriceCredits,omitempty"`
 	CacheWriteTokenPriceMicrocredits int64               `json:"cacheWriteTokenPriceMicrocredits"`
+	CacheWriteTokenPriceCredits      string              `json:"cacheWritePriceCredits,omitempty"`
 }
 
 type AdminLogicalRoute struct {
@@ -109,12 +117,18 @@ type AdminLogicalRoute struct {
 
 type AdminLogicalModel struct {
 	PublicLogicalModel
-	Enabled            bool                `json:"enabled"`
-	ActiveRevisionID   string              `json:"activeRevisionId"`
-	RevisionVersion    int                 `json:"revisionVersion"`
-	ConfigurationError string              `json:"configurationError,omitempty"`
-	AvailabilityError  string              `json:"availabilityError,omitempty"`
-	Routes             []AdminLogicalRoute `json:"routes"`
+	Enabled                 bool                `json:"enabled"`
+	PublicationScope        string              `json:"publicationScope"`
+	PublicationAllowUserIDs []string            `json:"publicationAllowUserIds"`
+	Archived                bool                `json:"archived"`
+	RouteGroupArchived      bool                `json:"routeGroupArchived"`
+	ArchiveKind             string              `json:"archiveKind,omitempty"`
+	VisibilityReason        string              `json:"visibilityReason"`
+	ActiveRevisionID        string              `json:"activeRevisionId"`
+	RevisionVersion         int                 `json:"revisionVersion"`
+	ConfigurationError      string              `json:"configurationError,omitempty"`
+	AvailabilityError       string              `json:"availabilityError,omitempty"`
+	Routes                  []AdminLogicalRoute `json:"routes"`
 }
 
 type RouteSimulationCandidate struct {
@@ -137,10 +151,24 @@ type RouteSimulationResult struct {
 }
 
 func (s *Service) AdminLogicalModels(actor *model.User) ([]AdminLogicalModel, error) {
+	return s.adminLogicalModels(actor, false)
+}
+
+func (s *Service) AdminArchivedLogicalModels(actor *model.User) ([]AdminLogicalModel, error) {
+	return s.adminLogicalModels(actor, true)
+}
+
+func (s *Service) adminLogicalModels(actor *model.User, archived bool) ([]AdminLogicalModel, error) {
 	if err := s.RequireAdmin(actor); err != nil {
 		return nil, err
 	}
-	items, err := s.repo.LogicalModels(true)
+	var items []model.LogicalModel
+	var err error
+	if archived {
+		items, err = s.repo.ArchivedLogicalModels()
+	} else {
+		items, err = s.repo.LogicalModels(true)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +227,7 @@ func (s *Service) buildAdminLogicalModel(item model.LogicalModel, graph *reposit
 	for _, channelModel := range graph.ChannelModels {
 		channelModelByID[channelModel.ID] = channelModel
 	}
-	admin := AdminLogicalModel{PublicLogicalModel: publicLogicalModel(cachedLogicalModel{Model: item, ProductSpec: productSpec, Defaults: map[string]any{}}, false), Enabled: item.Enabled, ActiveRevisionID: graph.Revision.ID, RevisionVersion: graph.Revision.Version, Routes: []AdminLogicalRoute{}}
+	admin := AdminLogicalModel{PublicLogicalModel: publicLogicalModel(cachedLogicalModel{Model: item, ProductSpec: productSpec, Defaults: map[string]any{}}, false), Enabled: item.Enabled, PublicationScope: publicationScope(item.PublicationScope), PublicationAllowUserIDs: decodePublicationAllowUserIDs(item.PublicationAllowUserIDsJSON), Archived: item.ArchivedAt != nil, ArchiveKind: item.ArchiveKind, ActiveRevisionID: graph.Revision.ID, RevisionVersion: graph.Revision.Version, Routes: []AdminLogicalRoute{}}
 	projectionRoutes := make([]cachedLogicalRoute, 0, len(graph.Routes))
 	for _, route := range graph.Routes {
 		channelModel, channelOK := channelModelByID[route.ChannelModelID]
@@ -237,6 +265,13 @@ func (s *Service) buildAdminLogicalModel(item model.LogicalModel, graph *reposit
 	admin.ConfigurationError = logicalModelConfigurationError(productSpec, structuralRouteSpecs)
 	admin.AvailabilityError = logicalModelAvailabilityError(item.PricePolicy, productSpec, structuralRouteSpecs, settlementRouteSpecs)
 	admin.Available = len(settlementRouteSpecs) > 0 && admin.ConfigurationError == "" && admin.AvailabilityError == ""
+	admin.VisibilityReason = logicalModelVisibilityReason(admin)
+	if policy, policyErr := s.repo.SmartRoutePolicy(item.ID); policyErr != nil {
+		return nil, policyErr
+	} else if policy != nil && policy.ArchivedAt != nil {
+		admin.RouteGroupArchived = true
+		admin.VisibilityReason = "关联路由组已归档或删除，新任务不可选择；恢复路由组后再检查发布范围"
+	}
 	return &admin, nil
 }
 
@@ -321,6 +356,21 @@ func (s *Service) SaveAdminLogicalModel(actor *model.User, id string, req Logica
 	if err != nil {
 		return nil, err
 	}
+	if !creating && item.Enabled {
+		policy, policyErr := s.repo.SmartRoutePolicy(item.ID)
+		if policyErr != nil {
+			return nil, policyErr
+		}
+		if policy != nil && policy.Enabled {
+			current, decodeErr := smartRoutePolicyRequestFromStored(policy)
+			if decodeErr != nil {
+				return nil, decodeErr
+			}
+			if validateErr := s.validateSmartRouteCandidates(item, routes, current); validateErr != nil {
+				return nil, validateErr
+			}
+		}
+	}
 	if err := s.repo.SaveLogicalModelBundle(item, revision, routes, creating); err != nil {
 		return nil, err
 	}
@@ -349,6 +399,14 @@ func (s *Service) SaveAdminLogicalModel(actor *model.User, id string, req Logica
 }
 
 func (s *Service) DeleteAdminLogicalModel(actor *model.User, id string) error {
+	return s.archiveAdminLogicalModel(actor, id, "deleted")
+}
+
+func (s *Service) ArchiveAdminLogicalModel(actor *model.User, id string) error {
+	return s.archiveAdminLogicalModel(actor, id, "archived")
+}
+
+func (s *Service) archiveAdminLogicalModel(actor *model.User, id, kind string) error {
 	if err := s.RequireAdmin(actor); err != nil {
 		return err
 	}
@@ -362,19 +420,37 @@ func (s *Service) DeleteAdminLogicalModel(actor *model.User, id string) error {
 	if item.ArchivedAt != nil {
 		return BadAuthRequest("前台模型不存在或已删除")
 	}
-	if item.SourceChannelModelID != "" {
-		return BadAuthRequest("该前台模型由系统渠道自动同步，请在系统渠道模型中停用")
-	}
-	audit, err := newAdminAuditEvent(actor, "logical_model.archive", "logical_model", item.ID, "归档前台模型", map[string]any{"code": item.Code, "name": item.Name})
+	audit, err := newAdminAuditEvent(actor, "logical_model."+kind, "logical_model", item.ID, "软删除或归档前台模型", map[string]any{"code": item.Code, "name": item.Name, "kind": kind})
 	if err != nil {
 		return err
 	}
-	if err := s.repo.ArchiveLogicalModel(item.ID, audit, time.Now()); err != nil {
+	if err := s.repo.ArchiveLogicalModelWithKind(item.ID, audit, time.Now(), kind); err != nil {
 		if errors.Is(err, repository.ErrLogicalModelInUse) {
-			return BadAuthRequest("前台模型仍被排队中或进行中任务使用，请等待任务结束后再归档")
+			return BadAuthRequest("前台模型仍有排队、运行或对账中的任务，请完成后再归档或删除")
 		}
 		if logicalModelNotFound(err) {
 			return BadAuthRequest("前台模型不存在或已删除")
+		}
+		return err
+	}
+	s.invalidateRouteCatalog()
+	return nil
+}
+
+func (s *Service) RestoreAdminLogicalModel(actor *model.User, id string) error {
+	if err := s.RequireAdmin(actor); err != nil {
+		return err
+	}
+	audit, err := newAdminAuditEvent(actor, "logical_model.restore", "logical_model", id, "恢复前台模型为停用状态", nil)
+	if err != nil {
+		return err
+	}
+	if err := s.repo.RestoreLogicalModel(strings.TrimSpace(id), audit, time.Now()); err != nil {
+		if errors.Is(err, repository.ErrLogicalModelCodeInUse) {
+			return BadAuthRequest("模型代码已被其他活动模型使用，请先处理代码冲突")
+		}
+		if logicalModelNotFound(err) {
+			return BadAuthRequest("未找到可恢复的前台模型")
 		}
 		return err
 	}
@@ -493,6 +569,27 @@ func (s *Service) logicalModelBundle(actor *model.User, id string, req LogicalMo
 		item.SourceChannelModelID = sourceChannelModelID
 	}
 	item.Enabled, item.SortOrder, item.PricePolicy, item.BillingMode = req.Enabled, req.SortOrder, pricePolicy, billingMode
+	if req.PublicationScope != nil || creating {
+		scope := "draft"
+		if req.PublicationScope != nil {
+			scope = strings.TrimSpace(*req.PublicationScope)
+		}
+		if scope != "draft" && scope != "all" && scope != "gray" && scope != "off" {
+			return nil, nil, nil, false, BadAuthRequest("发布范围只能选择草稿、全站、指定用户灰度或关闭")
+		}
+		ids, idsErr := normalizePublicationAllowUserIDs(req.PublicationAllowUserIDs)
+		if idsErr != nil {
+			return nil, nil, nil, false, idsErr
+		}
+		if scope == "gray" && len(ids) == 0 {
+			return nil, nil, nil, false, BadAuthRequest("指定用户灰度需要至少填写一个用户 ID")
+		}
+		encoded, marshalErr := json.Marshal(ids)
+		if marshalErr != nil {
+			return nil, nil, nil, false, marshalErr
+		}
+		item.PublicationScope, item.PublicationAllowUserIDsJSON = scope, string(encoded)
+	}
 	item.UnitPriceMicrocredits, item.InputPriceMicrocredits, item.OutputPriceMicrocredits, item.CachedPriceMicrocredits = req.UnitPriceMicrocredits, req.InputPriceMicrocredits, req.OutputPriceMicrocredits, req.CachedPriceMicrocredits
 	item.CacheWritePriceMicrocredits = req.CacheWritePriceMicrocredits
 	item.ImagePricing = req.ImagePricing
@@ -737,28 +834,36 @@ func channelModelDefaultOptions(channelModel model.ChannelModel, spec Capability
 	if spec.Capability == "image" && spec.ImageParameters != nil {
 		return normalizeLogicalDefaults(spec, imageParameterDefaults(spec.ImageParameters))
 	}
-	switch spec.Capability {
-	case "image":
-		image := config.Image
-		defaults["size"] = image.Size.Default
-		if image.Quality.Supported {
-			defaults["quality"] = image.Quality.Default
-		}
-		if image.TransparentBackground.Supported {
-			defaults["transparentBackground"] = image.TransparentBackground.Default
-		}
-	case "video":
-		video := config.Video
-		defaults["videoSeconds"] = video.Duration.Default
-		defaults["vquality"] = normalizeChannelModelTierResolution(video.DefaultResolution)
-		if len(video.Ratios) > 0 {
-			defaults["size"] = video.DefaultRatio
-		}
-		if video.GenerateAudio.Supported {
-			defaults["videoGenerateAudio"] = video.GenerateAudio.Default
-		}
-		if video.Watermark.Supported {
-			defaults["videoWatermark"] = video.Watermark.Default
+	if config != nil {
+		switch normalizeCapability(channelModel.Capability) {
+		case "image":
+			if config.Image != nil {
+				if config.Image.Size.Parameter != "none" && (len(config.Image.Size.Values) > 0 || config.Image.Size.AllowCustom) {
+					defaults["size"] = config.Image.Size.Default
+				}
+				if config.Image.Quality.Supported {
+					defaults["quality"] = config.Image.Quality.Default
+				}
+				if config.Image.TransparentBackground.Supported {
+					defaults["transparentBackground"] = config.Image.TransparentBackground.Default
+				}
+			}
+		case "video":
+			if config.Video != nil {
+				defaults["videoSeconds"] = config.Video.Duration.Default
+				if len(config.Video.Resolutions) > 0 {
+					defaults["vquality"] = normalizeChannelModelTierResolution(config.Video.DefaultResolution)
+				}
+				if len(config.Video.Ratios) > 0 {
+					defaults["size"] = config.Video.DefaultRatio
+				}
+				if config.Video.GenerateAudio.Supported {
+					defaults["videoGenerateAudio"] = config.Video.GenerateAudio.Default
+				}
+				if config.Video.Watermark.Supported {
+					defaults["videoWatermark"] = config.Video.Watermark.Default
+				}
+			}
 		}
 	}
 	// 当渠道默认规格没有价格档时，优先选择第一个可结算档，确保初始选择可直接生成。

@@ -91,6 +91,13 @@ func serveResourceDelivery(c *gin.Context, delivery *service.ResourceDelivery, c
 	if cacheControl != "" {
 		c.Header("Cache-Control", cacheControl)
 	}
+	if access.Delivery == assets.DeliveryProxy {
+		c.Header("Cache-Control", "private, no-store")
+	}
+	if access.Delivery == assets.DeliveryLocal && (access.ActualVariant == assets.VariantThumbnail || access.ActualVariant == assets.VariantThumbnailSmall) {
+		// 服务器本地缩略图内容随资源固定，允许浏览器缓存一天，减少重复请求。
+		c.Header("Cache-Control", "private, max-age=86400")
+	}
 	if disposition != "" {
 		c.Header("Content-Disposition", disposition)
 	}
@@ -125,17 +132,4 @@ func serveResourceDelivery(c *gin.Context, delivery *service.ResourceDelivery, c
 		return
 	}
 	c.DataFromReader(stream.StatusCode, stream.ContentLength, mimeType, stream.Body, nil)
-}
-
-func workspaceResourceCacheControl(teamID string, delivery *service.ResourceDelivery, options service.ResourceAccessOptions) string {
-	if teamID != "" {
-		return "private, no-store"
-	}
-	if delivery == nil || delivery.Access == nil || options.Purpose == assets.PurposeDownload {
-		return "private, no-cache"
-	}
-	if options.Variant == assets.VariantThumbnail && delivery.Access.ActualVariant != assets.VariantThumbnail {
-		return "private, no-cache"
-	}
-	return "private, max-age=3600"
 }

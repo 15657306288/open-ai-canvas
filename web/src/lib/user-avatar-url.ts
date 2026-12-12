@@ -3,6 +3,8 @@
 export function resolveUserAvatarURL(candidate: string | undefined, apiBaseURL: string): string {
     if (!candidate) return "";
     if (/^https?:\/\//i.test(candidate)) return candidate;
-    if (!/^\/api\/auth\/profile\/avatar\/[a-zA-Z0-9_-]+\?v=[a-zA-Z0-9_-]+$/.test(candidate)) return "";
+    const profilePath = /^\/api\/auth\/profile\/avatar\/[a-zA-Z0-9_-]+\?v=[a-zA-Z0-9_-]+$/;
+    const adminLogPath = /^\/api\/admin\/api-log-users\/[a-zA-Z0-9_-]+\/avatar\?v=[a-zA-Z0-9_-]+$/;
+    if (!profilePath.test(candidate) && !adminLogPath.test(candidate)) return "";
     return `${apiBaseURL.replace(/\/+$/, "")}${candidate.slice("/api".length)}`;
 }

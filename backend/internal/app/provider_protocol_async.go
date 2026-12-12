@@ -7,12 +7,15 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -55,22 +58,33 @@ func uploadProtocolMedia(ctx context.Context, input canvasGenerationInput, adapt
 			key := item.Kind + "\x00" + value
 			id, done := uploaded[key]
 			if !done {
-				spec, err := uploader.BuildUpload(ctx, protocol.RequestContext{BaseURL: input.Config.BaseURL, Request: *request}, *item)
-				if err != nil {
-					return err
+				if transferer, ok := uploader.(protocol.MediaTransferUploadAdapter); ok && transferer.TransferUploadDeclared() {
+					var err error
+					if id, err = transferProtocolMedia(ctx, input, transferer, request, *item); err != nil {
+						return err
+					}
+					uploaded[key] = id
+				} else {
+					spec, err := uploader.BuildUpload(ctx, protocol.RequestContext{BaseURL: input.Config.BaseURL, Request: *request}, *item)
+					if err != nil {
+						return err
+					}
+					uploadConfig := input.Config
+					if input.Config.InterfaceType == string(model.ChannelInterfaceEvoLinkSeedAudio) {
+						uploadConfig.BaseURL = strings.TrimSpace(os.Getenv("CANVAS_EVOLINK_UPLOAD_BASE_URL"))
+						if uploadConfig.BaseURL == "" {
+							return errors.New("使用该音频协议上传参考素材前，请配置 CANVAS_EVOLINK_UPLOAD_BASE_URL")
+						}
+					}
+					body, err := executeProtocolRequest(withProviderRequestKind(ctx, "upload"), uploadConfig, spec)
+					if err != nil {
+						return fmt.Errorf("上传参考素材失败：%w", err)
+					}
+					if id, err = uploader.ParseUpload(ctx, body); err != nil {
+						return err
+					}
+					uploaded[key] = id
 				}
-				uploadConfig := input.Config
-				if input.Config.InterfaceType == string(model.ChannelInterfaceEvoLinkSeedAudio) {
-					uploadConfig.BaseURL = "https://files-api.evolink.ai"
-				}
-				body, err := executeProtocolRequest(withProviderRequestKind(ctx, "upload"), uploadConfig, spec)
-				if err != nil {
-					return fmt.Errorf("上传参考素材失败：%w", err)
-				}
-				if id, err = uploader.ParseUpload(ctx, body); err != nil {
-					return err
-				}
-				uploaded[key] = id
 			}
 			metadata := make(map[string]any, len(item.Metadata)+1)
 			for name, field := range item.Metadata {
@@ -87,6 +101,121 @@ func uploadProtocolMedia(ctx context.Context, input canvasGenerationInput, adapt
 		}
 	}
 	return nil
+}
+
+// transferProtocolMedia 执行“申请上传地址 → 直传字节 → 确认”三步上传，返回上游素材 ID。
+// 申请与确认请求走渠道鉴权；直传地址来自上游响应，只允许 HTTPS，不附带渠道凭证与自定义请求头，
+// 仍经过宿主统一的出站校验、并发与审计。
+func transferProtocolMedia(ctx context.Context, input canvasGenerationInput, uploader protocol.MediaTransferUploadAdapter, request *protocol.GenerationRequest, item protocol.MediaReference) (string, error) {
+	data, detected, err := protocolMediaBytes(ctx, input.Config, item)
+	if err != nil {
+		return "", fmt.Errorf("读取参考素材失败：%w", err)
+	}
+	media := item
+	media.MIMEType = protocolUploadMIMEType(item.Kind, item.MIMEType, detected)
+	requestContext := protocol.RequestContext{BaseURL: input.Config.BaseURL, Request: *request}
+	spec, err := uploader.BuildUpload(ctx, requestContext, media)
+	if err != nil {
+		return "", err
+	}
+	body, err := executeProtocolRequest(withProviderRequestKind(ctx, "upload"), input.Config, spec)
+	if err != nil {
+		return "", fmt.Errorf("申请参考素材上传地址失败：%w", err)
+	}
+	transfer, err := uploader.ParseUploadTransfer(ctx, requestContext, media, body)
+	if err != nil {
+		return "", err
+	}
+	if err := putProtocolUploadTransfer(withProviderRequestKind(ctx, "upload"), transfer, data, media.MIMEType); err != nil {
+		return "", fmt.Errorf("上传参考素材失败：%w", err)
+	}
+	confirm, declared, err := uploader.BuildUploadConfirm(ctx, requestContext, media, transfer.ID)
+	if err != nil {
+		return "", err
+	}
+	if declared {
+		body, err := executeProtocolRequest(withProviderRequestKind(ctx, "upload"), input.Config, confirm)
+		if err != nil {
+			return "", fmt.Errorf("确认参考素材上传失败：%w", err)
+		}
+		if err := uploader.ParseUploadConfirm(ctx, requestContext, media, transfer.ID, body); err != nil {
+			return "", err
+		}
+	}
+	return transfer.ID, nil
+}
+
+// protocolUploadMIMEType 优先取与媒体类型一致的 MIME：先看画布记录的类型，再看下载/内容探测结果。
+func protocolUploadMIMEType(kind, declared, detected string) string {
+	clean := func(value string) string {
+		value = strings.ToLower(strings.TrimSpace(strings.Split(value, ";")[0]))
+		if !strings.Contains(value, "/") || value == "application/octet-stream" {
+			return ""
+		}
+		return value
+	}
+	declared, detected = clean(declared), clean(detected)
+	prefix := strings.ToLower(strings.TrimSpace(kind)) + "/"
+	for _, value := range []string{declared, detected} {
+		if value != "" && strings.HasPrefix(value, prefix) {
+			return value
+		}
+	}
+	return firstNonEmpty(declared, detected)
+}
+
+// putProtocolUploadTransfer 把素材字节直传到上游给出的预签名地址（不带渠道凭证）。
+func putProtocolUploadTransfer(ctx context.Context, transfer protocol.MediaUploadTransfer, data []byte, mimeType string) error {
+	target, err := url.Parse(strings.TrimSpace(transfer.URL))
+	if err != nil || !strings.EqualFold(target.Scheme, "https") || target.Host == "" {
+		return errors.New("上游返回的上传地址不是有效的 HTTPS 地址")
+	}
+	method := strings.ToUpper(strings.TrimSpace(transfer.Method))
+	if method == "" {
+		method = http.MethodPut
+	}
+	if method != http.MethodPut && method != http.MethodPost {
+		return fmt.Errorf("不支持的直传方法 %s", method)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target.String(), bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	if mimeType != "" {
+		req.Header.Set("Content-Type", mimeType)
+	}
+	for name, value := range transfer.Headers {
+		req.Header.Set(name, value)
+	}
+	return executeProtocolUploadTransfer(req, doBinary)
+}
+
+// Only PUT replays the same object at the same signed URL; POST may create
+// another object and is never retried. Each attempt gets a fresh body reader.
+func executeProtocolUploadTransfer(req *http.Request, send func(*http.Request) ([]byte, string, error)) error {
+	for attempt := 0; ; attempt++ {
+		_, _, err := send(req)
+		if err == nil || req.Method != http.MethodPut || attempt >= 2 || req.Context().Err() != nil {
+			return err
+		}
+		var timeout net.Error
+		if !retryableIdempotentCreate(err) && !errors.Is(err, context.DeadlineExceeded) && !(errors.As(err, &timeout) && timeout.Timeout()) {
+			return err
+		}
+		if err := sleepContext(req.Context(), max(time.Duration(attempt+1)*time.Second, providerRetryAfter(err))); err != nil {
+			return err
+		}
+		if req.GetBody == nil {
+			return err
+		}
+		body, bodyErr := req.GetBody()
+		if bodyErr != nil {
+			return bodyErr
+		}
+		next := req.Clone(req.Context())
+		next.Body = body
+		req = next
+	}
 }
 
 type protocolHTTPReceipt struct {

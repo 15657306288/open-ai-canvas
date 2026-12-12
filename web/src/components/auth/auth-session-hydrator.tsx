@@ -7,8 +7,8 @@ import { WorkspaceErrorState } from "@/components/layout/workspace-state";
 import { appQueryClient } from "@/lib/query-client";
 import { PageResourceError } from "@/lib/module-preload";
 import { PageResourceErrorState } from "@/components/layout/page-resource-error-state";
-import { assertCurrentUserSession, captureUserSession, isUserSessionInvalidated, subscribeUserSessionInvalidation } from "@/lib/user-scope";
-import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
+import { assertCurrentUserSession, captureUserSession, hasRememberedUserScope, isUserSessionInvalidated, subscribeUserSessionInvalidation } from "@/lib/user-scope";
+import { preloadWorkspaceRoute, preloadWorkspaceStartup } from "@/lib/workspace-route-modules";
 import { useUserStore } from "@/stores/use-user-store";
 import { recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
 
@@ -79,6 +79,8 @@ export function AuthSessionHydrator({ children }: { children: ReactNode }) {
                 }
             }
         };
+        // 与会话恢复并行下载外壳和当前页面代码，不再等恢复完成后才开始串行下载。
+        if (retry === 0) preloadWorkspaceStartup(window.location.pathname, hasRememberedUserScope());
         const unsubscribe = subscribeUserSessionInvalidation(() => void restore(true));
         void restore(isUserSessionInvalidated());
         return () => {

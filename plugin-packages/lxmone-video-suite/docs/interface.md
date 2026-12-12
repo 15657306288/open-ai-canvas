@@ -4,13 +4,13 @@
 
 - 插件 ID：`lxmone-video-suite`。
 - 能力：`video`。
-- 默认 Base URL：`https://lxmone.xyz/v1`。
+- 默认 Base URL：`https://lxmone-xyz.relay.example.invalid/v1`。
 - 鉴权驱动：`bearer`。
 - 创建接口：`POST /v1/videos` 或 `POST /v1/videos/generations`（按模型所属 provider 决定）。
 - 查询接口：`GET /v1/videos/{{taskId}}` 或 `GET /v1/videos/generations/{{taskId}}`。
 - 参考媒体要求公开可访问的 HTTPS URL（`requiresPublicMediaUrls`）。
 
-以上形状来自中转站公开文档 `https://lxmone.xyz/docs/`：同一批模型的 `model`、`prompt`、时长、
+以上形状来自中转站公开文档 `https://lxmone-xyz.relay.example.invalid/docs/`：同一批模型的 `model`、`prompt`、时长、
 分辨率与画幅字段名在不同渠道并不一致，因此按上游请求体拆成 8 个 provider，而不是一个通用协议。
 
 ## 配置字段
@@ -109,7 +109,7 @@ HTTP 失败、业务错误码或状态进入 `failed` 时，任务以失败结�
   "name": "万有引力视频套件",
   "version": "1.0.2",
   "author": "Yingce / 万有引力",
-  "description": "万有引力（lxmone.xyz）视频协议套件：Wan 3.0（现有渠道与 S 渠道）、Seedance 2 / 2.5、SD 2.0 / 2.5 / Mini、Grok Imagine、MiniMax H3（Max 与 A-E 独立工作流）。",
+  "description": "万有引力（lxmone-xyz.relay.example.invalid）视频协议套件：Wan 3.0（现有渠道与 S 渠道）、Seedance 2 / 2.5、SD 2.0 / 2.5 / Mini、Grok Imagine、MiniMax H3（Max 与 A-E 独立工作流）。",
   "permissions": [
     "generation.run",
     "media.read"
@@ -144,7 +144,7 @@ HTTP 失败、业务错误码或状态进入 `failed` 时，任务以失败结�
           "creation",
           "agent"
         ],
-        "baseUrl": "https://lxmone.xyz/v1",
+        "baseUrl": "https://lxmone-xyz.relay.example.invalid/v1",
         "requiresPublicMediaUrls": true,
         "auth": {
           "type": "bearer",
@@ -429,7 +429,7 @@ HTTP 失败、业务错误码或状态进入 `failed` 时，任务以失败结�
           "creation",
           "agent"
         ],
-        "baseUrl": "https://lxmone.xyz/v1",
+        "baseUrl": "https://lxmone-xyz.relay.example.invalid/v1",
         "requiresPublicMediaUrls": true,
         "auth": {
           "type": "bearer",
@@ -727,7 +727,7 @@ HTTP 失败、业务错误码或状态进入 `failed` 时，任务以失败结�
           "creation",
           "agent"
         ],
-        "baseUrl": "https://lxmone.xyz/v1",
+        "baseUrl": "https://lxmone-xyz.relay.example.invalid/v1",
         "requiresPublicMediaUrls": true,
         "auth": {
           "type": "bearer",
@@ -1001,7 +1001,7 @@ HTTP 失败、业务错误码或状态进入 `failed` 时，任务以失败结�
           "creation",
           "agent"
         ],
-        "baseUrl": "https://lxmone.xyz/v1",
+        "baseUrl": "https://lxmone-xyz.relay.example.invalid/v1",
         "requiresPublicMediaUrls": true,
         "auth": {
           "type": "bearer",
@@ -1275,7 +1275,7 @@ HTTP 失败、业务错误码或状态进入 `failed` 时，任务以失败结�
           "creation",
           "agent"
         ],
-        "baseUrl": "https://lxmone.xyz/v1",
+        "baseUrl": "https://lxmone-xyz.relay.example.invalid/v1",
         "requiresPublicMediaUrls": true,
         "auth": {
           "type": "bearer",
@@ -1545,7 +1545,7 @@ HTTP 失败、业务错误码或状态进入 `failed` 时，任务以失败结�
           "creation",
           "agent"
         ],
-        "baseUrl": "https://lxmone.xyz/v1",
+        "baseUrl": "https://lxmone-xyz.relay.example.invalid/v1",
         "requiresPublicMediaUrls": true,
         "auth": {
           "type": "bearer",
@@ -1836,7 +1836,7 @@ HTTP 失败、业务错误码或状态进入 `failed` 时，任务以失败结�
           "creation",
           "agent"
         ],
-        "baseUrl": "https://lxmone.xyz/v1",
+        "baseUrl": "https://lxmone-xyz.relay.example.invalid/v1",
         "requiresPublicMediaUrls": true,
         "auth": {
           "type": "bearer",
@@ -2138,7 +2138,7 @@ HTTP 失败、业务错误码或状态进入 `failed` 时，任务以失败结�
           "creation",
           "agent"
         ],
-        "baseUrl": "https://lxmone.xyz/v1",
+        "baseUrl": "https://lxmone-xyz.relay.example.invalid/v1",
         "requiresPublicMediaUrls": true,
         "auth": {
           "type": "bearer",

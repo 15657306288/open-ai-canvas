@@ -116,10 +116,13 @@ export const deDE: DeepStringRecord<typeof zhCN> = {
         manageLayers: "Ebenen verwalten",
     },
     imagePreview: {
+        interactionHint: "Mausrad zum Zoomen · Vergrößertes Bild mit linker Maustaste ziehen · Doppelklick zum Zurücksetzen",
         loadingLabel: "Bild wird geladen",
         loadingHd: "Bild in voller Auflösung wird geladen",
         unavailable: "Das Bild kann derzeit nicht angezeigt werden",
         retryHint: "Vorschau schließen und erneut versuchen",
+        previous: "Vorheriges Bild",
+        next: "Nächstes Bild",
     },
     imageSettings: {
         count: "{{count}} Bilder",

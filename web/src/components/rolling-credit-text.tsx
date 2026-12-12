@@ -35,24 +35,18 @@ export function RollingCreditText({ text }: { text: string | null }) {
         if (/[0-9]/.test(characters[index])) digitPositions.set(index, digitPosition++);
     }
 
-    return (
-        <span className="rolling-credit-text">
-            <span className="sr-only">{text}</span>
-            <span aria-hidden="true">
-                {characters.map((character, index) => {
-                    const position = digitPositions.get(index);
-                    const oldDigit = position === undefined ? undefined : oldDigits[position];
-                    if (!active || oldDigit === undefined || oldDigit === character) return <span key={index}>{character}</span>;
-                    return (
-                        <span key={`${active.revision}-${index}`} className="rolling-credit-digit">
-                            <span className="rolling-credit-digit-old">{oldDigit}</span>
-                            <span className="rolling-credit-digit-new">{character}</span>
-                        </span>
-                    );
-                })}
-            </span>
-        </span>
-    );
+    return <span className="rolling-credit-text">
+        <span className="sr-only">{text}</span>
+        <span aria-hidden="true">{characters.map((character, index) => {
+            const position = digitPositions.get(index);
+            const oldDigit = position === undefined ? undefined : oldDigits[position];
+            if (!active || oldDigit === undefined || oldDigit === character) return <span key={index}>{character}</span>;
+            return <span key={`${active.revision}-${index}`} className="rolling-credit-digit">
+                <span className="rolling-credit-digit-old">{oldDigit}</span>
+                <span className="rolling-credit-digit-new">{character}</span>
+            </span>;
+        })}</span>
+    </span>;
 }
 
 export function RollingCreditAmount({ value, maximumFractionDigits = 6 }: { value: number | null; maximumFractionDigits?: number }) {

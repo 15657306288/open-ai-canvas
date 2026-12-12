@@ -46,6 +46,7 @@ type AdminListQuery struct {
 	Status  string
 	Type    string
 	Group   string
+	Sort    string
 	Page    int
 	Limit   int
 }
@@ -205,14 +206,21 @@ func (s *Service) channelFromRequest(req ChannelRequest, channel model.ModelChan
 		channel.SecretKey = req.SecretKey
 	}
 	// 系统渠道只保存地址与凭证；实际协议和鉴权方式由所选模型决定。
+	// Bria 的目录是端点目录，没有 OpenAI /models；模型协议仍由每个模型决定。
 	if req.APIFormat != nil {
 		format := strings.ToLower(strings.TrimSpace(*req.APIFormat))
-		if format != "openai" && format != "gemini" {
-			return channel, BadAuthRequest("目录格式只支持 OpenAI 或 Gemini")
+		if format == "" {
+			format = "openai"
+		}
+		if format != "openai" && format != "gemini" && format != "bria" {
+			return channel, BadAuthRequest("目录格式只支持 OpenAI、Gemini 或 Bria")
 		}
 		channel.APIFormat = format
 	} else if channel.APIFormat == "" {
 		channel.APIFormat = "openai"
+	}
+	if channel.APIFormat == "bria" && !validateBriaBaseURL(baseURL) {
+		return channel, BadAuthRequest("Bria 渠道 Base URL 必须为 https://engine.prod.bria-api.com")
 	}
 	if req.UseGlobalConcurrency != nil && *req.UseGlobalConcurrency {
 		channel.ConcurrencyLimit = 0

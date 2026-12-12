@@ -29,6 +29,7 @@ export function mountNodeDragHarness(host: HTMLElement, options: { locked?: bool
         const historyPausedRef = useRef(false);
         const ctrl = useCanvasSelectionController({
             containerRef,
+            nodes: nodesRef.current,
             nodesRef,
             viewportRef,
             selectedNodeIdsRef,

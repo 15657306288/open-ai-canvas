@@ -1,14 +1,23 @@
+import { CANVAS_CONNECTION_STROKE_WIDTH, canvasThemes } from "@/lib/canvas-theme";
+import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import React, { useState } from "react";
 import type { CSSProperties, MouseEvent as ReactMouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 
-import { CANVAS_CONNECTION_STROKE_WIDTH, canvasThemes } from "@/lib/canvas-theme";
-import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { STORYBOARD_HEADER_HEIGHT, STORYBOARD_ROW_HEIGHT, storyboardTableHeight } from "@/lib/canvas/canvas-storyboard-layout";
 import { batchReferenceHandleY } from "@/lib/canvas/canvas-batch-table";
 import { batchCellAnchor, parseBatchCellHandle, type BatchScroll } from "@/lib/canvas/canvas-batch-references";
 import type { CanvasConnection, CanvasNodeData, ConnectionHandle, Position } from "@/types/canvas";
 import { useCanvasVisualNode } from "./canvas-node-resize-motion";
+import "./canvas-connection-stream.css";
+
+export const CANVAS_CONNECTION_ACTIVE_COLOR = "#82c6ff";
+export const CANVAS_CONNECTION_IDLE_WIDTH = 1.5;
+export const CANVAS_CONNECTION_ACTIVE_WIDTH = 2;
+export const CANVAS_CONNECTION_IDLE_OPACITY = 0.72;
+export const CANVAS_CONNECTION_ACTIVE_OPACITY = 0.95;
+// 选中节点后，与它相连的连线都播放流光；超过上限的仍高亮但不动画，避免大图卡顿。
+export const MAX_ANIMATED_CANVAS_CONNECTIONS = 40;
 
 export const ConnectionPath = React.memo(function ConnectionPath({
     connection,
@@ -21,6 +30,7 @@ export const ConnectionPath = React.memo(function ConnectionPath({
     active,
     visualMode = "full",
     hideVisual = false,
+    animate = true,
     onSelect,
     onContextMenu,
 }: {
@@ -34,6 +44,7 @@ export const ConnectionPath = React.memo(function ConnectionPath({
     active: boolean;
     visualMode?: "full" | "hover-only";
     hideVisual?: boolean;
+    animate?: boolean;
     onSelect: () => void;
     onContextMenu?: (event: ReactMouseEvent<SVGPathElement>) => void;
 }) {
@@ -45,10 +56,9 @@ export const ConnectionPath = React.memo(function ConnectionPath({
     const { pathD, startX, startY, endX, endY } = canvasConnectionPath(connection, from, to, fromScrollTop, toScrollTop, fromBatchScroll, toBatchScroll);
     const targetCell = batchCellAnchor(to, connection.toHandleId, toBatchScroll);
     const emphasized = active || hovered;
-    const showVisual = !hideVisual && (visualMode === "full" || hovered);
-    const showEmphasis = !hideVisual && emphasized;
+    const show = !hideVisual && (visualMode === "full" || emphasized);
+    const gradientId = `canvas-flow-${connection.id.replace(/[^a-zA-Z0-9_-]/g, "")}`;
     if (!pathD) return null;
-
     return (
         <g>
             {targetCell ? <title>{targetCell.clipped ? t("canvasA.connections.clippedHint", { label: targetCell.label }) : targetCell.label}</title> : null}
@@ -61,37 +71,66 @@ export const ConnectionPath = React.memo(function ConnectionPath({
                 vectorEffect="non-scaling-stroke"
                 fill="none"
                 style={{ cursor: "pointer", pointerEvents: "stroke" }}
-                onMouseEnter={() => setHovered(true)}
-                onMouseLeave={() => setHovered(false)}
-                onClick={(event) => {
-                    event.stopPropagation();
-                    onSelect();
-                }}
-                onContextMenu={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    onContextMenu?.(event);
-                }}
-            />
-            {showVisual ? <path
-                d={pathD}
-                stroke={theme.connection.stroke}
-                strokeWidth={CANVAS_CONNECTION_STROKE_WIDTH}
-                vectorEffect="non-scaling-stroke"
-                strokeOpacity={0.8}
-                fill="none"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                style={{ pointerEvents: "none" }}
-            /> : null}
-            {showVisual ? <>
-                <circle cx={startX} cy={startY} r={2.5} fill={emphasized ? theme.connection.beam : theme.connection.stroke} fillOpacity={0.8} vectorEffect="non-scaling-stroke" style={{ pointerEvents: "none" }} />
-                <circle cx={endX} cy={endY} r={2.5} fill={emphasized ? theme.connection.beam : theme.connection.stroke} fillOpacity={0.8} vectorEffect="non-scaling-stroke" style={{ pointerEvents: "none" }} />
-            </> : null}
-            {showEmphasis ? <CanvasConnectionBeam pathD={pathD} color={theme.connection.beam} /> : null}
+                onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
+                onClick={(event) => { event.stopPropagation(); onSelect(); }}
+                onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); onContextMenu?.(event); }} />
+            {show ? <path d={pathD} stroke={emphasized ? CANVAS_CONNECTION_ACTIVE_COLOR : "currentColor"} strokeWidth={emphasized ? CANVAS_CONNECTION_ACTIVE_WIDTH : CANVAS_CONNECTION_IDLE_WIDTH}
+                vectorEffect="non-scaling-stroke" strokeOpacity={emphasized ? CANVAS_CONNECTION_ACTIVE_OPACITY : CANVAS_CONNECTION_IDLE_OPACITY} fill="none" strokeLinecap="round" style={{ pointerEvents: "none" }} /> : null}
+            {show && emphasized && (animate || hovered) ? <CanvasConnectionStream pathD={pathD} /> : show && emphasized ? <g data-connection-beam>
+                <defs><linearGradient id={gradientId} gradientUnits="userSpaceOnUse" x1={startX} y1={startY} x2={endX} y2={endY}>
+                    <stop offset="0%" stopColor={CANVAS_CONNECTION_ACTIVE_COLOR} stopOpacity="0" />
+                    <stop offset="50%" stopColor={CANVAS_CONNECTION_ACTIVE_COLOR} stopOpacity="1" />
+                    <stop offset="100%" stopColor={CANVAS_CONNECTION_ACTIVE_COLOR} stopOpacity="0.15" />
+                </linearGradient></defs>
+                <path d={pathD} stroke={`url(#${gradientId})`} strokeWidth="1.4" vectorEffect="non-scaling-stroke" fill="none" strokeLinecap="round" style={{ pointerEvents: "none" }} />
+            </g> : null}
         </g>
     );
-}, (previous, next) => previous.connection === next.connection && previous.from === next.from && previous.to === next.to && previous.active === next.active && previous.visualMode === next.visualMode && previous.hideVisual === next.hideVisual && previous.fromScrollTop === next.fromScrollTop && previous.toScrollTop === next.toScrollTop && previous.fromBatchScroll?.top === next.fromBatchScroll?.top && previous.fromBatchScroll?.left === next.fromBatchScroll?.left && previous.toBatchScroll?.top === next.toBatchScroll?.top && previous.toBatchScroll?.left === next.toBatchScroll?.left);
+}, (previous, next) => previous.connection === next.connection && previous.from === next.from && previous.to === next.to && previous.active === next.active && previous.animate === next.animate && previous.visualMode === next.visualMode && previous.hideVisual === next.hideVisual && previous.fromScrollTop === next.fromScrollTop && previous.toScrollTop === next.toScrollTop && previous.fromBatchScroll?.top === next.fromBatchScroll?.top && previous.fromBatchScroll?.left === next.fromBatchScroll?.left && previous.toBatchScroll?.top === next.toBatchScroll?.top && previous.toBatchScroll?.left === next.toBatchScroll?.left);
+
+/**
+ * 选中节点后相关连线上的蓝黄流光：外层蓝色光晕、中层亮蓝、内芯黄到暖白，
+ * 每层同一段虚线、内层更短并居中，叠出「蓝边黄芯」的光束；两束光错开相位沿源→目标流动。
+ * pathLength=100 让每条线一个周期跑完全程，长线短线观感一致。
+ */
+const STREAM_LAYERS = [
+    { color: "#1677ff", width: 7, length: 12, opacity: 0.2 },
+    { color: "#2fb4ff", width: 3.2, length: 10, opacity: 0.85 },
+    { color: "#ffc93d", width: 1.7, length: 6, opacity: 0.95 },
+    { color: "#fff4cf", width: 0.8, length: 3, opacity: 0.9 },
+];
+const STREAM_PHASES = [0, -1.05];
+
+export function CanvasConnectionStream({ pathD }: { pathD: string }) {
+    return <g data-connection-beam aria-hidden="true" style={{ pointerEvents: "none" }}>
+        {STREAM_PHASES.map((delay) => STREAM_LAYERS.map(({ color, width, length, opacity }) => {
+            // 内层比外层短，向前缘方向居中对齐，形成蓝色包裹黄色光芯的形状。
+            const offset = -(STREAM_LAYERS[0].length - length) / 2;
+            return <path
+                key={`${delay}:${length}`}
+                className="canvas-connection-stream"
+                d={pathD}
+                pathLength={100}
+                stroke={color}
+                strokeWidth={width}
+                strokeOpacity={opacity}
+                strokeDasharray={`${length} ${100 - length}`}
+                strokeLinecap="round"
+                fill="none"
+                // 不用 non-scaling-stroke：它会让部分浏览器忽略 pathLength。线宽按画布缩放换算，屏幕上粗细不变。
+                style={{ "--canvas-stream-offset": `${offset}px`, animationDelay: `${delay}s`, strokeWidth: `calc(${width}px / var(--canvas-committed-scale, 1))` } as CSSProperties}
+            />;
+        }))}
+    </g>;
+}
+
+export function ConnectionDraft({ path }: { path: string }) {
+    return <g aria-hidden="true" style={{ pointerEvents: "none" }}>
+        <path d={path} stroke={CANVAS_CONNECTION_ACTIVE_COLOR} strokeWidth={CANVAS_CONNECTION_ACTIVE_WIDTH} strokeOpacity={CANVAS_CONNECTION_ACTIVE_OPACITY} fill="none" vectorEffect="non-scaling-stroke" strokeLinecap="round" />
+        <path className="canvas-connection-comet" d={path} stroke={CANVAS_CONNECTION_ACTIVE_COLOR} strokeWidth="1.5" strokeOpacity="0.9"
+            strokeDasharray="16 118" fill="none" vectorEffect="non-scaling-stroke" strokeLinecap="round" />
+    </g>;
+}
 
 const BEAM_LAYERS = [0.35, 0.6, 0.9, 1.2, CANVAS_CONNECTION_STROKE_WIDTH, 1.65, 1.9, 2.1].map((width, index) => ({
     length: 36 - index * 4,

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"strings"
 	"time"
 
@@ -28,7 +29,7 @@ func (s *Service) createRouteAttempt(task *model.Task, routed *RoutedModel, atte
 	if err != nil {
 		return nil, err
 	}
-	attempt := &model.RouteAttempt{ID: id, TaskID: task.ID, RouteRun: task.RouteRun, AttemptNumber: attemptNumber, LogicalModelID: routed.LogicalModel.ID, LogicalModelRevisionID: routed.Revision.ID, RouteID: routed.Route.ID, ChannelModelID: channelModel.ID, ChannelID: channelModel.ChannelID, Status: "selected", DispatchState: "not_sent", StartedAt: time.Now()}
+	attempt := &model.RouteAttempt{ID: id, TaskID: task.ID, RouteRun: task.RouteRun, AttemptNumber: attemptNumber, LogicalModelID: routed.LogicalModel.ID, LogicalModelRevisionID: routed.Revision.ID, RouteID: routed.Route.ID, ChannelModelID: channelModel.ID, ChannelID: channelModel.ChannelID, SubmissionKey: routeAttemptSubmissionKey(task.ID, id), RequestCorrelationID: task.RequestID, Status: "selected", DispatchState: "not_sent", StartedAt: time.Now()}
 	attempt.ProtocolBindingJSON = task.ProtocolBindingJSON
 	if err := s.repo.CreateRouteAttempt(attempt); err != nil {
 		return nil, err
@@ -61,6 +62,13 @@ func (s *Service) beginTaskRouteAttempt(task *model.Task) (*model.RouteAttempt, 
 			}
 			return nil, routeDispatchUncertainError{"上游已接受请求，但没有可恢复的任务 ID"}
 		case "submission_unknown":
+			if task.SmartRouteActive && existing.OutboundStartedAt == nil && existing.ProviderRequestID == "" && task.ProviderRequestID == "" {
+				if err := s.repo.ResetUnsentRouteAttempt(existing.ID); err != nil {
+					return nil, err
+				}
+				existing.Status, existing.DispatchState = "selected", "not_sent"
+				return existing, nil
+			}
 			if existing.ProviderRequestID != "" || task.ProviderRequestID != "" {
 				if task.ProviderRequestID == "" {
 					task.ProviderRequestID = existing.ProviderRequestID
@@ -113,6 +121,19 @@ func (e routeDispatchUncertainError) Error() string { return e.message }
 
 func isRouteDispatchUncertain(err error) bool {
 	var target routeDispatchUncertainError
+	return errors.As(err, &target)
+}
+
+type routeSubmissionUnknownError struct{ cause error }
+
+func (e routeSubmissionUnknownError) Error() string {
+	return "上游可能已受理任务，已停止自动重发；请先核对原任务状态"
+}
+
+func (e routeSubmissionUnknownError) Unwrap() error { return e.cause }
+
+func isRouteSubmissionUnknown(err error) bool {
+	var target routeSubmissionUnknownError
 	return errors.As(err, &target)
 }
 
@@ -183,6 +204,9 @@ func (s *Service) switchTaskToNextRoute(task *model.Task, attempts []model.Route
 	if err := json.Unmarshal([]byte(decrypted), &input); err != nil {
 		return nil, BadAuthRequest("任务输入格式无效，无法恢复模型服务")
 	}
+	if metadata, _ := input["metadata"].(map[string]any); metadataString(metadata, "videoDraftProviderTaskId") != "" {
+		return nil, ModelRouteUnavailable("原样片的渠道暂不可用，请稍后重试")
+	}
 	logicalModel, err := s.repo.LogicalModel(task.LogicalModelID)
 	if err != nil {
 		return nil, err
@@ -250,6 +274,32 @@ func (s *Service) switchTaskToNextRoute(task *model.Task, attempts []model.Route
 	for _, attempt := range attempts {
 		tried[attempt.RouteID] = true
 	}
+	if len(attempts) == 0 {
+		return nil, errors.New("路由尝试缺少原始模型身份")
+	}
+	originalModel, err := s.repo.ChannelModel(attempts[0].ChannelModelID)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := s.repo.SmartRoutePolicy(task.LogicalModelID)
+	if err != nil {
+		return nil, err
+	}
+	allowedCompatible := map[string]bool{}
+	if task.SmartRouteActive && policy != nil {
+		var ids []string
+		if err := json.Unmarshal([]byte(policy.CompatibleChannelModelIDsJSON), &ids); err != nil && strings.TrimSpace(policy.CompatibleChannelModelIDsJSON) != "" {
+			return nil, err
+		}
+		for _, id := range ids {
+			allowedCompatible[id] = true
+		}
+	}
+	sameModelKey := firstNonEmpty(originalModel.ProviderModelKey, originalModel.ModelKey)
+	candidates = compatibleLogicalRoutes(sameModelKey, candidates, allowedCompatible)
+	if logicalModel.Capability == "text" {
+		candidates = s.textContractCompatibleRoutes(*originalModel, candidates, input)
+	}
 	actorID, err := s.taskModelActor(task)
 	if err != nil {
 		return nil, err
@@ -258,7 +308,7 @@ func (s *Service) switchTaskToNextRoute(task *model.Task, attempts []model.Route
 	if err != nil {
 		return nil, err
 	}
-	eligible := s.eligibleLogicalRoutes(access, candidates, intent, tried, logicalModel.PricePolicy == "channel")
+	eligible := s.preferredFallbackRoutesWithAccess(access, sameModelKey, candidates, intent, tried, logicalModel.PricePolicy == "channel")
 	if len(eligible) == 0 {
 		return nil, BadAuthRequest("当前模型暂时无法满足这组输入和参数")
 	}
@@ -304,6 +354,9 @@ func (s *Service) switchTaskToNextRoute(task *model.Task, attempts []model.Route
 			return nil, err
 		}
 		replacement.Model = logicalModel.Code
+		if current.Scene == ecommercePackageRecognitionStage {
+			setEcommercePackageRecognitionPrice(replacement)
+		}
 	}
 	previousRouteID := task.RouteID
 	var costOrder model.BillingOrder
@@ -313,6 +366,13 @@ func (s *Service) switchTaskToNextRoute(task *model.Task, attempts []model.Route
 		config, _ := nextInput["config"].(map[string]any)
 		capability := selected.ChannelModel.Capability
 		snapshotCreditCost(&costOrder, channelModelPriceTierForIntent(selected.ChannelModel, intent, selected.CapabilitySpec), requestedBillingQuantity(capability, config), estimateTaskBillingTokens(nextInput, capability))
+	}
+	var costEnvelope tokenBillingEstimate
+	if selected.ChannelModel.Capability == "text" {
+		costEnvelope = s.smartRouteTokenCostEnvelope(selected.ChannelModel, nextInput, task.Prompt)
+	}
+	if task.SmartRouteActive && policy != nil && !smartRouteCostWithinCap(costOrder.BillingCostSnapshot, selected.ChannelModel.Capability, policy.MaxAttempts, policy.MaxUpstreamCostMicrocredits, costEnvelope) {
+		return nil, creationConflict("备用线路的上游成本超过路由预算或无法确认，未切换线路")
 	}
 	if err := s.repo.SwitchTaskLogicalRoute(task.ID, previousRouteID, selected.Route.ID, string(encoded), task.BillingOrderID, selected.ChannelModel.ChannelID, selected.ChannelModel.ID, replacement, costOrder.BillingCostSnapshot, binding); err != nil {
 		if errors.Is(err, repository.ErrInsufficientCredits) {
@@ -326,9 +386,78 @@ func (s *Service) switchTaskToNextRoute(task *model.Task, attempts []model.Route
 	task.RouteID = selected.Route.ID
 	task.ProtocolBindingJSON = binding
 	task.ChannelModelID = selected.ChannelModel.ID
+	task.ActualExecutionModelID = firstNonEmpty(selected.ChannelModel.ProviderModelKey, selected.ChannelModel.ModelKey)
+	task.CompatibleModelFallback = task.SelectedExecutionModelID != "" && task.SelectedExecutionModelID != task.ActualExecutionModelID
 	task.InputJSON = string(encoded)
 	task.ProviderRequestID = ""
 	return s.createRouteAttempt(task, routed, len(attempts)+1)
+}
+
+func (s *Service) textContractCompatibleRoutes(original model.ChannelModel, routes []cachedLogicalRoute, input map[string]any) []cachedLogicalRoute {
+	// Agent tool schemas are not yet represented in the route capability spec.
+	// A different channel could silently drop a tool call, so keep that task on
+	// its original route until the protocol contract can prove equivalence.
+	if input["agentRequests"] != nil {
+		return nil
+	}
+	originalProfile, err := normalizedChannelModelCapability(&original, s.protocolRegistry())
+	if err != nil || originalProfile == nil || originalProfile.Text == nil {
+		return nil
+	}
+	requestedOutput := 0
+	if options, ok := input["textOptions"].(map[string]any); ok {
+		if value, ok := numericScalar(options["maxOutputTokens"]); ok && value > 0 {
+			requestedOutput = int(value)
+		}
+	}
+	if requestedOutput == 0 {
+		requestedOutput = originalProfile.Text.MaxOutputTokens
+	}
+	result := make([]cachedLogicalRoute, 0, len(routes))
+	for _, route := range routes {
+		profile, profileErr := normalizedChannelModelCapability(&route.ChannelModel, s.protocolRegistry())
+		if profileErr != nil || profile == nil || profile.Text == nil {
+			continue
+		}
+		if profile.Text.ContextWindowTokens < originalProfile.Text.ContextWindowTokens || profile.Text.MaxOutputTokens < requestedOutput {
+			continue
+		}
+		if (originalProfile.Text.Streaming == nil || *originalProfile.Text.Streaming) && profile.Text.Streaming != nil && !*profile.Text.Streaming {
+			continue
+		}
+		if references, ok := input["referenceImages"].([]any); ok && len(references) > profile.Text.References.MaxImages {
+			continue
+		}
+		result = append(result, route)
+	}
+	return result
+}
+
+func compatibleLogicalRoutes(originalModelKey string, candidates []cachedLogicalRoute, explicitlyAllowed map[string]bool) []cachedLogicalRoute {
+	result := make([]cachedLogicalRoute, 0, len(candidates))
+	for _, candidate := range candidates {
+		candidateKey := firstNonEmpty(candidate.ChannelModel.ProviderModelKey, candidate.ChannelModel.ModelKey)
+		// Text tool/vision/stream contracts and video frame/audio contracts do not
+		// yet have a complete cross-family proof in CapabilitySpec. Fail closed.
+		if strings.EqualFold(originalModelKey, candidateKey) || (explicitlyAllowed[candidate.ChannelModel.ID] && candidate.ChannelModel.Capability == "image") {
+			result = append(result, candidate)
+		}
+	}
+	return result
+}
+
+func (s *Service) preferredFallbackRoutes(originalModelKey string, candidates []cachedLogicalRoute, intent ModelRequestIntent, tried map[string]bool, requirePriceTier bool) []cachedLogicalRoute {
+	return s.preferredFallbackRoutesWithAccess(nil, originalModelKey, candidates, intent, tried, requirePriceTier)
+}
+
+func (s *Service) preferredFallbackRoutesWithAccess(access *userGroupAccess, originalModelKey string, candidates []cachedLogicalRoute, intent ModelRequestIntent, tried map[string]bool, requirePriceTier bool) []cachedLogicalRoute {
+	// A compatible family is a last resort even when its numeric priority is
+	// higher than a still healthy route for the originally selected model.
+	sameModelCandidates := compatibleLogicalRoutes(originalModelKey, candidates, nil)
+	if eligible := s.eligibleLogicalRoutes(access, sameModelCandidates, intent, tried, requirePriceTier); len(eligible) > 0 {
+		return eligible
+	}
+	return s.eligibleLogicalRoutes(access, candidates, intent, tried, requirePriceTier)
 }
 
 func (s *Service) nextRouteAttemptAfterFailure(task *model.Task, attempt *model.RouteAttempt, taskErr error) (*model.RouteAttempt, error) {
@@ -338,10 +467,34 @@ func (s *Service) nextRouteAttemptAfterFailure(task *model.Task, attempt *model.
 	if errors.Is(taskErr, context.Canceled) || errors.Is(taskErr, context.DeadlineExceeded) {
 		return nil, nil
 	}
+	if attempt.OutboundStartedAt == nil && !safeRouteRejection(taskErr) {
+		return nil, nil
+	}
+	if task.Type == "canvas_text" {
+		deltas, err := s.repo.TaskTextDeltas(task.UserID, task.ID, 0, 1)
+		if err != nil {
+			return nil, err
+		}
+		if len(deltas) > 0 {
+			// A visible stream is bound to its original model. Never append a
+			// fallback provider response to text already shown to the user.
+			return nil, nil
+		}
+	}
+	policy, err := s.repo.SmartRoutePolicy(task.LogicalModelID)
+	if err != nil {
+		return nil, err
+	}
+	if task.SmartRouteActive && (policy == nil || !policy.FailoverEnabled) {
+		return nil, nil
+	}
 	s.blockLogicalRouteForFailure(attempt, taskErr)
 	attempts, err := s.repo.RouteAttempts(task.ID, task.RouteRun)
 	if err != nil {
 		return nil, err
+	}
+	if task.SmartRouteActive && policy.MaxAttempts > 0 && len(attempts) >= policy.MaxAttempts {
+		return nil, nil
 	}
 	return s.switchTaskToNextRoute(task, attempts)
 }
@@ -385,6 +538,8 @@ func (s *Service) prepareLogicalTaskRetry(task *model.Task, input map[string]any
 		return nil
 	}
 	intent := ModelRequestIntentFromTaskInput(input, task.Type, task.Operation)
+	metadata, _ := input["metadata"].(map[string]any)
+	requiredRouteID := metadataString(metadata, "videoDraftRouteId")
 	logicalModel, err := s.repo.LogicalModel(task.LogicalModelID)
 	if err != nil {
 		return err
@@ -395,18 +550,32 @@ func (s *Service) prepareLogicalTaskRetry(task *model.Task, input map[string]any
 		routed, err = s.resolveArchivedTaskRoute(task, intent)
 	} else {
 		var access *userGroupAccess
-		if access, err = s.userGroupAccess(task.UserID); err != nil {
+		actorID, actorErr := s.taskModelActor(task)
+		if actorErr != nil {
+			return actorErr
+		}
+		if access, err = s.userGroupAccess(actorID); err != nil {
 			return err
 		}
-		routed, err = s.ResolveLogicalModel(access, task.LogicalModelID, intent)
+		routed, err = s.resolveLogicalModel(access, task.LogicalModelID, intent, requiredRouteID)
 	}
 	if err != nil {
 		return err
 	}
 	input = applyRoutedProviderSelection(input, routed)
+	previousBinding := task.ProtocolBindingJSON
 	task.ProtocolBindingJSON, err = s.captureTaskProtocolBinding(input, &routed.ChannelModel)
 	if err != nil {
 		return err
+	}
+	if requiredRouteID != "" {
+		original, err := decodeTaskProtocolBinding(previousBinding)
+		if err != nil {
+			return err
+		}
+		if err := requireSameVideoDraftBinding(original, task.ProtocolBindingJSON); err != nil {
+			return err
+		}
 	}
 	if err := s.ValidateTaskCapability(input); err != nil {
 		return err
@@ -486,19 +655,50 @@ func (s *Service) finishTaskRouteAttempt(attempt *model.RouteAttempt, task *mode
 		return
 	}
 	now := time.Now()
-	attempt.CompletedAt = &now
+	outboundKnown := false
+	if task != nil && task.SmartRouteActive {
+		if persisted, err := s.repo.LatestRouteAttempt(task.ID); err == nil && persisted.ID == attempt.ID {
+			attempt.OutboundStartedAt = persisted.OutboundStartedAt
+			outboundKnown = true
+		}
+	}
 	if task != nil {
 		attempt.ProviderRequestID = task.ProviderRequestID
+		if attempt.ProviderRequestID != "" && attempt.AcceptedAt == nil {
+			attempt.AcceptedAt = &now
+		}
 	}
+	var pending providerStatePendingError
+	if attempt.ProviderRequestID != "" && errors.As(taskErr, &pending) && strings.TrimSpace(pending.TaskID) == strings.TrimSpace(attempt.ProviderRequestID) {
+		// A successful create response followed by an unsynchronized poll is still
+		// an accepted task. Keep the attempt open until a terminal provider result.
+		attempt.Status = "accepted"
+		attempt.DispatchState = "accepted"
+		attempt.CompletedAt = nil
+		if err := s.repo.SaveRouteAttempt(attempt); err != nil {
+			log.Printf("route attempt accepted state save failed attempt_id=%s task_id=%s: %v", attempt.ID, attempt.TaskID, err)
+		}
+		return
+	}
+	attempt.CompletedAt = &now
 	if taskErr == nil {
 		attempt.Status = "succeeded"
 		attempt.DispatchState = "accepted"
 	} else {
 		attempt.Status = "failed"
-		attempt.FailureMessage = truncateRunes(taskFailureMessage(taskErr), 1000)
 		attempt.FailureCode = routeFailureCode(taskErr)
+		attempt.FailureMessage = "上游请求失败（" + attempt.FailureCode + "）"
+		var upstream providerHTTPError
+		if errors.As(taskErr, &upstream) {
+			attempt.HTTPStatus = upstream.StatusCode
+			if upstream.RequestID != "" {
+				attempt.RequestCorrelationID = upstream.RequestID
+			}
+		}
 		if attempt.ProviderRequestID != "" {
 			attempt.DispatchState = "accepted"
+		} else if task != nil && task.SmartRouteActive && outboundKnown && attempt.OutboundStartedAt == nil {
+			attempt.DispatchState = "rejected_no_job"
 		} else if safeRouteRejection(taskErr) {
 			attempt.DispatchState = "rejected_no_job"
 		} else {
@@ -514,6 +714,14 @@ func routeFailureCode(err error) string {
 	if code, _ := ChannelSlotFailureDetails(err); code != "" {
 		return code
 	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return "upstream_dns_failed"
+	}
+	var networkErr *net.OpError
+	if errors.As(err, &networkErr) && networkErr.Op == "dial" {
+		return "upstream_connect_failed"
+	}
 	var upstream providerHTTPError
 	if errors.As(err, &upstream) {
 		return fmt.Sprintf("upstream_%d", upstream.StatusCode)
@@ -525,13 +733,32 @@ func safeRouteRejection(err error) bool {
 	if err == nil {
 		return false
 	}
+	var circuitOpen providerCircuitOpenError
+	if errors.As(err, &circuitOpen) {
+		return true
+	}
 	if code, _ := ChannelSlotFailureDetails(err); code != "" {
+		return true
+	}
+	// DNS resolution and TCP dial failures happen before any HTTP request can
+	// reach the upstream. Read/write timeouts and connection resets remain
+	// uncertain because the provider may already have created a billable job.
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return true
+	}
+	var networkErr *net.OpError
+	if errors.As(err, &networkErr) && networkErr.Op == "dial" {
 		return true
 	}
 	var upstream providerHTTPError
 	if errors.As(err, &upstream) {
 		switch upstream.StatusCode {
-		case 401, 403, 404, 429:
+		case 401, 403:
+			// Authorization, policy and safety refusals overlap at these status
+			// codes across providers. Never try another model to bypass one.
+			return false
+		case 404, 429:
 			return true
 		}
 	}

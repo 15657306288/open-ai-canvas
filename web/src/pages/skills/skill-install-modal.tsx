@@ -3,10 +3,11 @@ import { Select } from "@/components/ui/base/select";
 import { Switch } from "@/components/ui/base/switch";
 import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import { FileArchive, FileText, GitBranch, UploadCloud } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { fallbackSkillCategories } from "@/pages/skills/skill-catalog";
-import { installGitHubSkill, installSkillUpload, type Skill } from "@/services/api/skills";
+import { useSkillCuration } from "@/components/skills/skill-curation-browser";
+import { discoverGitHubSkills, installGitHubSkill, installSkillUpload, type GitHubSkillDiscovery, type Skill } from "@/services/api/skills";
 
 type InstallMode = "markdown" | "zip" | "github";
 
@@ -29,33 +30,95 @@ const modeOptions = [
 
 export function SkillInstallModal({ open, onClose, onInstalled, onManualCreate }: { open: boolean; onClose: () => void; onInstalled: (skill: Skill) => void; onManualCreate: () => void }) {
     const { message } = App.useApp();
+    const { curation, error: curationError, retry: retryCuration } = useSkillCuration(open);
     const [form] = Form.useForm<InstallFormValues>();
     const [mode, setMode] = useState<InstallMode>("markdown");
     const [fileList, setFileList] = useState<UploadFile[]>([]);
-    const [installing, setInstalling] = useState(false);
+    const [phase, setPhase] = useState<"discovering" | "installing" | null>(null);
+    const [discovery, setDiscovery] = useState<GitHubSkillDiscovery | null>(null);
+    const pendingRequest = useRef<AbortController | null>(null);
+    const installing = phase === "installing";
+    const rootOptions = curation?.enabled
+        ? (curation.roots || []).filter((root) => root.enabled && root.id !== "__unassigned__").map((root) => ({ value: root.id, label: root.name }))
+        : fallbackSkillCategories;
 
     useEffect(() => {
+        pendingRequest.current?.abort();
+        pendingRequest.current = null;
+        setPhase(null);
+        setDiscovery(null);
         if (!open) return;
         setMode("markdown");
         setFileList([]);
-        form.setFieldsValue({ tag: "creative", is_public: false, autoUpdate: true, name: "", description: "", url: "", ref: "", subdir: "" });
+        form.setFieldsValue({ tag: "", is_public: true, autoUpdate: true, name: "", description: "", url: "", ref: "", subdir: "" });
+        return () => {
+            pendingRequest.current?.abort();
+            pendingRequest.current = null;
+        };
     }, [form, open]);
 
+    const clearDiscovery = () => {
+        pendingRequest.current?.abort();
+        pendingRequest.current = null;
+        setPhase(null);
+        if (discovery) form.setFieldValue("subdir", "");
+        setDiscovery(null);
+    };
+
+    const close = () => {
+        if (installing) return;
+        clearDiscovery();
+        onClose();
+    };
+
     const install = async () => {
-        const values = await form.validateFields();
-        const file = fileList[0]?.originFileObj;
-        if (mode !== "github" && !file) {
-            message.warning(`请选择一个 ${mode === "zip" ? "ZIP 技能包" : "Markdown 文件"}`);
-            return;
-        }
-        setInstalling(true);
+        if (pendingRequest.current) return;
+        const controller = new AbortController();
+        pendingRequest.current = controller;
+        const isCurrent = () => pendingRequest.current === controller && !controller.signal.aborted;
         try {
+            let values: InstallFormValues;
+            try {
+                values = await form.validateFields();
+            } catch {
+                return;
+            }
+            if (!isCurrent()) return;
+            if (curationError || !curation) {
+                message.error("平台分类尚未加载，请重试");
+                return;
+            }
+            const platformRootId = curation.enabled ? values.tag : undefined;
+            const tag = fallbackSkillCategories.some((category) => category.value === values.tag) ? values.tag : "others";
+            const file = fileList[0]?.originFileObj;
+            if (mode !== "github" && !file) {
+                message.warning(`请选择一个 ${mode === "zip" ? "ZIP 技能包" : "Markdown 文件"}`);
+                return;
+            }
+            setPhase(mode === "github" && !values.subdir?.trim() ? "discovering" : "installing");
+            let githubSource = {
+                url: discovery?.sourceUrl || values.url?.trim() || "",
+                ref: values.ref?.trim() || discovery?.sourceRef || undefined,
+                subdir: values.subdir?.trim() || undefined,
+            };
+            if (mode === "github" && !githubSource.subdir) {
+                const found = await discoverGitHubSkills({ url: githubSource.url, ref: githubSource.ref }, controller.signal);
+                if (!isCurrent()) return;
+                if (found.skills.length === 0) throw new Error("仓库中未找到包含 SKILL.md 的技能目录");
+                setDiscovery(found);
+                if (found.skills.length > 1) {
+                    message.info(`找到 ${found.skills.length} 个技能，请选择要安装的技能目录`);
+                    return;
+                }
+                githubSource = { url: found.sourceUrl, ref: values.ref?.trim() || found.sourceRef, subdir: found.skills[0].subdir || undefined };
+                form.setFieldValue("subdir", found.skills[0].subdir || "");
+            }
+            setPhase("installing");
             const result = mode === "github"
                 ? await installGitHubSkill({
-                    url: values.url || "",
-                    ref: values.ref || undefined,
-                    subdir: values.subdir || undefined,
-                    tag: values.tag,
+                    ...githubSource,
+                    tag,
+                    platformRootId,
                     isPrivate: !values.is_public,
                     autoUpdate: values.autoUpdate,
                 })
@@ -64,15 +127,21 @@ export function SkillInstallModal({ open, onClose, onInstalled, onManualCreate }
                     sourceType: mode,
                     name: values.name || undefined,
                     description: values.description || undefined,
-                    tag: values.tag,
+                    tag,
+                    platformRootId,
                     isPrivate: !values.is_public,
                 });
+            if (!isCurrent()) return;
             message.success("技能已安装");
             onInstalled(result.skill);
         } catch (error) {
+            if (!isCurrent()) return;
             message.error(error instanceof Error ? error.message : "技能安装失败");
         } finally {
-            setInstalling(false);
+            if (pendingRequest.current === controller) {
+                pendingRequest.current = null;
+                setPhase(null);
+            }
         }
     };
 
@@ -84,18 +153,21 @@ export function SkillInstallModal({ open, onClose, onInstalled, onManualCreate }
             destroyOnHidden
             mask={{ closable: !installing }}
             title="安装技能"
-            onCancel={onClose}
+            onCancel={close}
             footer={(
                 <div className="flex items-center justify-between gap-3">
-                    <Button type="text" onClick={onManualCreate}>从空白创建单文件技能</Button>
-                    <div className="flex gap-2"><Button onClick={onClose}>取消</Button><Button type="primary" loading={installing} onClick={() => void install()}>安装技能</Button></div>
+                    <Button type="text" disabled={installing} onClick={() => { clearDiscovery(); onManualCreate(); }}>从空白创建单文件技能</Button>
+                    <div className="flex gap-2"><Button disabled={installing} onClick={close}>取消</Button><Button type="primary" loading={phase !== null} onClick={() => void install()}>{phase === "discovering" ? "识别技能目录" : "安装技能"}</Button></div>
                 </div>
             )}
         >
             <p className="mb-4 text-sm leading-6 text-foreground/55">支持标准 <code>SKILL.md</code>、包含多层目录的 ZIP 技能包，或公开 GitHub 仓库。名称和简介会优先从技能入口自动读取。</p>
-<SegmentedControl className="skill-install-mode" block options={modeOptions} value={mode} onChange={(value) => { setMode(value as InstallMode); setFileList([]); }} />
+<SegmentedControl className="skill-install-mode" block options={modeOptions} value={mode} disabled={installing} onChange={(value) => { clearDiscovery(); setMode(value as InstallMode); setFileList([]); }} />
 
-            <Form form={form} layout="vertical" requiredMark="optional" className="skill-install-form">
+            <Form form={form} layout="vertical" requiredMark="optional" disabled={installing} className="skill-install-form" onValuesChange={(changed) => {
+                if ("url" in changed || "ref" in changed) clearDiscovery();
+                else if (pendingRequest.current && !installing) clearDiscovery();
+            }}>
                 {mode === "github" ? (
                     <>
                         <Form.Item name="url" label="GitHub 地址" rules={[{ required: true, message: "请填写 GitHub 仓库地址" }, { type: "url", message: "请输入有效链接" }]}>
@@ -103,7 +175,11 @@ export function SkillInstallModal({ open, onClose, onInstalled, onManualCreate }
                         </Form.Item>
                         <div className="grid gap-x-3 sm:grid-cols-2">
                             <Form.Item name="ref" label="分支或标签" extra="留空时使用默认分支"><Input spellCheck={false} placeholder="main" /></Form.Item>
-                            <Form.Item name="subdir" label="技能子目录" extra="仓库仅含一个技能时可留空"><Input spellCheck={false} placeholder="skills/ai-director" /></Form.Item>
+                            <Form.Item name="subdir" label="技能子目录" rules={discovery && discovery.skills.length > 1 ? [{ required: true, message: "请选择要安装的技能目录" }] : undefined} extra={discovery && discovery.skills.length > 1 ? `仓库包含 ${discovery.skills.length} 个技能，请选择本次要安装的一个。` : "留空时自动识别；技能合集会列出可安装的目录。"}>
+                                {discovery && discovery.skills.length > 1 ? (
+                                    <Select showSearch={{ optionFilterProp: "label" }} placeholder="请选择要安装的技能" options={discovery.skills.map((skill) => ({ value: skill.subdir, label: skill.subdir || `${skill.name}（仓库根目录）` }))} />
+                                ) : <Input spellCheck={false} placeholder="skills/ai-director" />}
+                            </Form.Item>
                         </div>
                     </>
                 ) : (
@@ -134,13 +210,14 @@ export function SkillInstallModal({ open, onClose, onInstalled, onManualCreate }
                 )}
 
                 <div className="grid gap-x-3 sm:grid-cols-2">
-                    <Form.Item name="tag" label="技能分类" rules={[{ required: true, message: "请选择技能分类" }]}>
-                        <Select options={fallbackSkillCategories} />
+                    <Form.Item name="tag" label="技能广场分类" rules={[{ required: true, message: "请选择技能分类" }]}>
+                        <Select options={rootOptions} placeholder={curation ? "请选择分类" : "正在加载分类"} disabled={!curation || Boolean(curationError)} />
                     </Form.Item>
                     <Form.Item name="is_public" label="公开状态" valuePropName="checked" extra="公开后其他用户可以加入使用。">
                         <Switch checkedChildren="公开" unCheckedChildren="私有" />
                     </Form.Item>
                 </div>
+                {curationError ? <Button type="link" onClick={retryCuration}>分类加载失败，重试</Button> : null}
                 {mode === "github" ? <Form.Item name="autoUpdate" label="自动同步" valuePropName="checked" extra="后台每 6 小时检查一次提交版本，并记录最近检查与同步时间。"><Switch checkedChildren="开启" unCheckedChildren="关闭" /></Form.Item> : null}
             </Form>
         </Modal>

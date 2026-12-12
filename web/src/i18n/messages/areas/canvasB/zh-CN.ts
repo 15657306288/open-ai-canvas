@@ -115,10 +115,13 @@ export const zhCN = {
         manageLayers: "管理图层",
     },
     imagePreview: {
+        interactionHint: "滚轮缩放 · 放大后按住左键拖动 · 双击复位",
         loadingLabel: "图片加载中",
         loadingHd: "正在加载高清图片",
         unavailable: "图片暂时无法显示",
         retryHint: "请关闭预览后重试",
+        previous: "上一张",
+        next: "下一张",
     },
     imageSettings: {
         count: "{{count}} 张",

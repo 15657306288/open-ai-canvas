@@ -1,5 +1,6 @@
 import { App } from "antd";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { useAuthEntry } from "@/hooks/use-auth-entry";
 import { applyUserSession } from "@/lib/user-session";
@@ -10,6 +11,7 @@ import { logout } from "@/services/api/auth";
  * 写路径强校验：失败必须明确提示，不得静默吞错。
  */
 export function useWorkspaceLogout() {
+    const { t } = useTranslation();
     const { showLoginAfterSignOut } = useAuthEntry();
     const { message } = App.useApp();
     const [loggingOut, setLoggingOut] = useState(false);
@@ -20,10 +22,10 @@ export function useWorkspaceLogout() {
         try {
             await logout();
             await applyUserSession({ user: null });
-            message.success("已退出登录");
+            message.success(t("account.layout.footerMenu.loggedOut"));
             showLoginAfterSignOut();
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "退出失败");
+            message.error(error instanceof Error ? error.message : t("account.layout.footerMenu.logoutFailed"));
         } finally {
             setLoggingOut(false);
         }

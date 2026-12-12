@@ -343,7 +343,7 @@ func normalizeEmailSetting(value EmailSettingValue) EmailSettingValue {
 }
 
 func (s *Service) publicEmailSetting(setting *model.SystemSetting, value EmailSettingValue) *PublicEmailSetting {
-	inherited := value.FromName == "" || value.FromName == DefaultBrandName
+	inherited := inheritsBrandSender(value.FromName)
 	value = resolveEmailSender(value, s.host.BrandName())
 	result := &PublicEmailSetting{
 		Enabled: value.Enabled, Host: value.Host, Port: value.Port, Username: value.Username, Encryption: value.Encryption,
@@ -428,10 +428,14 @@ func validateRegistrationEmailDomain(email string, allowedDomains []string) erro
 }
 
 func resolveEmailSender(value EmailSettingValue, brandName string) EmailSettingValue {
-	if value.FromName == "" || value.FromName == DefaultBrandName {
+	if inheritsBrandSender(value.FromName) {
 		value.FromName = brandName
 	}
 	return value
+}
+
+func inheritsBrandSender(name string) bool {
+	return name == "" || name == DefaultBrandName || name == "影策" // Existing saved default sender names keep following the site brand.
 }
 
 // smtpSessionTimeout 限制一次投递的总时长；没有读写期限时，465 端口误配 STARTTLS 会一直等欢迎语，

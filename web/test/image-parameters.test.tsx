@@ -3,10 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ImageParameterFields, ImageParameterSchemaEditor, ImagePixelMappingEditor } from "../src/components/image-parameter-fields";
 import { ModelCapabilityEditor } from "../src/components/model-capability-editor";
 import { imagePresetForRatio, imageSizePresets } from "../src/lib/image-size-presets";
-import { imageParameterConstraints, imageParameterRequest, initializeImageRatioDefaults, normalizeImageParameters, projectImageParameters, updateImageParameterSchema, updateImageParameterSize, type ImageParameter } from "../src/lib/image-parameters";
+import { imageParameterConstraints, imageParameterRequest, imageParametersForSpec, initializeImageRatioDefaults, normalizeImageParameters, projectImageParameters, updateImageParameterSchema, updateImageParameterSize, type ImageParameter } from "../src/lib/image-parameters";
 import { defaultImageCapabilityConfig } from "../src/lib/model-capabilities";
 import { projectLogicalCapability } from "../src/lib/user-session";
-import { capabilitySpecFromChannelModel, mergeCapabilitySpecs, normalizeCapabilitySpecForSources } from "../src/pages/admin/logical-models/model-routing-capabilities";
+import { capabilitySpecFromChannelModel, mergeCapabilitySpecs, normalizeCapabilitySpecForSources } from "../src/lib/capability-specs";
 import { defaultPriceTier, skuSelectorFromForm } from "../src/pages/admin/components/channel-model-price-tier-form";
 import { prepareBackendGenerationTask } from "../src/services/api/generation-task";
 import { defaultConfig, createModelChannel, encodeChannelModel } from "../src/stores/use-config-store";
@@ -208,6 +208,19 @@ describe("plugin image parameters across model configuration and generation", ()
         expect(normalizeCapabilitySpecForSources(disabled, [spec])?.options?.creativeAmount).toBeUndefined();
         const withNew = { ...spec, imageParameters: [...spec.imageParameters!, { name: "newField", label: "New", type: "boolean" as const }], options: { ...spec.options, newField: { values: [false, true] } } };
         expect(normalizeCapabilitySpecForSources(disabled, [withNew])?.options?.newField).toBeDefined();
+    });
+    test("a channel auto size default is replaced when the logical model allows only explicit sizes", () => {
+        const source = {
+            version: 1 as const,
+            capability: "image" as const,
+            options: { size: { values: ["auto", "1024x1024", "1360x1024"] } },
+            imageParameters: [{ name: "size", label: "画幅/尺寸", type: "string" as const, values: ["auto", "1024x1024", "1360x1024"], default: "auto" }],
+        };
+        const selected = { ...source, options: { size: { values: ["1024x1024", "1360x1024"] } } };
+        expect(imageParametersForSpec(selected)[0]).toMatchObject({ values: ["1024x1024", "1360x1024"], default: "1024x1024" });
+        expect(normalizeCapabilitySpecForSources(selected, [source])?.imageParameters?.[0]).toMatchObject({ values: ["1024x1024", "1360x1024"], default: "1024x1024" });
+        expect(imageParametersForSpec({ ...source, options: { size: { values: ["*", "auto"] } } })[0]).toMatchObject({ values: ["auto", "1024x1024", "1360x1024"], default: "auto" });
+        expect(source.imageParameters[0].default).toBe("auto");
     });
     test("only pricing declarations can enter price selectors", () => {
         const { image } = fixture();

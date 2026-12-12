@@ -24,6 +24,7 @@ type CanvasOperationsRequest struct {
 	BaseRevision          *int64                  `json:"baseRevision,omitempty"`
 	Operations            []CanvasOperation       `json:"operations"`
 	EditProofs            []model.CanvasEditProof `json:"editProofs,omitempty"`
+	PreserveRemovedCanvas bool                    `json:"preserveRemovedCanvas,omitempty"`
 	TrustedServerMutation bool                    `json:"-"`
 }
 
@@ -48,6 +49,7 @@ type CanvasOperation struct {
 func CanvasOperationsDigest(req CanvasOperationsRequest) string {
 	// A committed mutation remains replayable after its transient lease expires.
 	req.EditProofs = nil
+	req.PreserveRemovedCanvas = false
 	raw, _ := json.Marshal(req)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])

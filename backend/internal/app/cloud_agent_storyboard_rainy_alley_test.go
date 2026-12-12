@@ -142,6 +142,25 @@ func TestCloudAgentRainyAlleyThirdShotReachesMediaApproval(t *testing.T) {
 	if unavailable := cloudAgentNodeByID(inspected, private.NodeID)["outputReference"].(map[string]any); unavailable["ready"] != false || stringValue(unavailable["issue"]) == "" {
 		t.Fatalf("他人的图片应报告不可用及原因: %#v", unavailable)
 	}
+	// 线上规则：画布写入（含云端 Agent 的受信任写入）统一经 SaveDocumentWithHistory 严格校验，
+	// 文档中仍引用他人资源时整张画布拒绝保存（见 repository.TestCanvasSnapshotAcceptsPublishedOfficialResourceOnly）。
+	// 不可用诊断已在上面验证；后续写入前由用户移除这张图，再继续验证第 3 镜的绑定与审批。
+	removePrivate, err := service.repo.CanvasProjectForUser("user", canvasID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removeDoc, err := creationDocument(removePrivate.PayloadJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removeDoc["nodes"] = slices.DeleteFunc(creationMaps(removeDoc["nodes"]), func(node map[string]any) bool { return node["id"] == private.NodeID })
+	removed, err := json.Marshal(removeDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(removePrivate).Update("payload_json", string(removed)).Error; err != nil {
+		t.Fatal(err)
+	}
 	readThird := func() (map[string]any, string) {
 		t.Helper()
 		result := read("canvas_read_storyboard", map[string]any{"nodeId": script.ID, "offset": 2})

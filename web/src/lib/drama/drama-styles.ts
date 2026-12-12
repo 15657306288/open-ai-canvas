@@ -1,4 +1,6 @@
-import { composeDramaStyleId, DEFAULT_DRAMA_STYLE_ID, findComposedDramaStyle, formatDramaStylePrompt, parseDramaStyleId, type DramaStyleComposition, type DramaStyleFormId, type DramaStyleThemeId } from "./style-composition";
+import { composeDramaStyleId, DEFAULT_DRAMA_STYLE_ID, DRAMA_STYLE_THEMES, findComposedDramaStyle, formatDramaStylePrompt, parseDramaStyleId, type DramaStyleComposition, type DramaStyleFormId, type DramaStyleThemeId } from "./style-composition";
+import { DRAMA_STYLE_COLLECTIONS, EXTENDED_STYLE_FAMILIES, type DramaStyleCollection } from "./style-library";
+export { DRAMA_STYLE_COLLECTIONS, type DramaStyleCollection } from "./style-library";
 
 export { composeDramaStyleId, DEFAULT_DRAMA_STYLE_ID, DRAMA_STYLE_FORMS, DRAMA_STYLE_THEMES, parseDramaStyleId, type DramaStyleComposition, type DramaStyleFormId, type DramaStyleThemeId } from "./style-composition";
 
@@ -16,14 +18,16 @@ export type DramaStyle = {
     cover?: string;
     palette: [string, string, string];
     prompt: string;
-    /** 详情展示题材示例；生产提示词只取媒介和色彩光影。 */
+    collection?: DramaStyleCollection;
+    /** 仅用于制作风格封面，不作为剧情人物和事件注入。 */
+    coverBrief?: string;
     detail: { medium: string; world: string; look: string; wardrobe: string; forbid: string };
 };
 
 type Spec = Omit<DramaStyle, "prompt" | "detail"> & { medium?: string; world: string; look: string; wardrobe: string; forbid?: string };
 
 export const DRAMA_STYLE_CATEGORIES: Array<{ key: "all" | "hot" | DramaStyleCategory; label: string }> = [
-    { key: "hot", label: "爆款" },
+    { key: "hot", label: "精选" },
     { key: "all", label: "全部" },
     { key: "live", label: "真人短剧" },
     { key: "3d", label: "3D 动画" },
@@ -870,7 +874,7 @@ const SPECS: Spec[] = [
         description: "16-bit 像素画，有限调色板。",
         palette: ["#111827", "#22c55e", "#f472b6"],
         medium: "16-bit 复古像素画风格，清晰方块像素与抖动渐变",
-        world: "经典横版游戏式场景",
+        world: "经典像素游戏式街道、室内与自然场景",
         look: "有限调色板，高对比",
         wardrobe: "像素精灵造型",
         forbid: "平滑抗锯齿、写实照片",
@@ -935,10 +939,31 @@ const SPECS: Spec[] = [
 function compile(spec: Spec): DramaStyle {
     const { medium, world, look, wardrobe, forbid, ...style } = spec;
     const detail = { medium: medium || MEDIUM[spec.category], world, look, wardrobe, forbid: `${FORBID[spec.category]}${forbid ? `、${forbid}` : ""}` };
-    return { ...style, prompt: formatDramaStylePrompt(detail), detail };
+    const collection = style.collection || (spec.category === "live" ? "drama" : spec.category === "3d" ? "cg" : spec.category === "2d" ? "animation" : "painting");
+    return { ...style, collection, cover: `/short-drama-styles/v2/${spec.id}.webp`, prompt: formatDramaStylePrompt(detail, spec.name), detail };
 }
 
-export const DRAMA_STYLES: DramaStyle[] = SPECS.map(compile);
+const additionalSpecs: Spec[] = EXTENDED_STYLE_FAMILIES.flatMap((family) =>
+    family.entries.map(([id, name, themeId, signature, scene]) => {
+        const theme = DRAMA_STYLE_THEMES.find((item) => item.id === themeId)!;
+        return {
+            id,
+            name,
+            category: family.category,
+            collection: family.collection,
+            tags: [DRAMA_STYLE_COLLECTIONS.find(([key]) => key === family.collection)![1], theme.name],
+            description: signature,
+            medium: family.medium,
+            world: theme.world,
+            look: signature,
+            wardrobe: theme.wardrobe,
+            palette: family.palette,
+            coverBrief: scene,
+        };
+    }),
+);
+
+export const DRAMA_STYLES: DramaStyle[] = [...SPECS, ...additionalSpecs].map(compile);
 
 export function findDramaStyle(id: string): DramaStyle | undefined {
     return findComposedDramaStyle(id) || DRAMA_STYLES.find((style) => style.id === id);
@@ -962,6 +987,7 @@ const PRESET_THEME_GROUPS: Array<{ themeId: DramaStyleThemeId; ids: string[] }> 
     { themeId: "fantasy", ids: ["live-western-fantasy", "2d-anime", "2d-painterly", "2d-dark", "2d-fantasy-adventure", "art-dream", "art-storybook"] },
 ];
 const presetThemes = new Map(PRESET_THEME_GROUPS.flatMap(({ themeId, ids }) => ids.map((id) => [id, themeId] as const)));
+for (const family of EXTENDED_STYLE_FAMILIES) for (const [id, , theme] of family.entries) presetThemes.set(id, theme);
 const CATEGORY_FORM: Record<DramaStyleCategory, DramaStyleFormId> = { live: "realistic", "3d": "3d", "2d": "2d", art: "semi-realistic" };
 
 /** 预设只提供开始自由组合时的轴选项；未操作时仍保留原预设的完整提示词。 */
@@ -984,12 +1010,13 @@ export function styleCoverBackground(style: Pick<DramaStyle, "cover" | "palette"
     return style.cover ? `center / cover no-repeat url(${style.cover})` : `radial-gradient(110% 80% at 80% 15%, ${c}d9, transparent 60%), linear-gradient(160deg, ${a}, ${b})`;
 }
 
-export function filterDramaStyles(category: "all" | "hot" | DramaStyleCategory, query: string) {
-    const keyword = query.trim();
+export function filterDramaStyles(category: "all" | "hot" | DramaStyleCategory, query: string, collection: "all" | DramaStyleCollection = "all") {
+    const keywords = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
     return DRAMA_STYLES.filter((style) => {
         if (category === "hot" && !style.hot) return false;
         if (category !== "all" && category !== "hot" && style.category !== category) return false;
-        if (!keyword) return true;
-        return style.name.includes(keyword) || style.tags.some((tag) => tag.includes(keyword)) || style.description.includes(keyword);
+        if (collection !== "all" && style.collection !== collection) return false;
+        const searchable = [style.name, ...style.tags, style.description, style.detail.medium].join(" ").toLocaleLowerCase();
+        return keywords.every((keyword) => searchable.includes(keyword));
     });
 }

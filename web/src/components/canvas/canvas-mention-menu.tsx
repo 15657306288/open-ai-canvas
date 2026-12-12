@@ -53,6 +53,7 @@ function folderEntry(category: AssetCategory, label: string, count: number): Men
 export function MentionMenu({
     anchor,
     connectedReferences,
+    unconnectedReferences,
     assetReferences,
     filteredReferences,
     query,
@@ -65,9 +66,10 @@ export function MentionMenu({
     labels,
 }: {
     /** 非画布场景（如图片区域）复用菜单时替换分组名和搜索提示。 */
-    labels?: { connected?: string; search?: string };
+    labels?: { connected?: string; unconnected?: string; search?: string };
     anchor: HTMLElement;
     connectedReferences: CanvasResourceReference[];
+    unconnectedReferences?: CanvasResourceReference[];
     assetReferences: CanvasResourceReference[];
     filteredReferences: CanvasResourceReference[];
     query: string;
@@ -133,6 +135,9 @@ export function MentionMenu({
             return count ? [folderEntry(value as AssetCategory, label, count)] : [];
         });
         sections.push({ key: "connected", heading: { label: connectedLabel, count: connectedNodes.length }, layout: mediaLayout, entries: connectedNodes.map(referenceEntry) });
+        if (unconnectedReferences?.length) {
+            sections.push({ key: "unconnected", heading: { label: labels?.unconnected ?? t("canvasB.mention.canvasNodes"), count: unconnectedReferences.length }, layout: mediaLayout, entries: unconnectedReferences.slice(0, 24).map(referenceEntry) });
+        }
         sections.push({ key: "skills", heading: { label: t("canvasB.mention.skillLibrary"), count: skills.length }, layout: "list", entries: skills.map(referenceEntry) });
         sections.push({ key: "assets", heading: { label: t("canvasB.mention.assetLibrary"), count: assetReferences.length }, layout: "list", entries: folders });
     }
@@ -460,8 +465,16 @@ function MentionReferenceDetail({ reference, connectedLabel }: { reference: Canv
     const imageUrl = reference.kind === "skill" || reference.kind === "text" ? "" : reference.previewUrl || "";
     const videoUrl = !imageUrl && reference.kind === "video" ? reference.mediaUrl || "" : "";
     const Icon = referenceFallbackIcon(reference);
+    const displayName = referenceDisplayLabel(reference);
     const source = reference.assetId ? `${t("canvasB.mention.assetLibrary")} · ${ASSET_CATEGORY_LABELS[reference.category || "other"]}` : reference.kind === "skill" ? t("canvasB.mention.skillLibrary") : connectedLabel;
-    const description = reference.kind === "skill" ? reference.skill?.description || reference.text || t("canvasB.mention.workflowSkill") : reference.title && reference.title !== reference.label ? reference.title : "";
+    const description =
+        reference.kind === "skill"
+            ? reference.skill?.description || reference.text || t("canvasB.mention.workflowSkill")
+            : reference.title && reference.title !== displayName
+              ? reference.title
+              : reference.label && reference.label !== displayName
+                ? reference.label
+                : "";
     return (
         <>
             {reference.kind === "text" && reference.text ? (
@@ -489,7 +502,7 @@ function MentionReferenceDetail({ reference, connectedLabel }: { reference: Canv
                 </div>
             )}
             <div className="canvas-resource-mention-detail-caption">
-                <strong>{referenceDisplayLabel(reference)}</strong>
+                <strong>{displayName}</strong>
                 {description ? <span>{description}</span> : null}
                 <small>
                     {source}

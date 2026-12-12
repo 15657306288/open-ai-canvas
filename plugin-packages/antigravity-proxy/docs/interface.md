@@ -5,7 +5,7 @@
 - 插件 ID：`antigravity-proxy`
 - Provider ID：`antigravity-chat`
 - 能力：`text`
-- 默认 Base URL：`http://103.242.14.110:8317`
+- 默认 Base URL：`http://192.0.2.40:8317`
 - 鉴权驱动：`bearer`
 - 创建：`POST /chat/completions`
 - 生命周期：同步响应
@@ -111,7 +111,7 @@
           "creation",
           "agent"
         ],
-        "baseUrl": "http://103.242.14.110:8317",
+        "baseUrl": "http://192.0.2.40:8317",
         "auth": {
           "type": "bearer",
           "field": "apiKey"

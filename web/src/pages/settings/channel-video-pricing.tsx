@@ -267,6 +267,7 @@ function defaultProtocolForCapability(capability: ModelCapabilityChoice, availab
 }
 
 function defaultProtocolForModel(model: string, availableProtocols: ModelProtocolDefinition[] = []): ModelProtocol {
+    if (model.trim().toLowerCase().startsWith("lec-vp-seedance-") && availableProtocols.some((protocol) => protocol.value === "lec-video" && protocol.enabled !== false)) return "lec-video";
     const capability = inferCapabilityFromModel(model);
     return defaultProtocolForCapability(capability, availableProtocols);
 }

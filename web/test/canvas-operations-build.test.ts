@@ -24,6 +24,15 @@ function canvas(patch: Partial<CanvasProject> = {}): CanvasProject {
 }
 
 describe("画布 operations 生成", () => {
+    test("空白画布缺省与null对话标识不会反复入队，真实清空仍有写入", () => {
+        const omitted = canvas();
+        Reflect.deleteProperty(omitted, "activeChatId");
+        expect(buildCanvasOperations(omitted, canvas())).toEqual([]);
+        expect(buildCanvasOperations(canvas(), omitted)).toEqual([]);
+        expect(buildCanvasOperations(canvas({ activeChatId: "chat-1" }), canvas())).toEqual([
+            { type: "set_field", field: "activeChatId", value: null, beforeValue: "chat-1" },
+        ]);
+    });
     test("生成任务时间戳更新携带taskId身份前置条件", () => {
         const before = canvas({ nodes: [{ id: "video", type: "video", metadata: { taskId: "task-1", taskUpdatedAt: "2026-04-01T00:00:00Z" } }] as CanvasProject["nodes"] });
         const after = canvas({ nodes: [{ id: "video", type: "video", metadata: { taskId: "task-1", taskUpdatedAt: "2026-04-01T00:00:01Z" } }] as CanvasProject["nodes"] });

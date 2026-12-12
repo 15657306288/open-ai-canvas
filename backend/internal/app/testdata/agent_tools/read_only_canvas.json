@@ -480,7 +480,7 @@
   },
   {
     "function": {
-      "description": "根据图片节点尺寸和标注点生成透明 PNG 标注参考图。保存到当前用户的资源存储，不修改画布；返回当前运行的临时参考ID与有效期，作为编辑流程的第二参考图。",
+      "description": "按节点尺寸和标注点生成透明 PNG 参考图，保存到用户资源；不改画布。返回本轮临时参考 ID 和有效期，供编辑作第二参考图。",
       "name": "image_annotation_render",
       "parameters": {
         "additionalProperties": false,
@@ -556,7 +556,7 @@
   },
   {
     "function": {
-      "description": "把 skill_market_search 返回的技能推荐给用户安装；界面显示安装卡片由用户决定，每轮一次。",
+      "description": "仅推荐本轮 skill_market_search 候选；用户决定安装，每轮一次。",
       "name": "skill_recommend",
       "parameters": {
         "additionalProperties": false,

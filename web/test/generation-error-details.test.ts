@@ -13,8 +13,22 @@ test("Agent history quota explains recovery without offering file storage", () =
 describe("safe upstream error details", () => {
     const detail = "非常抱歉，生成的图片可能违反了关于裸露、色情或情色内容的防护限制。请重试或修改提示语。";
     test("drops upstream detail from the card", () => {
-        const message = `模型服务拒绝了请求，请检查模型和参数；上游：${detail}`;
+        const message = "模型服务拒绝了请求，请检查模型和参数；上游：invalid parameter: quality";
         expect(generationErrorMessage(new Error(message))).toBe("模型服务拒绝了请求，请检查模型和参数");
+    });
+    test("shows an upstream moderation refusal as moderation instead of a parameter error", () => {
+        for (const refusal of [detail, "非常抱歉，该提示可能违反了我们的内容政策。如果你认为此判断有误，请重试或修改提示语。"]) {
+            const shown = generationErrorMessage(new Error(`模型服务拒绝了请求，请检查模型和参数；上游：${refusal}`));
+            expect(shown).toBe("请求内容未通过模型服务安全审核，请调整后重试");
+            expect(shown).not.toContain("非常抱歉");
+        }
+    });
+    test("explains an upstream chat reply without echoing it", () => {
+        const reply = "请上传需要处理的真实照片（可一次上传多张）。 我会按照你的要求，每张照片独立生成一张海报。";
+        const shown = generationErrorMessage(`模型服务拒绝了请求，请检查模型和参数；上游：${reply}`);
+        expect(shown).toContain("模型没有生成图片");
+        expect(shown).not.toContain("请上传需要处理");
+        expect(generationErrorMessage("模型服务拒绝了请求，请检查模型和参数；上游：请上传首帧图片")).toBe("模型服务拒绝了请求，请检查模型和参数");
     });
     test("does not replace a safe upstream message with a generic HTTP hint", () => {
         const message = `模型服务暂时不可用（HTTP 500）；上游：${detail}`;

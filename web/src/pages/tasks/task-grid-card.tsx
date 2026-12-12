@@ -1,3 +1,5 @@
+import { CachedResourceImage } from "@/components/cached-resource-image";
+import { resourceStorageKeyFromUrl } from "@/services/api/resources";
 import { Button } from "antd";
 import { useTranslation } from "react-i18next";
 import { Tooltip } from "@/components/ui/base/tooltip";
@@ -27,7 +29,11 @@ export function TaskGridCard({ task, effectiveConfig, actingId, onOpen, onRetry 
         <article className="product-collection-card task-center-card" data-tone={taskTone(task)}>
             <div className="task-center-card-media">
                 {thumbnailUrl ? (
-                    <MediaPreview src={thumbnailUrl} kind="image" loading="lazy" fallbackLabel={t("library.tasks.row.previewUnavailable")} />
+                    resourceStorageKeyFromUrl(thumbnailUrl) ? (
+                        <CachedResourceImage storageKey={resourceStorageKeyFromUrl(thumbnailUrl)} src={thumbnailUrl} variant="thumbnail-small" alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                    ) : (
+                        <MediaPreview src={thumbnailUrl} kind="image" loading="lazy" fallbackLabel={t("library.tasks.row.previewUnavailable")} />
+                    )
                 ) : isVideo && task.previewUrl ? (
                     <TaskVideoThumbnail src={task.previewUrl} />
                 ) : (

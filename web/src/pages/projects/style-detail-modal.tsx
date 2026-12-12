@@ -7,9 +7,9 @@ import { DRAMA_STYLE_CATEGORIES, DRAMA_STYLE_FORMS, findDramaStyle, parseDramaSt
 
 const DETAIL_ROWS = [
     { key: "medium", label: "画面媒介" },
-    { key: "world", label: "场景示例" },
+    { key: "world", label: "世界与环境" },
     { key: "look", label: "色彩光影" },
-    { key: "wardrobe", label: "服化道示例" },
+    { key: "wardrobe", label: "服饰与道具" },
     { key: "forbid", label: "常见偏差" },
 ] as const;
 
@@ -72,11 +72,13 @@ export function DramaStyleDetailModal({
                                 {style.name.replace(/^3D\s*/, "").slice(0, 2)}
                             </span>
                         ) : null}
-                        <div className="drama-style-detail-palette" aria-label="主色">
-                            {style.palette.map((color) => (
-                                <span key={color} style={{ background: color }} title={color} />
-                            ))}
-                        </div>
+                        {!style.cover ? (
+                            <div className="drama-style-detail-palette" aria-label="主色">
+                                {style.palette.map((color) => (
+                                    <span key={color} style={{ background: color }} title={color} />
+                                ))}
+                            </div>
+                        ) : null}
                     </div>
                     <div className="drama-style-detail-body">
                         <header className="drama-style-detail-head">
@@ -86,7 +88,7 @@ export function DramaStyleDetailModal({
                                     {style.hot ? (
                                         <span className="is-hot">
                                             <Flame className="size-3" />
-                                            爆款
+                                            精选
                                         </span>
                                     ) : null}
                                     {index >= 0 ? (
@@ -123,7 +125,7 @@ export function DramaStyleDetailModal({
                                 <dd className="is-prompt">{style.prompt}</dd>
                             </div>
                         </dl>
-                        <p className="drama-style-detail-note">生成时使用画面媒介和色彩光影。具体场景、服饰与道具以剧本和角色设定为准。{style.cover ? "" : "该风格暂无样图，左侧为主色示意。"}</p>
+                        <p className="drama-style-detail-note">选中后将完整风格带入策划、图片与视频。世界与服化道用于补全设计，已明确的人物、情节和造型遵循剧本。封面用于展示画风，不会把封面人物加入剧情。{style.cover ? "" : "自由组合左侧为主色示意。"}</p>
                         <footer className="drama-style-detail-foot">
                             <Button icon={<ChevronLeft className="size-4" />} disabled={!prevId} onClick={() => prevId && onNavigate(prevId)} aria-label="上一个风格" />
                             <Button icon={<ChevronRight className="size-4" />} disabled={!nextId} onClick={() => nextId && onNavigate(nextId)} aria-label="下一个风格" />

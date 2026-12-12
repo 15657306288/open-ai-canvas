@@ -11,7 +11,23 @@ import { type OSSConnectionTestResult, changesRequireOSSRetest, getS3PresetHints
 import { getAdminOSSSetting, updateAdminOSSSetting, type AdminOSSSetting, testAdminOSSConnection } from "@/services/api/auth";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { AdminStatusBadge, configuredSecretText, SettingsSectionCard } from "../components/admin-ui";
-import { accessKeySecretLabel, formValues, formatSettingTime, hasStorageChanges, isAdminOSSSetting, normalizeStoragePayload, providerDraftValues, storageProviderLabel, storageResponseMatches, type StoragePayload, validateStorageDraft, connectionInput, storageConfigurationReady, providerGuidance, accessKeyIdLabel } from "./storage-settings-model";
+import {
+    accessKeySecretLabel,
+    formValues,
+    formatSettingTime,
+    hasStorageChanges,
+    isAdminOSSSetting,
+    normalizeStoragePayload,
+    providerDraftValues,
+    storageProviderLabel,
+    storageResponseMatches,
+    type StoragePayload,
+    validateStorageDraft,
+    connectionInput,
+    storageConfigurationReady,
+    providerGuidance,
+    accessKeyIdLabel,
+} from "./storage-settings-model";
 import { type OSSFormValues, type StorageMode } from "./storage-settings-model";
 
 export { type OSSFormValues, type StorageMode, type StoragePayload } from "./storage-settings-model";
@@ -21,7 +37,7 @@ const STORAGE_MODES: Array<{ mode: StorageMode; label: string; short: string; de
     { mode: "aliyun", label: "阿里云 OSS", short: "对象存储", description: "新增资源写入阿里云 Bucket，可选 CDN 域名读取。" },
     { mode: "tencent", label: "腾讯云 COS", short: "对象存储", description: "新增资源写入腾讯云 Bucket，可由 Region 生成 Endpoint。" },
     { mode: "qiniu", label: "七牛云 Kodo", short: "对象存储", description: "新增资源上传到 Kodo；无绑定域名时由后端代理读取。" },
-    { mode: "volcengine", label: "火山引擎 TOS", short: "对象存储", description: "新增资源写入火山引擎 Bucket，可由 Region 生成 S3 兼容 Endpoint。" },
+    { mode: "volcengine", label: "火山引擎 TOS", short: "对象存储", description: "新增资源写入火山引擎 TOS Bucket，填 Region 即可生成 S3 兼容 Endpoint。" },
     { mode: "s3", label: "S3 兼容存储", short: "对象存储", description: "支持 AWS S3、Cloudflare R2、Backblaze B2、RustFS 与自定义 S3 Endpoint。" },
 ];
 
@@ -429,29 +445,29 @@ export default function StorageSettingsPage() {
                             </Form.Item>
 
                             {draftMode === "local" ? (
-                                    <div className="admin-storage-form-section">
-                                        <FormSectionTitle icon={<Globe2 className="size-4" />} title="公开访问根地址" description="用于生成本地资源的短时签名链接；填写站点根地址，不要附带 /api、查询参数或片段。" />
-                                        <div className="admin-storage-local-field">
-                                            <Form.Item label="服务器访问地址" extra="支持本机、局域网或公网地址，例如 http://192.168.1.10:8080。">
-                                                <div className="admin-storage-address-control">
-                                                    <Form.Item name="publicBaseUrl" noStyle>
-                                                        <Input aria-label="服务器访问地址" autoComplete="off" inputMode="url" placeholder="https://canvas.example.com" prefix={<Globe2 className="size-4 text-foreground/35" />} />
-                                                    </Form.Item>
-                                                    <Button
-                                                        ref={agentCommandRef("storageOrigin")}
-                                                        icon={<LocateFixed className="size-4" />}
-                                                        onClick={() => {
-                                                            const value = window.location.origin;
-                                                            form.setFieldValue("publicBaseUrl", value);
-                                                            setDirty(hasStorageChanges({ ...form.getFieldsValue(true), publicBaseUrl: value }, setting));
-                                                            setSaveError("");
-                                                        }}
-                                                    >
-                                                        使用当前地址
-                                                    </Button>
-                                                </div>
-                                            </Form.Item>
-                                        </div>
+                                <div className="admin-storage-form-section">
+                                    <FormSectionTitle icon={<Globe2 className="size-4" />} title="公开访问根地址" description="用于生成本地资源的短时签名链接；填写站点根地址，不要附带 /api、查询参数或片段。" />
+                                    <div className="admin-storage-local-field">
+                                        <Form.Item label="服务器访问地址" extra="支持本机、局域网或公网地址，例如 http://192.168.1.10:8080。">
+                                            <div className="admin-storage-address-control">
+                                                <Form.Item name="publicBaseUrl" noStyle>
+                                                    <Input aria-label="服务器访问地址" autoComplete="off" inputMode="url" placeholder="https://canvas.example.com" prefix={<Globe2 className="size-4 text-foreground/35" />} />
+                                                </Form.Item>
+                                                <Button
+                                                    ref={agentCommandRef("storageOrigin")}
+                                                    icon={<LocateFixed className="size-4" />}
+                                                    onClick={() => {
+                                                        const value = window.location.origin;
+                                                        form.setFieldValue("publicBaseUrl", value);
+                                                        setDirty(hasStorageChanges({ ...form.getFieldsValue(true), publicBaseUrl: value }, setting));
+                                                        setSaveError("");
+                                                    }}
+                                                >
+                                                    使用当前地址
+                                                </Button>
+                                            </div>
+                                        </Form.Item>
+                                    </div>
                                     <div className="admin-storage-context-note">
                                         <HardDrive className="size-4" aria-hidden="true" />
                                         <span>本地模式适合单机或共享数据卷部署。该地址只决定资源访问链接，不会移动现有文件或改变数据目录。</span>
@@ -480,31 +496,11 @@ export default function StorageSettingsPage() {
                                             </Form.Item>
                                         ) : null}
                                         <div className="admin-storage-form-grid is-location">
-                                            <Form.Item
-                                                name="region"
-                                                label="Region"
-                                                extra={
-                                                    draftMode === "tencent"
-                                                        ? "Endpoint 留空时由 Region 自动生成。"
-                                                        : draftMode === "qiniu"
-                                                          ? "无绑定域名时用于兼容 S3 的私有读取。"
-                                                          : draftMode === "volcengine"
-                                                            ? `Endpoint 留空时由 Region 自动生成。可选：${VOLCENGINE_TOS_REGION_HINT}。`
-                                                            : "按云厂商控制台显示值填写。"
-                                                }
-                                            >
+                                            <Form.Item name="region" label="Region" extra={draftMode === "tencent" || draftMode === "volcengine" ? "Endpoint 留空时由 Region 自动生成。" : draftMode === "qiniu" ? "无绑定域名时用于兼容 S3 的私有读取。" : "按云厂商控制台显示值填写。"}>
                                                 <Input
                                                     autoComplete="off"
                                                     placeholder={
-                                                        draftMode === "s3"
-                                                            ? getS3PresetHints(form.getFieldValue("s3Preset") || "custom").region
-                                                            : draftMode === "tencent"
-                                                              ? "ap-guangzhou"
-                                                              : draftMode === "qiniu"
-                                                                ? "z0 / cn-east-1"
-                                                                : draftMode === "volcengine"
-                                                                  ? "cn-beijing"
-                                                                  : "oss-cn-hangzhou"
+                                                        draftMode === "s3" ? getS3PresetHints(form.getFieldValue("s3Preset") || "custom").region : draftMode === "tencent" ? "ap-guangzhou" : draftMode === "volcengine" ? "cn-beijing / cn-shanghai / cn-guangzhou" : draftMode === "qiniu" ? "z0 / cn-east-1" : "oss-cn-hangzhou"
                                                     }
                                                 />
                                             </Form.Item>
@@ -536,8 +532,8 @@ export default function StorageSettingsPage() {
                                                         : draftMode === "tencent"
                                                           ? "可留空并由 Region 生成，也可填写完整 COS Endpoint。"
                                                           : draftMode === "volcengine"
-                                                            ? "可留空并由 Region 生成；控制台的原生 Endpoint 或 Bucket 域名会换算为同地域 tos-s3 地址。"
-                                                            : "必须填写完整的 http/https 地址，服务端会继续执行出站安全校验。"
+                                                            ? "可留空并由 Region 生成 https://tos-s3-<Region>.volces.com；必须使用 S3 兼容域名（tos-s3-），不要填 tos-cn-xxx 原生域名或带 Bucket 的地址。"
+                                                          : "必须填写完整的 http/https 地址，服务端会继续执行出站安全校验。"
                                                 }
                                             >
                                                 <Input
@@ -548,10 +544,10 @@ export default function StorageSettingsPage() {
                                                             ? getS3PresetHints(form.getFieldValue("s3Preset") || "custom").endpoint
                                                             : draftMode === "tencent"
                                                               ? "https://cos.ap-guangzhou.myqcloud.com"
+                                                              : draftMode === "volcengine"
+                                                                ? "https://tos-s3-cn-beijing.volces.com"
                                                               : draftMode === "qiniu"
                                                                 ? "https://up-z0.qiniup.com"
-                                                                : draftMode === "volcengine"
-                                                                  ? "https://tos-s3-cn-beijing.volces.com"
                                                                   : "https://oss-cn-hangzhou.aliyuncs.com"
                                                     }
                                                 />
@@ -563,21 +559,64 @@ export default function StorageSettingsPage() {
                                             >
                                                 <Input autoComplete="off" inputMode="url" placeholder="https://media.example.com" />
                                             </Form.Item>
-                                            <Form.Item name="cdnAuthMode" label="CDN 访问鉴权" extra="public 适用于 CDN 已公开或由 CDN 自行鉴权；qiniu 仅支持七牛私有下载签名。阿里云/腾讯云/火山引擎私有 CDN 暂不自动签名。">
+                                            <Form.Item
+                                                name="cdnAuthMode"
+                                                label="CDN 访问鉴权"
+                                                extra={
+                                                    draftMode === "volcengine"
+                                                        ? "火山引擎 A 类型：后端在验证登录与资源归属后签发短时 CDN URL。保存前必须在 CDN 控制台开启 URL 鉴权，并通过连接测试（未签名、过期、改路径均须被拒绝）。"
+                                                        : "阿里云 A 方式由后端在资源鉴权通过后签发短时 URL。"
+                                                }
+                                            >
                                                 <Select
                                                     options={[
                                                         { label: "未配置（回源或按兜底策略）", value: "" },
                                                         { label: "公开 CDN", value: "public" },
-                                                        { label: "七牛私有下载签名", value: "qiniu" },
+                                                        { label: "七牛私有下载签名", value: "qiniu", disabled: draftMode !== "qiniu" },
+												{ label: "阿里云 CDN A 方式", value: "aliyun_a", disabled: draftMode !== "aliyun" },
+												{ label: "火山引擎 CDN A 类型鉴权（私有签名）", value: "volcengine_a", disabled: draftMode !== "volcengine" },
                                                     ]}
                                                 />
                                             </Form.Item>
+										{(draftMode === "aliyun" || draftMode === "volcengine") && (
+											<>
+												<Form.Item name="cdnPrimaryKey" label={setting.hasCdnPrimaryKey ? `CDN 主 KEY（${configuredSecretText}）` : "CDN 主 KEY"} extra="留空保留已保存的 KEY；服务端加密保存，API 仅返回配置状态。">
+													<Input.Password autoComplete="new-password" placeholder={setting.hasCdnPrimaryKey ? "留空保留原 KEY" : draftMode === "volcengine" ? "火山引擎 CDN URL 鉴权主 KEY" : "阿里云 CDN 主 KEY"} />
+												</Form.Item>
+												<Form.Item name="cdnBackupKey" label={setting.hasCdnBackupKey ? `CDN 备用 KEY（${configuredSecretText}）` : "CDN 备用 KEY（可选）"}>
+													<Input.Password autoComplete="new-password" placeholder="留空保留现有设置" />
+												</Form.Item>
+												<Form.Item name="cdnUrlTtlSeconds" label="CDN URL 有效期（秒）" extra={draftMode === "volcengine" ? "必须与火山 CDN 控制台「签名有效时间」完全一致。" : undefined}>
+													<Input type="number" min={1} max={3600} step={1} />
+												</Form.Item>
+											</>
+										)}
+										{draftMode === "volcengine" && (
+											<>
+												<Form.Item name="cdnSignParam" label="签名参数名" extra="与火山 CDN 控制台「签名参数名」一致，控制台默认 sign。">
+													<Input autoComplete="off" spellCheck={false} placeholder="sign" />
+												</Form.Item>
+												<Form.Item name="cdnAuthAlgorithm" label="鉴权算法" extra="与火山 CDN 控制台「鉴权算法」一致，推荐 SHA256。">
+													<Select options={[{ label: "SHA256（推荐）", value: "sha256" }, { label: "MD5", value: "md5" }]} />
+												</Form.Item>
+											</>
+										)}
                                             <Form.Item name="requireCDN" label="必须走 CDN" valuePropName="checked" extra="开启后 CDN 鉴权配置不完整时直接失败，不会静默回源。">
                                                 <Switch checkedChildren="严格" unCheckedChildren="允许回源" />
                                             </Form.Item>
-                                            <Form.Item name="allowPrivateProxy" label="允许模型输入代理" valuePropName="checked" extra="仅允许服务端向第三方模型提交参考素材时读取私有源站。浏览器展示、复制、下载和本地处理始终直连 OSS/CDN，不会经平台中转媒体正文。">
+                                            <Form.Item
+                                                name="allowPrivateProxy"
+                                                label="允许模型输入代理"
+                                                valuePropName="checked"
+                                                extra="仅允许服务端向第三方模型提交参考素材时读取私有源站。浏览器展示、复制、下载和本地处理始终直连 OSS/CDN，不会经平台中转媒体正文。"
+                                            >
                                                 <Switch checkedChildren="允许" unCheckedChildren="禁止" />
                                             </Form.Item>
+                                            {draftMode === "aliyun" && (
+                                                <Form.Item name="privateMediaProxy" label="私有媒体后端读取" valuePropName="checked" extra="浏览器使用登录态和资源归属鉴权，通过 /api/resources/{id}/file 读取；需要私有 Bucket、HTTPS Endpoint，且不得配置 CDN。">
+                                                    <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                                                </Form.Item>
+                                            )}
                                         </div>
                                     </div>
 
@@ -607,7 +646,7 @@ export default function StorageSettingsPage() {
                                         ) : null}
                                     </div>
                                     <div className="admin-storage-form-section">
-                                        <FormSectionTitle icon={<Wifi className="size-4" />} title="连接验证" description="使用当前草稿执行最小读写测试；测试不会保存配置，也不会迁移已有资源。" />
+										<FormSectionTitle icon={<Wifi className="size-4" />} title="连接验证" description="使用当前草稿验证 OSS 读写；选择阿里云 CDN A 方式或火山引擎 CDN A 类型时，同时验证私有签名、拒绝访问及下载/预览缓存隔离。测试不会迁移已有资源。" />
                                         <div className="flex flex-wrap items-center gap-3">
                                             <Button icon={<Wifi className="size-4" />} loading={testing} disabled={saving || refreshing} onClick={() => void testConnection()}>
                                                 测试连接
@@ -618,8 +657,8 @@ export default function StorageSettingsPage() {
                                 </>
                             )}
                             <div className="admin-storage-form-section">
-                                <FormSectionTitle icon={<ShieldCheck className="size-4" />} title="用户自有存储" description="允许用户配置个人 S3 兼容存储；个人配置停用时仍回退到平台存储。" />
-                                <Form.Item name="allowUserS3" label="允许个人 S3 兼容存储" valuePropName="checked">
+                                <FormSectionTitle icon={<ShieldCheck className="size-4" />} title="用户自有存储" description="允许用户配置个人对象存储；个人配置停用时仍回退到平台存储。" />
+                                <Form.Item name="allowUserS3" label="允许个人对象存储" valuePropName="checked">
                                     <Switch checkedChildren="允许" unCheckedChildren="不允许" />
                                 </Form.Item>
                             </div>

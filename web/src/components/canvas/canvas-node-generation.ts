@@ -281,11 +281,9 @@ export function normalizeGenerationNodeMentionTokens(prompt: string, inputs: Nod
         const label = labelByNodeId.get(nodeId);
         return label ? `@${label}` : token;
     });
-    // 仅保留无普通图片时的既有别名；混合引用不能猜测旧的独立编号。
     return normalizeCharacterImageMentions(
         normalized,
-        slots.filter(({ input }) => input.type === "image").length,
-        slots.filter(({ input }) => input.type === "character").map(({ label }) => label),
+        slots.filter(({ input }) => input.type === "image" || input.type === "character").map(({ label }) => label),
     );
 }
 

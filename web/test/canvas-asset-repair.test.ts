@@ -71,6 +71,17 @@ afterEach(() => {
     useAssetStore.setState({ assets: [] });
 });
 
+test("pending preview uploads retain the original video, asset identity and layout", async () => {
+    const video = videoNode("generated", "generation-asset", "resource:original-video");
+    video.metadata = { ...video.metadata, prompt: "original prompt", videoPreview: { storageKey: "resource:pending-preview" } } as typeof video.metadata;
+    useCanvasStore.setState({ projects: [project("pending-upload", [video])] });
+    const before = useCanvasStore.getState().projects[0];
+    await expect(repairMissingCanvasVideoPreviews(new Set([before.id]), async () => ({ status: "pending" }) as never)).rejects.toThrow("仍在上传");
+    expect(useCanvasStore.getState().projects[0]).toBe(before);
+    expect(before.nodes[0].metadata?.assetId).toBe("generation-asset");
+    expect(before.nodes[0].metadata?.storageKey).toBe("resource:original-video");
+});
+
 describe("repairMissingCanvasAssets 增量会话", () => {
     test("节点声明不能掩盖素材库的真实绑定，错误配对会被重绑", () => {
         useAssetStore.setState({ assets: [videoAsset("asset-a", "resource:R1"), videoAsset("asset-c", "resource:R2")] });

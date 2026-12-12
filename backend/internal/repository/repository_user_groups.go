@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"yingce/backend/internal/model"
 )
 
@@ -41,6 +42,31 @@ func (r *Repository) UserGroupChannels() ([]model.UserGroupChannel, error) {
 	return rows, err
 }
 
+// UserGroupAccessSnapshot reads the group and bindings in one SQL statement.
+// This prevents cross-instance cache lag and gives the authorization decision a
+// consistent snapshot of a committed group update.
+func (r *Repository) UserGroupAccessSnapshot(code string) (*model.UserGroup, []string, error) {
+	var rows []struct {
+		model.UserGroup `gorm:"embedded"`
+		BoundChannelID  *string `gorm:"column:bound_channel_id"`
+	}
+	result := r.db.Table("user_groups AS ug").Select("ug.*, bindings.channel_id AS bound_channel_id").Joins("LEFT JOIN user_group_channels AS bindings ON bindings.group_id = ug.id").Where("ug.code = ?", code).Scan(&rows)
+	if result.Error != nil {
+		return nil, nil, result.Error
+	}
+	if len(rows) == 0 {
+		return nil, nil, gorm.ErrRecordNotFound
+	}
+	group := rows[0].UserGroup
+	channels := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.BoundChannelID != nil {
+			channels = append(channels, *row.BoundChannelID)
+		}
+	}
+	return &group, channels, nil
+}
+
 // SaveUserGroupWithChannels 创建或更新分组，并整体替换其渠道绑定。
 func (r *Repository) SaveUserGroupWithChannels(group *model.UserGroup, channelIDs []string, create bool) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
@@ -71,11 +97,21 @@ func (r *Repository) SaveUserGroupWithChannels(group *model.UserGroup, channelID
 // DeleteUserGroup 在同一事务内确认分组没有用户后删除分组和绑定；默认分组由 service 层禁止删除。
 func (r *Repository) DeleteUserGroup(id string, code string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&model.UserGroup{}, "id = ?", id).Error; err != nil {
+			return err
+		}
 		var count int64
 		if err := tx.Model(&model.User{}).Where("user_group = ?", code).Count(&count).Error; err != nil {
 			return err
 		}
 		if count > 0 {
+			return ErrUserGroupInUse
+		}
+		used, err := membershipReferencesGroup(tx, code)
+		if err != nil {
+			return err
+		}
+		if used {
 			return ErrUserGroupInUse
 		}
 		if err := tx.Where("group_id = ?", id).Delete(&model.UserGroupChannel{}).Error; err != nil {

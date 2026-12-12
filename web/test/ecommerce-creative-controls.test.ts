@@ -95,7 +95,7 @@ describe("commerce creative controls reach every execution path", () => {
         const edited = "用新的俯视构图，耳机置于桌面中央";
         const prompt = commerceImagePrompt(selected, { ...planned().images[0], prompt: edited, manualPrompt: true }, "可见黑色耳罩", "旧的金色背景");
         expect(prompt.startsWith(edited)).toBe(true);
-        expect(prompt).toContain("宋体/衬线");
+        expect(prompt).not.toContain("宋体/衬线");
         expect(prompt).toContain("纯图规则仍优先");
         expect(prompt).not.toContain(planned().images[0].copy);
         expect(prompt).not.toContain("旧的金色背景");

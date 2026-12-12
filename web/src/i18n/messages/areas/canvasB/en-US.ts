@@ -116,10 +116,13 @@ export const enUS: DeepStringRecord<typeof zhCN> = {
         manageLayers: "Manage layers",
     },
     imagePreview: {
+        interactionHint: "Scroll to zoom · Drag with the left mouse button when zoomed · Double-click to reset",
         loadingLabel: "Image loading",
         loadingHd: "Loading full-resolution image",
         unavailable: "The image can't be displayed right now",
         retryHint: "Close the preview and try again",
+        previous: "Previous image",
+        next: "Next image",
     },
     imageSettings: {
         count: "{{count}} images",

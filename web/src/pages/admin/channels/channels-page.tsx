@@ -710,13 +710,17 @@ export default function ChannelsPage() {
                         <Input disabled={Boolean(addingToWebsite)} placeholder="填写云端渠道 Base URL" />
                     </Form.Item>
                     {editingChannel?.websiteId && <p className="mb-4 text-xs text-foreground/55">修改地址、目录格式、代理或公共请求头会将当前 Key 分组移到独立网站。批量修改请使用“编辑网站”。</p>}
-                    <Form.Item name="apiFormat" label="模型目录格式">
+                    <Form.Item name="apiFormat" label="模型目录格式" extra="Bria 可拉取完整 API 目录；渠道启用仅为画布专用媒体处理节点提供后端连接，不加入普通图片、视频创作模型。拉取目录不会验证密钥或自动开通付费能力。">
                         <Select
                             disabled={Boolean(addingToWebsite)}
                             options={[
                                 { value: "openai", label: "OpenAI /models" },
                                 { value: "gemini", label: "Gemini models" },
+                                { value: "bria", label: "Bria API Catalog" },
                             ]}
+                            onChange={(value) => {
+                                if (value === "bria") form.setFieldValue("baseUrl", "https://engine.prod.bria-api.com");
+                            }}
                         />
                     </Form.Item>
                     <Form.Item

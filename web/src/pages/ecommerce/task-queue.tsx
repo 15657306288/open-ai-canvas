@@ -2,6 +2,7 @@ import { Button, Popover, Progress, Segmented, Spin } from "antd";
 import { CheckCircle2, Clock3 } from "lucide-react";
 import { QueueIcon } from "@/components/ui/ecommerce-icons";
 import { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { parseBackendGenerationResult } from "@/services/api/generation-task";
 import { listEcommerceProjectPage, projectPlan, type EcommerceProject } from "@/services/api/ecommerce";
 import { resolveResourceVariantUrl } from "@/services/api/resources";
@@ -24,6 +25,7 @@ function taskThumbnail(task?: GenerationTask) {
 
 /** activeCount：当前项目正在生成的图片数，按钮角标实时显示，不必先打开面板。 */
 export function EcommerceTaskQueue({ onView, activeCount = 0 }: { onView: (project: EcommerceProject, imageId: string) => void; activeCount?: number }) {
+    const { t } = useTranslation();
     const [open, setOpen] = useState(false);
     const [tab, setTab] = useState<"active" | "completed">("active");
     const [rows, setRows] = useState<QueueRow[]>([]);
@@ -68,11 +70,11 @@ export function EcommerceTaskQueue({ onView, activeCount = 0 }: { onView: (proje
                 <div className="commerce-queue-panel">
                     <header>
                         <div>
-                            <strong>队列任务</strong>
-                            <span>最近 50 个项目的图片进度</span>
+                            <strong>{t("ecommerce.queue.title")}</strong>
+                            <span>{t("ecommerce.queue.subtitle")}</span>
                         </div>
                         <Button size="small" onClick={() => void refresh()} loading={loading}>
-                            刷新
+                            {t("common.refresh")}
                         </Button>
                     </header>
                     <Segmented
@@ -84,7 +86,8 @@ export function EcommerceTaskQueue({ onView, activeCount = 0 }: { onView: (proje
                             {
                                 label: (
                                     <span className="commerce-queue-tab">
-                                        进行中<span className="commerce-count-badge is-neutral">{active.length}</span>
+                                        {t("ecommerce.queue.active")}
+                                        <span className="commerce-count-badge is-neutral">{active.length}</span>
                                     </span>
                                 ),
                                 value: "active",
@@ -92,7 +95,8 @@ export function EcommerceTaskQueue({ onView, activeCount = 0 }: { onView: (proje
                             {
                                 label: (
                                     <span className="commerce-queue-tab">
-                                        已完成<span className="commerce-count-badge is-neutral">{completed.length}</span>
+                                        {t("ecommerce.queue.completed")}
+                                        <span className="commerce-count-badge is-neutral">{completed.length}</span>
                                     </span>
                                 ),
                                 value: "completed",
@@ -110,9 +114,9 @@ export function EcommerceTaskQueue({ onView, activeCount = 0 }: { onView: (proje
                                     </div>
                                     <div className="commerce-queue-detail">
                                         <strong>
-                                            {row.project.name || "电商项目"} · 第 {row.index + 1} 张
+                                            {row.project.name || t("ecommerce.queue.untitledProject")} · {t("ecommerce.queue.imageIndex", { index: row.index + 1 })}
                                         </strong>
-                                        <span>{finished(row.task) ? "图片生成成功" : row.task?.stage || (row.task?.status === "queued" ? "排队中" : "生成中")}</span>
+                                        <span>{finished(row.task) ? t("ecommerce.queue.succeeded") : row.task?.stage || (row.task?.status === "queued" ? t("ecommerce.queue.queued") : t("ecommerce.queue.running"))}</span>
                                         {!finished(row.task) ? <Progress percent={Math.max(0, Math.min(100, Math.round(row.task?.progress || 0)))} size="small" showInfo={false} /> : null}
                                     </div>
                                     <Button
@@ -122,19 +126,19 @@ export function EcommerceTaskQueue({ onView, activeCount = 0 }: { onView: (proje
                                             onView(row.project, row.imageId);
                                         }}
                                     >
-                                        查看
+                                        {t("ecommerce.queue.view")}
                                     </Button>
                                 </div>
                             ))
                         ) : (
-                            <div className="commerce-queue-empty">{loading ? <Spin size="small" /> : tab === "active" ? "目前没有进行中的图片" : "暂无已完成图片"}</div>
+                            <div className="commerce-queue-empty">{loading ? <Spin size="small" /> : tab === "active" ? t("ecommerce.queue.emptyActive") : t("ecommerce.queue.emptyCompleted")}</div>
                         )}
                     </div>
                 </div>
             }
         >
-            <Button className="commerce-queue-trigger" icon={<QueueIcon size={16} />} aria-label={badge ? `队列任务，${badge} 张图片生成中` : "队列任务"}>
-                队列任务
+            <Button className="commerce-queue-trigger" icon={<QueueIcon size={16} />} aria-label={badge ? t("ecommerce.queue.activeLabel", { count: badge }) : t("ecommerce.queue.title")}>
+                {t("ecommerce.queue.title")}
                 {badge ? (
                     <span key={badge} className="commerce-queue-badge" aria-hidden="true">
                         {badge > 99 ? "99+" : badge}

@@ -51,10 +51,17 @@ mock.module("@/services/api/logical-models", () => ({
     },
 }));
 const composer = await import("../../src/pages/workbench/workbench-composer");
+const resourceApi = await import("../../src/services/api/resources");
+mock.module("@/services/api/resources", () => ({ ...resourceApi, uploadResourceFile: async (file: File) => ({ id: `uploaded-${file.name}` }) }));
+let addFiles: undefined | ((files: File[]) => void);
 let submit: undefined | (() => void);
 let setPrompt: undefined | ((value: string) => void);
 mock.module("../../src/pages/workbench/workbench-composer", () => ({
     ...composer,
+    ReferenceSection: (props: { onDropFiles(files: File[]): void }) => {
+        addFiles = props.onDropFiles;
+        return null;
+    },
     ComposerFooter: (props: { onSubmit(): void }) => {
         submit = props.onSubmit;
         return null;
@@ -72,68 +79,96 @@ const { defaultModelCapabilityConfig } = await import("../../src/lib/model-capab
 const { WorkbenchPage } = await import("../../src/pages/workbench/image-workbench-page");
 useUserStore.setState({ features: { ...useUserStore.getState().features, creditsEnabled: true } });
 try {
-    for (const supportedAudio of [false, true]) {
-        const protocol = "newapi-channel-2";
-        const capability = defaultModelCapabilityConfig(protocol);
-        capability.video!.duration = { selection: "enum", values: [5, 10], default: 5 };
-        capability.video!.ratios = ["16:9"];
-        capability.video!.defaultRatio = "16:9";
-        capability.video!.resolutions = ["720p"];
-        capability.video!.defaultResolution = "720p";
-        capability.video!.generateAudio = { supported: supportedAudio, default: false };
-        capability.video!.watermark = { supported: false, default: false };
-        config = {
-            ...stores.defaultConfig,
-            videoGenerateAudio: "true",
-            videoWatermark: "true",
-            model: "test::model",
-            videoModel: "test::model",
-            channels: [
-                stores.createModelChannel({
-                    id: "test",
-                    scope: "system",
-                    baseUrl: "/api",
-                    apiKey: "fixture-only",
-                    models: ["model"],
-                    modelCosts: [{ model: "model", capability: "video", protocol, capabilityConfig: capability, billingMode: "fixed_request", unitPriceMicrocredits: 0 }],
-                }),
-            ],
-        };
-        useCreationPreferencesStore.setState({ hydrated: true, preferences: { video: { seconds: "30", ratio: "21:9", videoQuality: "2K" } } });
-        const host = document.createElement("div");
-        document.body.append(host);
-        const root = createRoot(host);
-        try {
-            await act(async () =>
-                root.render(
-                    <MemoryRouter>
-                        <WorkbenchPage kind="video" />
-                    </MemoryRouter>,
-                ),
-            );
-            assert.ok(setPrompt);
-            assert.ok(submit);
-            await act(async () => setPrompt!("测试提示词"));
-            await act(async () => submit!());
-            const request = requests.pop();
-            assert.ok(request, errors.join(";"));
-            const expected = { seconds: 5, ratio: "16:9", resolution: "720p" };
-            assert.equal(request.parameters.seconds, expected.seconds);
-            assert.equal(request.parameters.ratio, expected.ratio);
-            assert.equal(request.parameters.resolution, expected.resolution);
-            assert.equal(request.parameters.generateAudio, supportedAudio ? true : undefined);
-            assert.equal(request.parameters.watermark, undefined);
-            const quote = quotes.at(-1)!;
-            assert.ok(quote);
-            assert.equal(quote.intent.options.videoSeconds, expected.seconds);
-            assert.equal(quote.intent.options.size, expected.ratio);
-            assert.equal(quote.intent.options.vquality, expected.resolution);
-            assert.equal(quote.intent.options.videoGenerateAudio, supportedAudio ? true : undefined);
-        } finally {
-            await act(async () => root.unmount());
-            host.remove();
+    for (const embedded of [false, true])
+        for (const supportedAudio of [false, true]) {
+            const protocol = "newapi-channel-2";
+            const capability = defaultModelCapabilityConfig(protocol);
+            capability.video!.duration = { selection: "enum", values: [5, 10], default: 5 };
+            capability.video!.ratios = ["16:9"];
+            capability.video!.defaultRatio = "16:9";
+            capability.video!.resolutions = ["720p"];
+            capability.video!.defaultResolution = "720p";
+            capability.video!.generateAudio = { supported: supportedAudio, default: false };
+            capability.video!.watermark = { supported: false, default: false };
+            capability.video!.references.maxImages = 3;
+            capability.video!.references.maxVideos = 2;
+            capability.video!.references.maxAudios = 2;
+            config = {
+                ...stores.defaultConfig,
+                videoGenerateAudio: "true",
+                videoWatermark: "true",
+                model: "test::model",
+                videoModel: "test::model",
+                channels: [
+                    stores.createModelChannel({
+                        id: "test",
+                        scope: "system",
+                        baseUrl: "/api",
+                        apiKey: "fixture-only",
+                        models: ["model"],
+                        modelCosts: [{ model: "model", capability: "video", protocol, capabilityConfig: capability, billingMode: "fixed_request", unitPriceMicrocredits: 0 }],
+                    }),
+                ],
+            };
+            useCreationPreferencesStore.setState({ hydrated: true, preferences: { video: { seconds: "30", ratio: "21:9", videoQuality: "2K" } } });
+            const host = document.createElement("div");
+            document.body.append(host);
+            const root = createRoot(host);
+            try {
+                await act(async () =>
+                    root.render(
+                        <MemoryRouter>
+                            <WorkbenchPage
+                                kind="video"
+                                renderComposer={
+                                    embedded
+                                        ? ({ inputs, settings, footer }) => (
+                                              <>
+                                                  {inputs}
+                                                  {settings}
+                                                  {footer}
+                                              </>
+                                          )
+                                        : undefined
+                                }
+                            />
+                        </MemoryRouter>,
+                    ),
+                );
+                assert.ok(setPrompt);
+                assert.ok(submit);
+                await act(async () => setPrompt!("测试提示词"));
+                assert.ok(addFiles);
+                await act(async () => addFiles!([new File(["image"], "image.png", { type: "image/png" }), new File(["video"], "video.mp4", { type: "video/mp4" }), new File(["audio"], "audio.mp3", { type: "audio/mpeg" })]));
+                await act(async () => submit!());
+                const request = requests.pop();
+                assert.ok(request, errors.join(";"));
+                assert.ok(request.clientSubmissionId, "每个生成槽位必须有可恢复的提交编号");
+                const expected = { seconds: 5, ratio: "16:9", resolution: "720p" };
+                assert.equal(request.parameters.seconds, expected.seconds);
+                assert.equal(request.parameters.ratio, expected.ratio);
+                assert.equal(request.parameters.resolution, expected.resolution);
+                assert.equal(request.parameters.generateAudio, supportedAudio ? true : undefined);
+                assert.equal(request.parameters.watermark, undefined);
+                assert.deepEqual(
+                    request.references.map(({ resourceId, kind, role }) => ({ resourceId, kind, role })),
+                    [
+                        { resourceId: "uploaded-image.png", kind: "image", role: "first_frame" },
+                        { resourceId: "uploaded-video.mp4", kind: "video", role: "reference" },
+                        { resourceId: "uploaded-audio.mp3", kind: "audio", role: "reference" },
+                    ],
+                );
+                const quote = quotes.at(-1)!;
+                assert.ok(quote);
+                assert.equal(quote.intent.options.videoSeconds, expected.seconds);
+                assert.equal(quote.intent.options.size, expected.ratio);
+                assert.equal(quote.intent.options.vquality, expected.resolution);
+                assert.equal(quote.intent.options.videoGenerateAudio, supportedAudio ? true : undefined);
+            } finally {
+                await act(async () => root.unmount());
+                host.remove();
+            }
         }
-    }
     console.log("workbench video submission: passed");
 } finally {
     dom.happyDOM.abort();

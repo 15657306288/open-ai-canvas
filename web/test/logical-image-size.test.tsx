@@ -4,7 +4,7 @@ import { ImageSizePicker } from "../src/components/image-size-picker";
 import { IMAGE_RATIOS, imagePresetForRatio, imageSizeConfigWithPresets, imageTierAvailable } from "../src/lib/image-size-presets";
 import { defaultImageCapabilityConfig } from "../src/lib/model-capabilities";
 import { projectLogicalCapability } from "../src/lib/user-session";
-import { capabilitySpecFromChannelModel, mergeCapabilitySpecs } from "../src/pages/admin/logical-models/model-routing-capabilities";
+import { capabilitySpecFromChannelModel, mergeCapabilitySpecs } from "../src/lib/capability-specs";
 import type { ChannelModel } from "../src/services/api/wallet";
 
 function channelModelWithPresets(): ChannelModel {

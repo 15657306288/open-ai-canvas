@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { forwardRef, useImperativeHandle, useRef } from "react";
 import { Excalidraw, exportToBlob, getNonDeletedElements, serializeAsJSON } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
@@ -12,6 +13,7 @@ const DRAWING_RENDER_PADDING = 24;
 const EXCALIDRAW_LANG_CODES: Record<AppLocale, string> = { "zh-CN": "zh-CN", "en-US": "en", "fr-FR": "fr-FR", "de-DE": "de-DE", "ja-JP": "ja-JP", "ko-KR": "ko-KR" };
 
 export const CanvasDrawingExcalidrawEditor = forwardRef<CanvasDrawingEditorHandle, CanvasDrawingEditorProps>(function CanvasDrawingExcalidrawEditor({ snapshot, colorScheme, onReady }, ref) {
+    useTranslation();
     const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
     const initializedRef = useRef(false);
 

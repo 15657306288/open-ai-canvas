@@ -2,6 +2,7 @@ package app
 
 import "yingce/backend/internal/model"
 
+// AnalyticsFinance summarizes settled user revenue, known cost, and resulting profit.
 type AnalyticsFinance struct {
 	SettledOrders       int      `json:"settledOrders"`
 	CostedOrders        int      `json:"costedOrders"`
@@ -12,9 +13,9 @@ type AnalyticsFinance struct {
 }
 
 type analyticsFinancialRecord struct {
-	Log     model.ApiCallLog
-	Revenue int64
-	Cost    *int64
+	Log      model.ApiCallLog
+	Revenue  int64
+	Cost     *int64
 }
 
 // 一个订单的重试、轮询不能重复计入收入；只归属实际结算渠道。

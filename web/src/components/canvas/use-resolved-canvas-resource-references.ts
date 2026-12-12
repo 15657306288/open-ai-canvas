@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { loadCanvasDrawingPreview } from "@/lib/canvas/canvas-drawing-storage";
 import { getResourceAccess, resolveResourceAccessURL, resourceIdFromStorageKey } from "@/services/api/resources";
+import { resolveImagePreviewUrl } from "@/services/image-storage";
+import { hydrateCanvasVideoPreview } from "@/services/canvas-video-preview";
 import { resolveImageUrl } from "@/services/image-storage";
 import { translate } from "@/i18n";
 
@@ -44,27 +46,30 @@ export function reportResourcePreviewFailure(url: string) {
     if (refreshed) previewFailureListeners.forEach((listener) => listener());
 }
 
-export function useResolvedCanvasResourceReferences(references: CanvasResourceReference[], options?: { projectId?: string }) {
+export function useResolvedCanvasResourceReferences(references: CanvasResourceReference[], options?: { projectId?: string; resolvePreviews?: boolean }) {
     const projectId = options?.projectId;
+    const resolvePreviews = options?.resolvePreviews ?? true;
     const [refreshEpoch, setRefreshEpoch] = useState(0);
     useEffect(() => {
+        if (!resolvePreviews) return;
         const listener = () => setRefreshEpoch((value) => value + 1);
         previewFailureListeners.add(listener);
         return () => {
             previewFailureListeners.delete(listener);
         };
-    }, []);
+    }, [resolvePreviews]);
     const requests = useMemo(
-        () => references.flatMap((reference) => {
-            const identity = previewIdentity(reference, projectId);
-            return identity ? [{ reference, identity }] : [];
-        }),
+        () =>
+            references.flatMap((reference) => {
+                const identity = previewIdentity(reference, projectId);
+                return identity ? [{ reference, identity }] : [];
+            }),
         [projectId, references],
     );
     const [resolvedById, setResolvedById] = useState<Record<string, ResolvedPreview>>({});
 
     useEffect(() => {
-        if (!requests.length) return;
+        if (!resolvePreviews || !requests.length) return;
         let cancelled = false;
         void Promise.all(
             requests.map(async ({ reference, identity }) => ({
@@ -88,15 +93,18 @@ export function useResolvedCanvasResourceReferences(references: CanvasResourceRe
         return () => {
             cancelled = true;
         };
-    }, [projectId, requests, refreshEpoch]);
+    }, [projectId, requests, refreshEpoch, resolvePreviews]);
 
     return useMemo(
-        () => references.map((reference) => {
-            const identity = previewIdentity(reference, projectId);
-            const resolved = identity ? resolvedById[reference.id] : undefined;
-            return resolved?.identity === identity && resolved.url !== reference.previewUrl ? { ...reference, previewUrl: resolved.url } : reference;
-        }),
-        [projectId, references, resolvedById],
+        () =>
+            !resolvePreviews
+                ? references
+                : references.map((reference) => {
+                      const identity = previewIdentity(reference, projectId);
+                      const resolved = identity ? resolvedById[reference.id] : undefined;
+                      return resolved?.identity === identity && resolved.url !== reference.previewUrl ? { ...reference, previewUrl: resolved.url } : reference;
+                  }),
+        [projectId, references, resolvePreviews, resolvedById],
     );
 }
 
@@ -107,6 +115,9 @@ function previewIdentity(reference: CanvasResourceReference, projectId?: string)
         return `drawing:${projectId}:${reference.drawingId}:${reference.drawingRevision || 0}`;
     }
     const storageKey = reference.kind === "video" ? reference.previewStorageKey : reference.storageKey;
+    if (reference.kind === "video" && reference.active && !storageKey && !reference.previewUrl && (reference.storageKey || reference.mediaUrl)) {
+        return `video-poster:${reference.storageKey || reference.mediaUrl}`;
+    }
     if (!storageKey || !["image", "video", "character"].includes(reference.kind)) return "";
     return `${reference.kind}:${storageKey}`;
 }
@@ -121,12 +132,24 @@ function resolveReferencePreview(reference: CanvasResourceReference, identity: s
         // 绘图预览按修订号区分且是本地 data URL，不会过期。
         resolving = loadCanvasDrawingPreview(projectId, reference.drawingId).then((preview) => (preview ? blobToDataUrl(preview) : ""));
         expiresAt = Number.POSITIVE_INFINITY;
+    } else if (identity.startsWith("video-poster:")) {
+        resolving = hydrateCanvasVideoPreview({ id: reference.nodeId, metadata: { storageKey: reference.storageKey, content: reference.mediaUrl } }).then(async (result) => {
+            if (!result) return "";
+            if (!result.localUrl.startsWith("blob:")) return result.localUrl;
+            try {
+                const response = await fetch(result.localUrl);
+                return await blobToDataUrl(await response.blob());
+            } finally {
+                URL.revokeObjectURL(result.localUrl);
+            }
+        });
+        expiresAt = Date.now() + STORAGE_PREVIEW_CACHE_MS;
     } else {
         const storageKey = reference.kind === "video" ? reference.previewStorageKey : reference.storageKey;
         resolving =
             pendingForceRefresh.delete(identity) && resourceIdFromStorageKey(storageKey)
-                ? getResourceAccess(storageKey, "display", "original", "", { forceRefresh: true }).then((access) => resolveResourceAccessURL(access.url))
-                : resolveImageUrl(storageKey, "", { cacheMiss: true });
+                ? getResourceAccess(storageKey, "display", "thumbnail", "", { forceRefresh: true }).then((access) => resolveResourceAccessURL(access.url))
+                : resolveImagePreviewUrl(storageKey, "");
         expiresAt = Date.now() + STORAGE_PREVIEW_CACHE_MS;
     }
     const entry: CachedPreview = { promise: Promise.resolve(""), expiresAt };

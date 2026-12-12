@@ -78,6 +78,7 @@ export type WorkbenchToolDirectory = {
 
 export type CreateWorkbenchTaskInput = {
     ecommerceProjectId?: string;
+    clientSubmissionId?: string;
     kind: WorkbenchKind;
     toolId?: string;
     presetId?: string;
@@ -96,12 +97,13 @@ export type CreateWorkbenchTaskInput = {
     }>;
     /** 一次提交拆成多个任务时共用的批次标识，只用于列表分组，不影响准入和计费。 */
     batch?: WorkbenchTaskBatch;
-    maskResourceId?: string;
-    interiorStage?: "clear" | "render";
-    parentTaskId?: string;
 };
 
 export type WorkbenchTaskBatch = { id: string; index: number; count: number };
+
+export function deleteTryOnBatch(id: string) {
+    return http.delete<{ assetIds: string[] }>(`/workbench/tryon/batches/${encodeURIComponent(id)}`);
+}
 
 export async function listWorkbenchTasks(kind: WorkbenchKind, limit = 100, activeOnly = false, signal?: AbortSignal) {
     const pageSize = Number.isFinite(limit) ? Math.max(1, Math.min(100, Math.trunc(limit))) : 100;

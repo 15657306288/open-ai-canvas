@@ -11,6 +11,20 @@ func cloudAgentUsageEvent(runID, kind, tool string, payload map[string]any) Clou
 	return CloudAgentEvent{RunID: runID, Type: kind, Payload: payload}
 }
 
+func TestCloudAgentSkillUsageLastActualRead(t *testing.T) {
+	first := time.Date(2026, 10, 17, 10, 0, 0, 0, time.UTC)
+	last := first.Add(time.Hour)
+	events := []CloudAgentEvent{
+		{RunID: "run", Type: "tool_completed", CreatedAt: first, Payload: map[string]any{"toolName": "skill_read_file", "skillId": "skill"}},
+		{RunID: "run", Type: "tool_failed", CreatedAt: last.Add(time.Hour), Payload: map[string]any{"toolName": "skill_read_file", "skillId": "skill"}},
+		{RunID: "run", Type: "tool_completed", CreatedAt: last, Payload: map[string]any{"toolName": "skill_read_file", "skillId": "skill"}},
+	}
+	usage := cloudAgentSkillUsageFromEvents(events)
+	if len(usage.Skills) != 1 || usage.Skills[0].LastUsedAt == nil || !usage.Skills[0].LastUsedAt.Equal(last) || usage.Skills[0].ReadCalls != 2 {
+		t.Fatalf("last successful read = %+v", usage.Skills)
+	}
+}
+
 func TestCloudAgentSkillUsageAggregatesLoadSearchAndReads(t *testing.T) {
 	events := []CloudAgentEvent{
 		cloudAgentUsageEvent("run-1", "tool_completed", "skills_load", map[string]any{

@@ -61,29 +61,21 @@ describe("workspace route loading", () => {
         expect(calls).toBe(1);
     });
 
-    test("mounts the creation page with TV Show at root while preserving template and guide routes", () => {
+    test("keeps the creation page at root and preserves the create compatibility route", () => {
         const router = source("../src/router.tsx");
         const navigation = source("../src/components/layout/workspace-sidebar-nav.tsx");
 
         expect(router).toContain('{ path: "/", element: deferred(<CreatePage />) }');
         expect(router).toContain('{ path: "/create", element: deferred(<CreatePage />) }');
-        expect(router).toContain('{ path: "/inspirations", element: deferred(<InspirationsPage />) }');
-        expect(router).toContain('{ path: "/ai-video-templates", element: deferred(<AIVideoTemplatesPage />) }');
-        expect(router).toContain('{ path: "/ai-video-templates/:slug", element: deferred(<AIVideoTemplateDetailPage />) }');
-        expect(router).toContain('{ path: "/skills/guide/:slug", element: deferred(<SkillGuidePage />) }');
-        expect(router).toContain("<RequireAuth allowAnonymous={isGuestWorkspacePath(pathname)}>");
+        expect(router).toContain('pathname === "/" || pathname === "/create" ? workspace : <RequireAuth>{workspace}</RequireAuth>');
+        expect(router).toContain("<UserLayout>");
         expect(router).toContain('{ path: "/assets", element: <RequireAuth>{deferred(<AssetsPage />)}</RequireAuth> }');
         expect(router).toMatch(/path: "\/canvas\/:id",\s+element: \(\s+<RequireAuth>\s+<CanvasProjectPage \/>\s+<\/RequireAuth>\s+\),/);
+        expect(router).not.toContain('path: "/home"');
+        expect(router).not.toContain("HomePage");
         expect(navigation).toContain('{ ...toolItem("create", "/", t), id: "home", title: t("nav.sidebar.home") }');
-        expect(navigation).toContain('{ id: "ai-video-templates", title: "视频模板", icon: Film, to: "/ai-video-templates" }');
-        expect(navigation).toContain('{ id: "inspirations", title: "灵感广场", icon: Sparkles, to: "/inspirations" }');
-        // 灵感广场位于「资源与工具」分组下，点击品牌「小影」始终重置回首页。
-        const toolsHeadingPos = navigation.indexOf('heading: t("nav.sidebar.headingTools")');
-        const inspirationsPos = navigation.indexOf('{ id: "inspirations", title: "灵感广场", icon: Sparkles, to: "/inspirations" }');
-        expect(toolsHeadingPos).toBeGreaterThan(-1);
-        expect(inspirationsPos).toBeGreaterThan(toolsHeadingPos);
-        expect(navigation).toContain("dispatchWorkspaceHomeReset()");
-        expect(source("../src/components/layout/workspace-top-bar.tsx")).toContain("dispatchWorkspaceHomeReset");
+        expect(navigation).not.toContain('to: "/create"');
+        expect(navigation).not.toContain('to: "/home"');
     });
 
     test("preloads canvas detail and paints opening feedback before navigation", () => {

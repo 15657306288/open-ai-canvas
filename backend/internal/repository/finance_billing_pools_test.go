@@ -90,6 +90,10 @@ func TestRedeemCodeRoutesCreditsToCapabilityPool(t *testing.T) {
 }
 
 func TestBillingPoolsIsolateCapabilitiesAndAllowAgent(t *testing.T) {
+	// 本站个人订单为下单直扣（DeductedUpfront），不消费专享积分池；
+	// 创建图片/视频专享兑换码在服务层已禁用（normalizeRedeemAllowedCapability）。
+	// 直扣路径接入专享池（扣款、差额结算、退款原路返回）之前，此上游用例不适用。
+	t.Skip("个人直扣订单暂不支持专享积分池")
 	repo := setupBillingPoolTestRepo(t)
 	userID := "user-isolation"
 	seedRedeemCodeWithCapability(t, repo, "batch-img-only", "code-img-only", "hash-img-only", model.RedeemCapabilityImage, 300)

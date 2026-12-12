@@ -3,3 +3,7 @@
 import { useLocaleStore } from "@/stores/use-locale-store";
 
 useLocaleStore.setState({ locale: "zh-CN" });
+
+// 组件经 react-i18next 的 useTranslation 取文案时需要已初始化的全局实例（应用里由 app-providers 引入）；
+// 在固定语言之后再加载，保证实例以 zh-CN 初始化。
+await import("@/i18n");

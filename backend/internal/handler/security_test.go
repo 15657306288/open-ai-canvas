@@ -58,8 +58,8 @@ func TestAuthorizeCustomRelayAllowsModelsAndAgentEndpoints(t *testing.T) {
 		{method: http.MethodGet, target: "https://api.example.com/v1/video/generations/task-1", apiFormat: "openai"},
 		{method: http.MethodPost, target: "https://api.x.ai/v1/videos/generations", apiFormat: "openai", contentType: "application/json"},
 		{method: http.MethodGet, target: "https://api.x.ai/v1/videos/request-1", apiFormat: "openai"},
-		{method: http.MethodPost, target: "https://api.novita.ai/v3/video/create", apiFormat: "openai", contentType: "application/json"},
-		{method: http.MethodGet, target: "https://api.novita.ai/v3/async/task-result?task_id=task-1", apiFormat: "openai"},
+		{method: http.MethodPost, target: "https://api.novita-ai.relay.example.invalid/v3/video/create", apiFormat: "openai", contentType: "application/json"},
+		{method: http.MethodGet, target: "https://api.novita-ai.relay.example.invalid/v3/async/task-result?task_id=task-1", apiFormat: "openai"},
 		{method: http.MethodPost, target: "https://ark.cn-beijing.volces.com/api/v3/images/generations", apiFormat: "openai", contentType: "application/json"},
 		{method: http.MethodPost, target: "https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks", apiFormat: "openai", contentType: "application/json"},
 		{method: http.MethodGet, target: "https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks/task-1", apiFormat: "openai"},
@@ -116,8 +116,8 @@ func TestAuthorizeCustomRelayRejectsArbitraryRequestsAndCredentialQueries(t *tes
 		{method: http.MethodPost, target: "https://api.example.com/v1/account", apiFormat: "openai", contentType: "multipart/form-data; boundary=test"},
 		{method: http.MethodPost, target: "https://api.example.com/v1/../account/chat/completions", apiFormat: "openai", contentType: "application/json"},
 		{method: http.MethodPost, target: "https://api.example.com/v1/models/gemini:streamGenerateContent?alt=sse&token=secret", apiFormat: "gemini", contentType: "application/json"},
-		{method: http.MethodGet, target: "https://api.novita.ai/v3/async/task-result?task_id=task-1&api_key=secret", apiFormat: "openai"},
-		{method: http.MethodGet, target: "https://api.novita.ai/v3/async/task-result", apiFormat: "openai"},
+		{method: http.MethodGet, target: "https://api.novita-ai.relay.example.invalid/v3/async/task-result?task_id=task-1&api_key=secret", apiFormat: "openai"},
+		{method: http.MethodGet, target: "https://api.novita-ai.relay.example.invalid/v3/async/task-result", apiFormat: "openai"},
 	}
 	for _, test := range tests {
 		target, err := url.Parse(test.target)
@@ -238,5 +238,17 @@ func TestAuthorizeSystemProxyLimitsPluginProtocolsToDeclaredPaths(t *testing.T) 
 	}
 	if err := authorizeSystemProxy(channel, "deepseek-chat", declared, http.MethodPost, "/chat/completions", "application/json", []byte(`{"model":"unapproved"}`)); err == nil {
 		t.Fatal("declared path must still require an authorized model")
+	}
+}
+func TestAuthorizeSystemProxyBlocksBriaChannel(t *testing.T) {
+	channel := &model.ModelChannel{APIFormat: "bria", ModelsJSON: `["/v2/image/edit/remove_background"]`}
+	for _, item := range []struct{ method, path string }{
+		{http.MethodGet, "/models"},
+		{http.MethodPost, "/images/generations"},
+		{http.MethodPost, "/v2/image/edit/remove_background"},
+	} {
+		if err := authorizeSystemProxy(channel, "bria-v2-image-edit-remove-background", nil, item.method, item.path, "application/json", []byte(`{"model":"/v2/image/edit/remove_background"}`)); err == nil {
+			t.Fatalf("Bria system proxy accepted %s %s", item.method, item.path)
+		}
 	}
 }

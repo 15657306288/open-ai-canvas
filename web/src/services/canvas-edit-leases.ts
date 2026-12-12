@@ -133,6 +133,15 @@ export function createCanvasEditLeaseClient(deps: Dependencies) {
             }
             emit();
         },
+        discardLocalDraft(canvasId: string, versions: Record<string, number>) {
+            checkScope();
+            const entries = own.get(canvasId);
+            for (const [nodeId, version] of Object.entries(versions)) {
+                const entry = entries?.get(nodeId);
+                if (entry && entry.version <= version) entries!.delete(nodeId);
+            }
+            emit();
+        },
         agent(canvasId: string) {
             return scope === deps.scope() ? agents.get(canvasId) : undefined;
         },

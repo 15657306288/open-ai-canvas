@@ -86,6 +86,12 @@ export type AdminLogicalRoute = {
 
 export type AdminLogicalModel = PublicLogicalModel & {
     enabled: boolean;
+    publicationScope: "legacy" | "draft" | "all" | "gray" | "off";
+    publicationAllowUserIds: string[];
+    archived: boolean;
+    routeGroupArchived: boolean;
+    archiveKind?: "archived" | "deleted";
+    visibilityReason: string;
     activeRevisionId: string;
     revisionVersion: number;
     configurationError?: string;
@@ -101,6 +107,11 @@ export type AdminLogicalModel = PublicLogicalModel & {
 export function normalizeAdminLogicalModel(model: AdminLogicalModel): AdminLogicalModel {
     return {
         ...model,
+        publicationScope: model.publicationScope || "legacy",
+        publicationAllowUserIds: Array.isArray(model.publicationAllowUserIds) ? model.publicationAllowUserIds : [],
+        archived: Boolean(model.archived),
+        routeGroupArchived: Boolean(model.routeGroupArchived),
+        visibilityReason: model.visibilityReason || "",
         priceTiers: Array.isArray(model.priceTiers) ? model.priceTiers : [],
         legacyModelIds: Array.isArray(model.legacyModelIds) ? model.legacyModelIds : [],
         capabilityProfiles: Array.isArray(model.capabilityProfiles) ? model.capabilityProfiles : [],
@@ -116,6 +127,8 @@ export type LogicalModelMutation = {
     description: string;
     capability: CapabilitySpec["capability"];
     enabled: boolean;
+    publicationScope?: "draft" | "all" | "gray" | "off";
+    publicationAllowUserIds?: string[];
     sortOrder: number;
     pricePolicy: PublicLogicalModel["pricePolicy"];
     billingMode: PublicLogicalModel["billingMode"];
@@ -203,6 +216,7 @@ export type PublicChannelModel = {
     displayPrice?: number;
     priceLabel: string;
     available: boolean;
+    managedNodeOnly?: boolean;
     availability?: PublicChannelModelAvailability;
     /** 仅视频模型：挂参考视频的请求是否按带参考视频价格另计费。 */
     referenceVideoBilling?: boolean;
@@ -269,6 +283,20 @@ export function listAdminLogicalModels() {
     return http.get<{ models?: AdminLogicalModel[] }>("/admin/logical-models").then((result) => ({
         models: Array.isArray(result?.models) ? result.models.filter(Boolean).map(normalizeAdminLogicalModel) : [],
     }));
+}
+
+export function listArchivedAdminLogicalModels() {
+    return http.get<{ models?: AdminLogicalModel[] }>("/admin/logical-models/archived").then((result) => ({
+        models: Array.isArray(result?.models) ? result.models.filter(Boolean).map(normalizeAdminLogicalModel) : [],
+    }));
+}
+
+export function archiveAdminLogicalModel(id: string) {
+    return http.post<{ ok: boolean }>(`/admin/logical-models/${encodeURIComponent(id)}/archive`, {});
+}
+
+export function restoreAdminLogicalModel(id: string) {
+    return http.post<{ ok: boolean }>(`/admin/logical-models/${encodeURIComponent(id)}/restore`, {});
 }
 
 export function createAdminLogicalModel(input: LogicalModelMutation) {

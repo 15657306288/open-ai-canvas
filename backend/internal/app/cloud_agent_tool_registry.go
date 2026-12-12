@@ -84,7 +84,7 @@ func cloudAgentToolScope(req CloudAgentRequest, profile bool) agenttool.Scope {
 		workspacePageID = req.PageContext.PageID
 	}
 	return agenttool.Scope{
-		Canvas: len(req.ContextScope) > 0, Skills: req.SkillsEnabled,
+		Canvas: len(req.ContextScope) > 0, Skills: req.SkillsEnabled || len(req.SkillIDs) > 0 || req.PermissionMode == cloudAgentOmniMode,
 		Vision: req.VisionEnabled, ReadOnly: req.PermissionMode == "read_only", IncludeProfile: profile,
 		Drama:            req.DramaLinked && len(req.ContextScope) > 0,
 		DramaPageContext: boundPage && req.PageContext.Kind == "drama",
@@ -97,5 +97,6 @@ func cloudAgentToolScope(req CloudAgentRequest, profile bool) agenttool.Scope {
 		WorkspacePageContext: boundPage,
 		WorkspaceAdmin:       req.WorkspaceAdmin,
 		Memory:               req.MemoryMode == model.AgentMemoryDocumentModeAuto || req.MemoryMode == model.AgentMemoryDocumentModeReview,
+		WebSearch:            volcWebSearchConfigured(),
 	}
 }

@@ -74,8 +74,8 @@
   "apiVersion": "yingce.plugin/v2",
   "id": "doubao-streaming-tts",
   "name": "豆包音频生成",
-  "version": "2.0.1",
-  "author": "Volcengine / 影策",
+  "version": "2.0.0",
+  "author": "Volcengine / MeiyeAI",
   "description": "豆包音频生成 独立请求协议插件。",
   "documentation": "<当前插件的完整 documentation，由 README.md 与 docs/interface.md 拼接而成；为避免 JSON 递归，此处不重复展开正文。>",
   "permissions": [
@@ -135,6 +135,76 @@
             "required": false,
             "mapping": "provider-specific fields",
             "description": "插件命名空间内的厂商扩展字段。"
+          }
+        ],
+        "validations": [
+          {
+            "assert": {
+              "$lte": [
+                {
+                  "$len": {
+                    "$ref": "request.prompt"
+                  }
+                },
+                3000
+              ]
+            },
+            "message": "豆包音频生成文本最多 3000 字符"
+          },
+          {
+            "assert": {
+              "$lte": [
+                {
+                  "$len": {
+                    "$ref": "request.images"
+                  }
+                },
+                1
+              ]
+            },
+            "message": "豆包音频生成最多引用 1 张图片"
+          },
+          {
+            "assert": {
+              "$lte": [
+                {
+                  "$len": {
+                    "$ref": "request.audios"
+                  }
+                },
+                3
+              ]
+            },
+            "message": "豆包音频生成最多引用 3 段音频"
+          },
+          {
+            "assert": {
+              "$not": {
+                "$and": [
+                  {
+                    "$gt": [
+                      {
+                        "$len": {
+                          "$ref": "request.images"
+                        }
+                      },
+                      0
+                    ]
+                  },
+                  {
+                    "$gt": [
+                      {
+                        "$len": {
+                          "$ref": "request.audios"
+                        }
+                      },
+                      0
+                    ]
+                  }
+                ]
+              }
+            },
+            "message": "参考图片与音频不能混用"
           }
         ],
         "create": {
@@ -357,7 +427,39 @@
                   {
                     "$ref": "request.extra.audioFormat"
                   },
-                  "mp3"
+                  "wav"
+                ]
+              },
+              "sample_rate": {
+                "$coalesce": [
+                  {
+                    "$ref": "request.providerOptions.doubao-streaming-tts.sample_rate"
+                  },
+                  24000
+                ]
+              },
+              "loudness_rate": {
+                "$coalesce": [
+                  {
+                    "$ref": "request.providerOptions.doubao-streaming-tts.loudness_rate"
+                  },
+                  0
+                ]
+              },
+              "pitch_rate": {
+                "$coalesce": [
+                  {
+                    "$ref": "request.providerOptions.doubao-streaming-tts.pitch_rate"
+                  },
+                  0
+                ]
+              },
+              "enable_subtitle": {
+                "$coalesce": [
+                  {
+                    "$ref": "request.providerOptions.doubao-streaming-tts.enable_subtitle"
+                  },
+                  false
                 ]
               },
               "speech_rate": {
@@ -392,6 +494,38 @@
                   }
                 }
               }
+            },
+            "watermark": {
+              "aigc_watermark": {
+                "$coalesce": [
+                  {
+                    "$ref": "request.providerOptions.doubao-streaming-tts.aigc_watermark"
+                  },
+                  false
+                ]
+              },
+              "aigc_metadata": {
+                "enable": {
+                  "$coalesce": [
+                    {
+                      "$ref": "request.providerOptions.doubao-streaming-tts.aigc_metadata.enable"
+                    },
+                    false
+                  ]
+                },
+                "content_producer": {
+                  "$ref": "request.providerOptions.doubao-streaming-tts.aigc_metadata.content_producer"
+                },
+                "produce_id": {
+                  "$ref": "request.providerOptions.doubao-streaming-tts.aigc_metadata.produce_id"
+                },
+                "content_propagator": {
+                  "$ref": "request.providerOptions.doubao-streaming-tts.aigc_metadata.content_propagator"
+                },
+                "propagate_id": {
+                  "$ref": "request.providerOptions.doubao-streaming-tts.aigc_metadata.propagate_id"
+                }
+              }
             }
           },
           "headers": {
@@ -418,7 +552,20 @@
                 "url": {
                   "$ref": "response.url"
                 },
-                "ephemeral": true
+                "ephemeral": true,
+                "metadata": {
+                  "billingDurationMs": {
+                    "$multiply": [
+                      {
+                        "$ref": "response.original_duration"
+                      },
+                      1000
+                    ]
+                  },
+                  "subtitle": {
+                    "$ref": "response.subtitle"
+                  }
+                }
               },
               "else": {
                 "$if": {
@@ -428,6 +575,19 @@
                   "then": {
                     "dataUrl": {
                       "$ref": "response.audio"
+                    },
+                    "metadata": {
+                      "billingDurationMs": {
+                        "$multiply": [
+                          {
+                            "$ref": "response.original_duration"
+                          },
+                          1000
+                        ]
+                      },
+                      "subtitle": {
+                        "$ref": "response.subtitle"
+                      }
                     },
                     "mimeType": {
                       "$if": {

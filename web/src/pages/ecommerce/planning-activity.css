@@ -89,9 +89,6 @@
     line-height: 1.6;
     color: var(--user-ink-muted, var(--muted-foreground));
 }
-.commerce-planning-spin {
-    animation: commerce-planning-turn 1.3s linear infinite;
-}
 @keyframes commerce-planning-turn {
     to {
         transform: rotate(360deg);
@@ -105,8 +102,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
     .commerce-planning-emblem > span,
-    .commerce-planning-emblem > svg,
-    .commerce-planning-spin {
+    .commerce-planning-emblem > svg {
         animation: none;
     }
 }

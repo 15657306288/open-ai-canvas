@@ -326,6 +326,7 @@ export default function AdminBannerAnnouncementsPanel({ createOpen, onCreateOpen
                 open={Boolean(dialog)}
                 onCancel={requestClose}
                 onOk={() => form.submit()}
+                okText="保存通知"
                 confirmLoading={submitting}
                 centered
                 destroyOnHidden
@@ -339,7 +340,7 @@ export default function AdminBannerAnnouncementsPanel({ createOpen, onCreateOpen
                     onFinish={(values) => void handleSubmit(values)}
                     onValuesChange={() => setDirty(true)}
                 >
-                    <Form.Item name="noticeType" label="通知类型" extra="决定通知条底色；浅色 / 深色主题各有一档取值">
+                    <Form.Item name="noticeType" label="通知类型">
                         <BannerNoticeTypeSelector
                             value={noticeType}
                             onChange={(next) => {
@@ -350,12 +351,7 @@ export default function AdminBannerAnnouncementsPanel({ createOpen, onCreateOpen
                         />
                     </Form.Item>
 
-                    <Form.Item
-                        label="通知标题"
-                        required
-                        validateStatus={titleMissing || titleTooLong ? "error" : undefined}
-                        help={titleMissing ? "请输入常驻通知标题" : titleTooLong ? `已超出 ${BANNER_TITLE_MAX_CHARS} 个字符上限` : "支持按选区设置字号、字重、字体与颜色，用「图标」插入 emoji 素材；标题在通知条内固定单行展示"}
-                    >
+                    <Form.Item label="通知标题" required validateStatus={titleMissing || titleTooLong ? "error" : undefined} help={titleMissing ? "请输入常驻通知标题" : titleTooLong ? `已超出 ${BANNER_TITLE_MAX_CHARS} 个字符上限` : undefined}>
                         <BannerTitleEditor
                             key={dialog?.mode === "edit" ? dialog.banner.id : "create"}
                             value={titleRuns}
@@ -367,10 +363,7 @@ export default function AdminBannerAnnouncementsPanel({ createOpen, onCreateOpen
                     </Form.Item>
 
                     {/* 预览放在 Form 内但不用 Form.Item：避免 AntD 向非表单控件注入 value/onChange/ref。 */}
-                    <div className="mb-6">
-                        <div className="mb-2 text-sm text-foreground/85">前台效果预览</div>
-                        <BannerNoticePreview runs={titleRuns} hasLink={Boolean(linkValue?.trim())} noticeType={noticeType} />
-                    </div>
+                    <BannerNoticePreview runs={titleRuns} link={linkValue?.trim()} noticeType={noticeType} />
 
                     <Form.Item name="link" label="跳转链接（可选）" extra="支持 https:// 外链或以 / 开头的站内路径（如 /projects）；留空表示不可点击" rules={[{ max: 500, message: "链接最多 500 字符" }]}>
                         <Input maxLength={500} placeholder="https://… 或 /projects" />

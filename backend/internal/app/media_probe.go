@@ -18,7 +18,7 @@ import (
 	"yingce/backend/internal/model"
 )
 
-// 媒体探测的唯一 ffprobe 入口：宽高（按显示旋转换算）、时长与容器级标签一次读出。
+// 媒体探测的唯一 ffprobe 入口：宽高（按显示旋转换算）、帧率、时长与容器级标签一次读出。
 // 与 probeHasAudioStream 相同，二进制通过 PATH 查找 ffprobe；未安装时调用方按“未知”降级。
 
 const (
@@ -42,7 +42,9 @@ type mediaProbeInfo struct {
 	Width      int
 	Height     int
 	DurationMs int64
-	Tags       map[string]string
+	// FrameRate 保留有理数精度（如 24000/1001）；未知或异常时为空。
+	FrameRate string
+	Tags      map[string]string
 }
 
 func mediaProbeAvailable() bool {
@@ -66,7 +68,7 @@ func probeMediaFile(ctx context.Context, path string) (mediaProbeInfo, error) {
 	defer cancel()
 	output, err := hideCommandWindow(exec.CommandContext(ctx, bin,
 		"-v", "error", "-select_streams", "v:0",
-		"-show_entries", "stream=width,height:stream_side_data_list:format=duration:format_tags",
+		"-show_entries", "stream=width,height,avg_frame_rate,r_frame_rate:stream_side_data_list:format=duration:format_tags",
 		"-of", "json", path)).Output()
 	if err != nil {
 		return mediaProbeInfo{}, fmt.Errorf("媒体探测失败：%w", err)
@@ -79,8 +81,10 @@ func probeMediaFile(ctx context.Context, path string) (mediaProbeInfo, error) {
 func parseMediaProbeOutput(raw []byte) (mediaProbeInfo, error) {
 	var document struct {
 		Streams []struct {
-			Width        int `json:"width"`
-			Height       int `json:"height"`
+			Width        int    `json:"width"`
+			Height       int    `json:"height"`
+			AvgFrameRate string `json:"avg_frame_rate"`
+			RFrameRate   string `json:"r_frame_rate"`
 			SideDataList []struct {
 				Rotation *float64 `json:"rotation"`
 			} `json:"side_data_list"`
@@ -96,6 +100,10 @@ func parseMediaProbeOutput(raw []byte) (mediaProbeInfo, error) {
 	info := mediaProbeInfo{Tags: document.Format.Tags}
 	if len(document.Streams) > 0 {
 		stream := document.Streams[0]
+		info.FrameRate = normalizeMediaFrameRate(stream.AvgFrameRate)
+		if info.FrameRate == "" {
+			info.FrameRate = normalizeMediaFrameRate(stream.RFrameRate)
+		}
 		if stream.Width > 0 && stream.Height > 0 && stream.Width <= mediaProbeMaxDimension && stream.Height <= mediaProbeMaxDimension {
 			info.Width, info.Height = stream.Width, stream.Height
 			for _, side := range stream.SideDataList {
@@ -110,6 +118,28 @@ func parseMediaProbeOutput(raw []byte) (mediaProbeInfo, error) {
 		info.DurationMs = int64(math.Ceil(seconds * 1000))
 	}
 	return info, nil
+}
+
+// normalizeMediaFrameRate 只接受 1–120 fps 的正整数比，避免未知值或滤镜表达式进入 ffmpeg。
+func normalizeMediaFrameRate(value string) string {
+	numerator, denominator, fraction := strings.Cut(strings.TrimSpace(value), "/")
+	if !fraction {
+		denominator = "1"
+	}
+	n, errN := strconv.ParseInt(numerator, 10, 32)
+	d, errD := strconv.ParseInt(denominator, 10, 32)
+	if errN != nil || errD != nil || n <= 0 || d <= 0 || n < d || n > 120*d {
+		return ""
+	}
+	a, b := n, d
+	for b != 0 {
+		a, b = b, a%b
+	}
+	n, d = n/a, d/a
+	if d == 1 {
+		return strconv.FormatInt(n, 10)
+	}
+	return fmt.Sprintf("%d/%d", n, d)
 }
 
 // probeMediaDurationMs 只取时长；探测不可用或失败时返回 0（按秒结算会转人工或回退上游用量）。

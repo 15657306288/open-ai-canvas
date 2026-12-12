@@ -32,8 +32,8 @@ func TestVideoReplicationProductLockRequiresEverySelectedObject(t *testing.T) {
 		t.Fatalf("complete selection = %q, %v", text, err)
 	}
 	params.ReplaceMode = "precise-person"
-	if text, err := videoReplicationDescribeRegionsResult(params, videoReplicationRegionDescription{}, positions, "fallback"); err != nil || text != "fallback" {
-		t.Fatalf("existing person selection fallback changed: %q %v", text, err)
+	if _, err := videoReplicationDescribeRegionsResult(params, videoReplicationRegionDescription{}, positions, "fallback"); err == nil {
+		t.Fatal("person selection must reject an unrecognized target")
 	}
 }
 
@@ -45,8 +45,8 @@ func TestVideoReplicationProductLockRejectsMissingFrameAndInvalidTrim(t *testing
 		t.Fatal("missing product anchor must fail")
 	}
 	params.ReplaceMode = "precise-person"
-	if text, err := svc.describeVideoReplicationRegions(context.Background(), ecommerceProviderConfig{}, "project", missing, params); err != nil || text == "" {
-		t.Fatalf("person fallback changed: %q %v", text, err)
+	if _, err := svc.describeVideoReplicationRegions(context.Background(), ecommerceProviderConfig{}, "project", missing, params); err == nil {
+		t.Fatal("person selection must require a real anchor frame")
 	}
 	params = productLockTestParams()
 	params.TrimStartMs, params.TrimEndMs = 2000, 8000
@@ -98,8 +98,8 @@ func TestVideoReplicationProductLockReservesRealReferenceCapacity(t *testing.T) 
 		t.Fatal("precise product lock needs original video input")
 	}
 	params.ReplaceMode = "precise-person"
-	if _, err := videoReplicationProductLockReferenceParams("model", params, assets); err != nil {
-		t.Fatal("person behavior must stay unchanged", err)
+	if _, err := videoReplicationProductLockReferenceParams("model", params, assets); err == nil {
+		t.Fatal("person selection also needs reference video input")
 	}
 }
 

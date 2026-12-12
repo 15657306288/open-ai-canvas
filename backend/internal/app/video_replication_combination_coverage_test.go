@@ -196,13 +196,13 @@ func TestVideoReplicationReferenceCapacityRejectsDroppedTargetsAndMaterials(t *t
 		{ID: "d", Category: model.VideoReplicationAssetProductDetailImage, ResourceID: "detail"},
 		{ID: "k", Category: model.VideoReplicationAssetPackagingImage, ResourceID: "packaging"},
 	}
-	for _, limit := range []int{2, 3, 5} {
+	for _, limit := range []int{2, 3, 5, 6} {
 		params := VideoReplicationParameters{ReferenceMode: "reference", MaxReferenceImages: limit}
 		refs := videoReplicationReferences("product,model,background", params, assets, nil)
 		err := videoReplicationValidateReferences("product,model,background", assets, refs)
-		if limit == 5 {
+		if limit == len(assets) {
 			if err != nil {
-				t.Fatalf("five slots should cover three targets and both material roles: %v", err)
+				t.Fatalf("all uploaded angles and material roles should fit: %v", err)
 			}
 		} else if err == nil || !strings.Contains(err.Error(), "参考图名额不足") {
 			t.Fatalf("limit %d silently dropped requested references: %v", limit, err)
@@ -237,7 +237,7 @@ func TestVideoReplicationReferencesKeepRequiredMaterialsBeforeExtraAngles(t *tes
 			}
 		}
 		err := videoReplicationValidateReferences("product,model,background", assets, refs)
-		if limit < 7 {
+		if limit < len(assets) {
 			if err == nil || !strings.Contains(err.Error(), "参考图名额不足") {
 				t.Fatalf("six slots cannot fit seven required references: %v", err)
 			}
@@ -256,15 +256,15 @@ func TestVideoReplicationReferencesKeepRequiredMaterialsBeforeExtraAngles(t *tes
 	storyboard := VideoReplicationStoryboard{Elements: elements, Shots: []VideoReplicationShot{shot}}
 	for _, limit := range []int{8, 9} {
 		base := videoReplicationReferences("product,model,background", VideoReplicationParameters{ReferenceMode: "reference", MaxReferenceImages: limit}, assets, mentions)
-		if err := videoReplicationValidateReferences("product,model,background", assets, base); err != nil {
-			t.Fatalf("full model capacity must preserve required materials before per-shot selection: %v", err)
+		if err := videoReplicationValidateReferences("product,model,background", assets, base); err == nil {
+			t.Fatal("a missing uploaded angle must prevent generation")
 		}
 		refs := videoReplicationWithElements(base, elements, shot, limit)
 		if len(refs) != limit {
 			t.Fatalf("limit %d selected %d references", limit, len(refs))
 		}
-		if err := videoReplicationValidateReferences("product,model,background", assets, refs); err != nil {
-			t.Fatalf("scene elements displaced required materials: %v", err)
+		if err := videoReplicationValidateReferences("product,model,background", assets, refs); err == nil {
+			t.Fatal("scene elements must not silently displace uploaded angles")
 		}
 		for i, id := range want[:7] {
 			if refs[i]["assetId"] != id {

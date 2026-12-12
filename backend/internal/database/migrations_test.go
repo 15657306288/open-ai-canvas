@@ -13,7 +13,7 @@ import (
 
 func createUnrelatedUpgradeTables(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	if err := db.AutoMigrate(&model.DramaCast{}, &model.DramaEpisode{}, &model.DramaJob{}, &model.DramaSegment{}, &model.DramaTake{}, &model.ApiCallLog{}); err != nil {
+	if err := db.AutoMigrate(&model.DramaCast{}, &model.DramaEpisode{}, &model.DramaShot{}, &model.DramaJob{}, &model.DramaSegment{}, &model.DramaTake{}, &model.ApiCallLog{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -149,12 +149,22 @@ func TestMigrateSchemaRecordsAndValidatesVersion(t *testing.T) {
 	if !db.Migrator().HasTable(&model.CloudAgentGeminiCache{}) {
 		t.Fatal("schema migration v36 did not create Gemini cache table")
 	}
+	if !db.Migrator().HasTable(&model.SmartRoutePolicy{}) ||
+		!db.Migrator().HasColumn(&model.Task{}, "smart_route_active") ||
+		!db.Migrator().HasColumn(&model.Task{}, "actual_execution_model_id") ||
+		!db.Migrator().HasColumn(&model.RouteAttempt{}, "http_status") ||
+		!db.Migrator().HasColumn(&model.ApiCallLog{}, "route_attempt_id") {
+		t.Fatal("schema migration v56 did not create smart route policy and audit columns")
+	}
+	if !db.Migrator().HasTable(&model.YoruDailyQuota{}) {
+		t.Fatal("schema migration v59 did not create Yoru daily quota table")
+	}
 	if err := MigrateSchema(db); err != nil {
 		t.Fatalf("migration should be idempotent: %v", err)
 	}
 }
 
-func TestMigrateSchemaV118PreservesLegacyDramaVideoLengths(t *testing.T) {
+func TestMigrateSchemaV128PreservesLegacyDramaVideoLengths(t *testing.T) {
 	db, err := Open(Config{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"})
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +181,7 @@ func TestMigrateSchemaV118PreservesLegacyDramaVideoLengths(t *testing.T) {
 		"ALTER TABLE drama_segments DROP COLUMN prompt_content_duration_ms",
 		"ALTER TABLE drama_segments DROP COLUMN video_content_duration_ms",
 		"ALTER TABLE drama_takes DROP COLUMN content_duration_ms",
-		"DELETE FROM schema_migrations WHERE version = 120",
+		"DELETE FROM schema_migrations WHERE version = 128",
 		"INSERT INTO drama_segments (id, video_resource_id, prompt_seconds, video_seconds) VALUES ('segment', 'video', 15, 15)",
 		"INSERT INTO drama_takes (id, owner_id, kind, resource_id, duration_ms) VALUES ('take', 'segment', 'video', 'video', 14940)",
 	} {
@@ -197,7 +207,7 @@ func TestMigrateSchemaV118PreservesLegacyDramaVideoLengths(t *testing.T) {
 	}
 }
 
-func TestMigrateSchemaV56UpgradesProviderCatalogV55(t *testing.T) {
+func TestMigrateSchemaV62UpgradesProviderCatalogV61(t *testing.T) {
 	db, err := Open(Config{Driver: "sqlite", DSN: "file:migration-sql-perf-v56?mode=memory&cache=shared"})
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +216,7 @@ func TestMigrateSchemaV56UpgradesProviderCatalogV55(t *testing.T) {
 		t.Fatal(err)
 	}
 	var catalogMigration schemaMigration
-	if err := db.First(&catalogMigration, "version = ?", 55).Error; err != nil {
+	if err := db.First(&catalogMigration, "version = ?", 61).Error; err != nil {
 		t.Fatal(err)
 	}
 	if catalogMigration.Name != "provider_catalog_source" || catalogMigration.Checksum != "sha256:provider-catalog-source-v55" {
@@ -231,7 +241,7 @@ func TestMigrateSchemaV56UpgradesProviderCatalogV55(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := db.Where("version = ?", 56).Delete(&schemaMigration{}).Error; err != nil {
+	if err := db.Where("version = ?", 62).Delete(&schemaMigration{}).Error; err != nil {
 		t.Fatal(err)
 	}
 	createdAt := time.Date(2026, 10, 15, 12, 30, 0, 0, time.UTC)
@@ -261,18 +271,18 @@ func TestMigrateSchemaV56UpgradesProviderCatalogV55(t *testing.T) {
 		{&model.CreditLedgerEntry{}, "idx_credit_ledger_user_type"},
 	} {
 		if !db.Migrator().HasIndex(item.entity, item.index) {
-			t.Fatalf("v56 did not restore %s", item.index)
+			t.Fatalf("v62 did not restore %s", item.index)
 		}
 	}
 	var after schemaMigration
-	if err := db.First(&after, "version = ?", 55).Error; err != nil {
+	if err := db.First(&after, "version = ?", 61).Error; err != nil {
 		t.Fatal(err)
 	}
 	if after != catalogMigration {
-		t.Fatalf("v56 rewrote provider catalog migration: before=%#v after=%#v", catalogMigration, after)
+		t.Fatalf("v62 rewrote provider catalog migration: before=%#v after=%#v", catalogMigration, after)
 	}
 	if !db.Migrator().HasColumn(&model.ModelChannel{}, "CatalogProviderID") || !db.Migrator().HasColumn(&model.ChannelModel{}, "CatalogModelKey") {
-		t.Fatal("provider catalog columns missing after v56 upgrade")
+		t.Fatal("provider catalog columns missing after v62 upgrade")
 	}
 	if err := MigrateSchema(db); err != nil {
 		t.Fatalf("v56 upgrade should be idempotent: %v", err)

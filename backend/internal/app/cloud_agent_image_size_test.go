@@ -12,6 +12,11 @@ import (
 func agentPixelImageFixture(t *testing.T) (*Service, *gorm.DB, cloudAgentMediaArgs) {
 	t.Helper()
 	s, db, a := agentMediaFixture(t)
+	// 线上的画布写入走 SaveDocumentWithHistory，会对文档里不属于本人的资源查询官方素材表；
+	// 该表由 yingce 迁移创建而不在 database.Models() 中，这里与 canvas 包测试一样显式建表。
+	if err := db.AutoMigrate(&model.OfficialAsset{}, &model.OfficialAssetImport{}); err != nil {
+		t.Fatal(err)
+	}
 	profile := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceVolcengineArkImage), "doubao-seedream-5-0-pro-260628")
 	presets := kemeiSeedreamImagePresets()
 	values := make([]string, 0, len(presets))

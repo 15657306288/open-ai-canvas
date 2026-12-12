@@ -59,7 +59,7 @@ func TestEcommerceAgentReservationPartialSettlementAndIdempotency(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if account.AvailableMicrocredits != 680_000 || account.ReservedMicrocredits != 320_000 {
+	if account.AvailableMicrocredits != 680_000 || account.ReservedMicrocredits != 0 {
 		t.Fatalf("reservation=%+v", account)
 	}
 	for i := 1; i <= 3; i++ {

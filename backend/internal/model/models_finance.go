@@ -80,6 +80,7 @@ type BillingOrder struct {
 	CurrencyRateMicrocredits   int64  `json:"currencyRateMicrocredits,omitempty" gorm:"not null;default:0"`
 	Quantity                   int64  `json:"quantity"`
 	AmountMicrocredits         int64  `json:"amountMicrocredits"`
+	DeductedUpfront            bool   `json:"deductedUpfront" gorm:"not null;default:false"`
 	ReservedAmountMicrocredits int64  `json:"reservedAmountMicrocredits"`
 	// ChargeLimitSet distinguishes an authorized zero price from an uncapped order.
 	// All Agent prices remain capped across route changes and settlement.

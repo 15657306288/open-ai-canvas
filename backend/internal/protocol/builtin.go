@@ -79,7 +79,7 @@ func Builtins() *Registry {
 	}
 	registry, err := NewRegistry(
 		openAIChatAdapter(), openAIResponsesAdapter(), claudeAdapter(),
-		openAIVideosAdapter(), newAPIChannel1Adapter(), newAPIVideosAdapter(), xAIVideosAdapter(), arkVideosAdapter(), jimengVideosAdapter(), geminiVeoAdapter(), novitaVideosAdapter(), miniMaxVideosAdapter(),
+		openAIVideosAdapter(), newAPIChannel1Adapter(), newAPIVideosAdapter(), lecVideosAdapter(), xAIVideosAdapter(), arkVideosAdapter(), jimengVideosAdapter(), geminiVeoAdapter(), novitaVideosAdapter(), miniMaxVideosAdapter(),
 		agnesAdapter(),
 	)
 	if err != nil {
@@ -245,6 +245,68 @@ func newAPIVideosAdapter() Adapter {
 		}
 		return jsonSpec(http.MethodPost, "/v1/video/generations", body), nil
 	})
+}
+
+func lecVideosAdapter() Adapter {
+	info := metadata("lec-video", "Lec API Videos", "Lec API", CapabilityVideo, "POST /v1/videos", "GET /v1/videos/{task_id}", "application/json")
+	info.Parameters = []Parameter{
+		{Name: "model", Type: "string", Required: true, Mapping: "model"},
+		{Name: "prompt", Type: "string", Required: true, Mapping: "prompt"},
+		{Name: "duration", Type: "integer", Required: true, Mapping: "duration", Description: "4-30 秒整数。"},
+		{Name: "aspectRatio", Type: "string", Mapping: "aspect_ratio"},
+		{Name: "resolution", Type: "string", Mapping: "resolution"},
+		{Name: "images", Type: "media[]", Mapping: "images", Description: "最多 30 个公网 HTTPS URL。"},
+		{Name: "videos", Type: "media[]", Mapping: "videos", Description: "最多 10 个公网 HTTPS URL。"},
+		{Name: "audios", Type: "media[]", Mapping: "audios", Description: "最多 10 个公网 HTTPS URL。"},
+	}
+	return videoAdapter(info, func(r GenerationRequest) (RequestSpec, error) {
+		if r.Duration < 4 || r.Duration > 30 {
+			return RequestSpec{}, fmt.Errorf("Lec API video duration must be between 4 and 30 seconds")
+		}
+		if len(r.Images) > 30 || len(r.Videos) > 10 || len(r.Audios) > 10 {
+			return RequestSpec{}, fmt.Errorf("Lec API video reference count exceeds the model limit")
+		}
+		images, err := lecHTTPSMediaValues(r.Images)
+		if err != nil {
+			return RequestSpec{}, err
+		}
+		videos, err := lecHTTPSMediaValues(r.Videos)
+		if err != nil {
+			return RequestSpec{}, err
+		}
+		audios, err := lecHTTPSMediaValues(r.Audios)
+		if err != nil {
+			return RequestSpec{}, err
+		}
+		body := map[string]any{
+			"model": r.Model, "prompt": r.Prompt, "duration": r.Duration,
+			"aspect_ratio": defaultValue(r.AspectRatio, "16:9"),
+			"resolution":   defaultValue(strings.ToLower(r.Resolution), "480p"),
+		}
+		if len(images) > 0 {
+			body["images"] = images
+		}
+		if len(videos) > 0 {
+			body["videos"] = videos
+		}
+		if len(audios) > 0 {
+			body["audios"] = audios
+		}
+		return jsonSpec(http.MethodPost, "/v1/videos", body), nil
+	})
+}
+
+func lecHTTPSMediaValues(media []MediaReference) ([]string, error) {
+	values := make([]string, 0, len(media))
+	for _, item := range media {
+		value := mediaValue(item)
+		parsed, err := url.Parse(value)
+		if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Host == "" {
+			return nil, fmt.Errorf("Lec API video references require public HTTPS URLs")
+		}
+		values = append(values, value)
+	}
+	return values, nil
 }
 
 func newAPIChannel1Adapter() Adapter {
@@ -676,7 +738,7 @@ func NormalizeStatus(raw string) Status {
 		return StatusSucceeded
 	case "cancelled", "canceled", "aborted":
 		return StatusCancelled
-	case "failed", "failure", "error", "expired", "task_status_failed":
+	case "failed", "failure", "error", "expired", "unknown", "task_status_failed":
 		return StatusFailed
 	default:
 		return ""

@@ -2,9 +2,86 @@ package auth
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
 	"strings"
 	"testing"
+
+	"yingce/backend/internal/kernel"
 )
+
+func TestParseLibTVDetailResponseReturnsPublicErrors(t *testing.T) {
+	cases := []struct {
+		name       string
+		statusCode int
+		body       string
+		wantStatus int
+		wantText   string
+	}{
+		{name: "token rejected", statusCode: http.StatusOK, body: `{"code":10001,"data":null,"msg":"用户未授权"}`, wantStatus: http.StatusBadGateway, wantText: "Token 无效或已过期"},
+		{name: "business error", statusCode: http.StatusOK, body: `{"code":20003,"data":null,"msg":"项目不存在"}`, wantStatus: http.StatusBadGateway, wantText: "项目不存在（code 20003）"},
+		{name: "http status", statusCode: http.StatusServiceUnavailable, body: `busy`, wantStatus: http.StatusBadGateway, wantText: "HTTP 503"},
+		{name: "non json body", statusCode: http.StatusOK, body: `<html>blocked</html>`, wantStatus: http.StatusBadGateway, wantText: "响应格式无效"},
+		{name: "missing data", statusCode: http.StatusOK, body: `{"code":0,"data":null,"msg":"ok"}`, wantStatus: http.StatusBadGateway, wantText: "未返回画布数据"},
+		{name: "copy disabled", statusCode: http.StatusOK, body: `{"code":0,"data":{"projectMeta":{"effective":{"canRead":true,"canCopy":false}}}}`, wantStatus: http.StatusForbidden, wantText: "不允许复制"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parseLibTVDetailResponse("a414ada71bf544299bdc64bc656dda44", tc.statusCode, []byte(tc.body))
+			assertLibTVAppError(t, err, tc.wantStatus, tc.wantText)
+		})
+	}
+}
+
+func TestParseLibTVDetailResponseAcceptsCopyableCanvas(t *testing.T) {
+	body := `{"code":0,"data":{"projectMeta":{"name":"测试画布","effective":{"canRead":true,"canCopy":true}},"nodeList":[],"connectionList":[]}}`
+	detail, err := parseLibTVDetailResponse("a414ada71bf544299bdc64bc656dda44", http.StatusOK, []byte(body))
+	if err != nil {
+		t.Fatalf("parseLibTVDetailResponse() error = %v", err)
+	}
+	if detail.ProjectMeta.UUID != "a414ada71bf544299bdc64bc656dda44" || detail.ProjectMeta.Name != "测试画布" {
+		t.Fatalf("project meta = %#v", detail.ProjectMeta)
+	}
+}
+
+type libTVTimeoutError struct{}
+
+func (libTVTimeoutError) Error() string   { return "i/o timeout" }
+func (libTVTimeoutError) Timeout() bool   { return true }
+func (libTVTimeoutError) Temporary() bool { return true }
+
+func TestLibTVTransportErrorKeepsCauseOutOfMessage(t *testing.T) {
+	timeout := &url.Error{Op: "Get", URL: libTVDetailURL, Err: libTVTimeoutError{}}
+	assertLibTVAppError(t, libTVTransportError(timeout, "LibTV 请求失败"), http.StatusGatewayTimeout, "超时")
+
+	redirect := &url.Error{Op: "Get", URL: libTVDetailURL, Err: errLibTVRedirect}
+	assertLibTVAppError(t, libTVTransportError(redirect, "LibTV 请求失败"), http.StatusBadGateway, "重定向")
+
+	refused := &url.Error{Op: "Get", URL: libTVDetailURL, Err: errors.New("connection refused")}
+	err := libTVTransportError(refused, "LibTV 请求失败")
+	assertLibTVAppError(t, err, http.StatusBadGateway, "LibTV 请求失败")
+	if strings.Contains(err.Error(), "connection refused") || !errors.Is(err, refused) {
+		t.Fatalf("transport error must hide the cause in its message but keep it in the chain: %v", err)
+	}
+
+	dnsFailure := kernel.NewAppError(http.StatusBadGateway, "外部服务域名解析失败，请检查渠道域名和后端 DNS 配置")
+	dnsFailure.Reason = kernel.ReasonUpstreamDNSFailed
+	if got := libTVTransportError(&url.Error{Op: "Get", URL: libTVDetailURL, Err: dnsFailure}, "LibTV 请求失败"); got != error(dnsFailure) {
+		t.Fatalf("dial-layer AppError must be returned as is, got %v", got)
+	}
+}
+
+func assertLibTVAppError(t *testing.T, err error, wantStatus int, wantText string) {
+	t.Helper()
+	var appErr *kernel.AppError
+	if !errors.As(err, &appErr) {
+		t.Fatalf("error = %T %v, want *kernel.AppError", err, err)
+	}
+	if appErr.Status != wantStatus || !strings.Contains(appErr.Message, wantText) {
+		t.Fatalf("error = (%d, %q), want (%d, contains %q)", appErr.Status, appErr.Message, wantStatus, wantText)
+	}
+}
 
 func TestAdaptLibTVDetailSelectsFirstMediaAndReportsPartialImport(t *testing.T) {
 	detail := &libTVDetail{}
@@ -168,9 +245,8 @@ func TestAdaptLibTVDetailRejectsCanvasWithoutImportableNodes(t *testing.T) {
 		Data:    `{"type":"text","url":[]}`,
 	}}}
 
-	if _, err := adaptLibTVDetail(detail); err == nil {
-		t.Fatal("adaptLibTVDetail() error = nil, want an error")
-	}
+	_, err := adaptLibTVDetail(detail)
+	assertLibTVAppError(t, err, http.StatusBadRequest, "没有可导入的有效节点")
 }
 
 func TestAdaptLibTVDetailKeepsReportListsNonNilAndResourceIndex(t *testing.T) {

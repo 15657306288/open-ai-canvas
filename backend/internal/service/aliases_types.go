@@ -12,16 +12,8 @@ const (
 )
 
 type (
-	SaveEcommerceProjectRequest            = app.SaveEcommerceProjectRequest
-	EcommerceCreativeDirectionsRequest     = app.EcommerceCreativeDirectionsRequest
-	EcommerceStyleChoice                   = app.EcommerceStyleChoice
-	EcommerceAgentSetting                  = app.EcommerceAgentSetting
-	EcommerceOrchestrationSetting          = app.EcommerceOrchestrationSetting
-	EcommerceCreativeDirection             = app.EcommerceCreativeDirection
-	EcommerceCreativeDirectionsResponse    = app.EcommerceCreativeDirectionsResponse
-	EcommerceCreativeDirectionSelection    = app.EcommerceCreativeDirectionSelection
-	EcommerceKnowledgeEvidence             = app.EcommerceKnowledgeEvidence
-	DeleteEcommerceProjectsRequest         = app.DeleteEcommerceProjectsRequest
+	YoruSettings                           = app.YoruSettings
+	YoruChatRequest                        = app.YoruChatRequest
 	EcommerceRoundImageUpdateRequest       = app.EcommerceRoundImageUpdateRequest
 	BindProjectAssetImageRequest           = app.BindProjectAssetImageRequest
 	PaymentOrderQuery                      = app.PaymentOrderQuery
@@ -35,6 +27,7 @@ type (
 	CloudAgentCapabilitySet                = app.CloudAgentCapabilitySet
 	AgentProfileRequest                    = app.AgentProfileRequest
 	AgentProfileView                       = app.AgentProfileView
+	AgentConversationDocumentView          = app.AgentConversationDocumentView
 	AgentLessonView                        = app.AgentLessonView
 	AgentLessonAdminView                   = app.AgentLessonAdminView
 	AgentMemoryRequest                     = app.AgentMemoryRequest
@@ -55,6 +48,8 @@ type (
 	AccountFileStorageUsage                = app.AccountFileStorageUsage
 	AdminAppearanceSetting                 = app.AdminAppearanceSetting
 	AdminStorageGrantRequest               = app.AdminStorageGrantRequest
+	AdminStorageQuotaDefaultRequest        = app.AdminStorageQuotaDefaultRequest
+	AdminUserStorageQuotaRequest           = app.AdminUserStorageQuotaRequest
 	AdminUserStorage                       = app.AdminUserStorage
 	AdminAuditPage                         = app.AdminAuditPage
 	AdminCacheClearGroupResult             = app.AdminCacheClearGroupResult
@@ -240,6 +235,8 @@ type (
 	LinuxDOSettingRequest                  = app.LinuxDOSettingRequest
 	LogicalModelQuote                      = app.LogicalModelQuote
 	LogicalModelRequest                    = app.LogicalModelRequest
+	SmartRouterGlobalSetting               = app.SmartRouterGlobalSetting
+	SmartRoutePolicyRequest                = app.SmartRoutePolicyRequest
 	LogicalRouteRequest                    = app.LogicalRouteRequest
 	LoginRequest                           = app.LoginRequest
 	ModelCapabilityConfig                  = app.ModelCapabilityConfig
@@ -290,6 +287,7 @@ type (
 	PublicAppearanceSetting                = app.PublicAppearanceSetting
 	PublicArkPrivateAssetSetting           = app.PublicArkPrivateAssetSetting
 	PublicAuthSettings                     = app.PublicAuthSettings
+	PhoneAuthConfirm                       = app.PhoneAuthConfirm
 	PublicCanvasShare                      = app.PublicCanvasShare
 	PublicChannelCatalog                   = app.PublicChannelCatalog
 	PublicChannelModel                     = app.PublicChannelModel
@@ -342,6 +340,20 @@ type (
 	RuntimeResourcePolicy                  = app.RuntimeResourcePolicy
 	RuntimeTaskPolicy                      = app.RuntimeTaskPolicy
 	Service                                = app.Service
+	SaveEcommerceProjectRequest            = app.SaveEcommerceProjectRequest
+	EcommerceExecutionRequest              = app.EcommerceExecutionRequest
+	EcommerceBatchExecutionRequest         = app.EcommerceBatchExecutionRequest
+	EcommerceCreativeDirectionsRequest     = app.EcommerceCreativeDirectionsRequest
+	EcommerceStyleChoice                   = app.EcommerceStyleChoice
+	EcommerceAgentSetting                  = app.EcommerceAgentSetting
+	EcommerceOrchestrationSetting          = app.EcommerceOrchestrationSetting
+	EcommerceCreativeDirection             = app.EcommerceCreativeDirection
+	EcommerceCreativeDirectionsResponse    = app.EcommerceCreativeDirectionsResponse
+	EcommerceCreativeDirectionSelection    = app.EcommerceCreativeDirectionSelection
+	EcommerceKnowledgeEvidence             = app.EcommerceKnowledgeEvidence
+	EcommerceTryOnKnowledgeRequest         = app.EcommerceTryOnKnowledgeRequest
+	EcommerceTryOnKnowledge                = app.EcommerceTryOnKnowledge
+	DeleteEcommerceProjectsRequest         = app.DeleteEcommerceProjectsRequest
 	AdminSkillListRequest                  = app.AdminSkillListRequest
 	AdminSkillItem                         = app.AdminSkillItem
 	AdminSkillList                         = app.AdminSkillList
@@ -356,11 +368,14 @@ type (
 	SkillEffectiveUser                     = app.SkillEffectiveUser
 	SkillFileSearchResult                  = app.SkillFileSearchResult
 	SkillGitHubInstallRequest              = app.SkillGitHubInstallRequest
+	SkillGitHubDiscoverRequest             = app.SkillGitHubDiscoverRequest
+	SkillGitHubDiscovery                   = app.SkillGitHubDiscovery
 	SkillInstallRequest                    = app.SkillInstallRequest
 	SkillItem                              = app.SkillItem
 	SkillList                              = app.SkillList
 	SkillListRequest                       = app.SkillListRequest
 	SkillMutationRequest                   = app.SkillMutationRequest
+	SkillVisualUpdate                      = app.SkillVisualUpdate
 	SkillPackageBundle                     = app.SkillPackageBundle
 	SkillPackageEditRequest                = app.SkillPackageEditRequest
 	SkillPackageEditResult                 = app.SkillPackageEditResult

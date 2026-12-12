@@ -453,6 +453,49 @@ func TestDetachedResourceCleanupRemovesOrphanAndKeepsAssetBackedResource(t *test
 	}
 }
 
+// 引用扫描可能持续一分钟以上，扫描期间不能占住 storageMu 卡住所有用户的任务创建和上传；
+// 全部候选都有引用时根本不需要拿锁。
+func TestDetachedResourceCleanupScansReferencesWithoutStorageLock(t *testing.T) {
+	svc, db, _ := newResourceDeletionTestService(t)
+	old := time.Now().Add(-48 * time.Hour)
+	backed := model.Resource{
+		ID: "resource-backed", UserID: "user-1", Status: model.ResourceStatusReady,
+		Provider: "local", ObjectKey: "users/user-1/image/backed.png",
+		CreatedAt: old, UpdatedAt: old,
+	}
+	asset := model.Asset{
+		ID: "asset-backed", UserID: "user-1", Title: "素材库图片",
+		PayloadJSON: `{"data":{"storageKey":"resource:resource-backed"}}`, CreatedAt: old, UpdatedAt: old,
+	}
+	for _, item := range []any{&backed, &asset} {
+		if err := db.Create(item).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	svc.storageMu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- svc.cleanupDetachedUserResources("user-1", []model.Resource{backed}) }()
+	select {
+	case err := <-done:
+		svc.storageMu.Unlock()
+		if err != nil {
+			t.Fatalf("cleanupDetachedUserResources() error = %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		svc.storageMu.Unlock()
+		<-done
+		t.Fatal("reference scan waited for storageMu")
+	}
+	var backedCount int64
+	if err := db.Model(&model.Resource{}).Where("id = ?", backed.ID).Count(&backedCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if backedCount != 1 {
+		t.Fatalf("referenced resource was removed: count=%d", backedCount)
+	}
+}
+
 func TestDetachedResourceCleanupKeepsAppearanceAssets(t *testing.T) {
 	for _, setting := range []string{
 		`{"logoResourceId":"logo","darkLogoResourceId":"dark","authVideoResourceId":"video","authVideoPosterResourceId":"poster"}`,

@@ -38,6 +38,8 @@ export enum CanvasNodeType {
     ColorGrade = "colorgrade",
     MediaConversion = "media-conversion",
     BatchTable = "batch-table",
+    ProductDetail = "product-detail",
+    ProductReplica = "product-replica",
 }
 
 /** Runtime IDs contributed by plugins share the persisted node type field. */
@@ -57,7 +59,7 @@ export type StoryboardShotDuration = "auto" | "5" | "10" | "15" | "30";
 export type StoryboardShotCount = "auto" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10";
 export type StoryboardVideoInputMode = "direct" | "keyframe";
 export type CanvasGenerationMode = "text" | "image" | "video" | "audio";
-export type CanvasGenerationBatchMode = "storyboard_image" | "storyboard_video" | "action_board" | "batch_image";
+export type CanvasGenerationBatchMode = "storyboard_image" | "storyboard_video" | "action_board" | "batch_image" | "selection_image" | "selection_video";
 export type CanvasGenerationBatchStatus = "queued" | "running" | "partial_failed" | "completed" | "cancelled";
 export type CanvasGenerationBatchItemStatus = "waiting" | "submitting" | "queued" | "running" | "succeeded" | "failed" | "cancelled";
 export type CanvasImageGenerationType = "generation" | "edit";
@@ -286,6 +288,9 @@ export type CanvasDramaRef = {
 };
 
 export type CanvasNodeMetadata = {
+    commerceWorkflow?: import("./commerce-workflow").CommerceWorkflow;
+    /** Native image reference assembly created by the commerce workflow. */
+    imageAssembly?: "vertical";
     /** Credential-free editable generation contract; submitted recipes live with tasks. */
     generationSpec?: GenerationSpec;
     dramaRef?: CanvasDramaRef;
@@ -294,6 +299,7 @@ export type CanvasNodeMetadata = {
     /** Namespaced extension ownership for nodes contributed by a unified plugin. */
     pluginId?: string;
     pluginNodeId?: string;
+    canvasNodeId?: string;
     pluginData?: Record<string, unknown>;
     importSource?:
         | {
@@ -356,6 +362,8 @@ export type CanvasNodeMetadata = {
     /** Original local filename, including its extension; never a physical storage key. */
     originalFileName?: string;
     locked?: boolean;
+    toolboxPresetId?: string;
+    toolboxRole?: "group" | "source" | "function" | "instruction";
     errorDetails?: string;
     generationErrorCode?: string;
     resourceReloadAvailable?: boolean;
@@ -366,6 +374,15 @@ export type CanvasNodeMetadata = {
     generationType?: CanvasImageGenerationType;
     /** 选用模型：下一次生成将使用的模型，随提示词面板下拉变化。 */
     model?: string;
+    /** 当前视频节点的样片模式。 */
+    videoDraftMode?: boolean;
+    /** 样片到成片的节点级流程状态。 */
+    videoDraftStage?: "draft_generating" | "draft_ready" | "final_generating" | "final_ready";
+    /** 影策样片任务 ID，用于后续生成成片。 */
+    videoDraftSourceTaskId?: string;
+    videoDraftResolution?: string;
+    /** 正式版升级失败时保留样片并提示用户重试。 */
+    videoDraftError?: string;
     /** 产出模型：当前图片、视频或音频内容生成成功时冻结的模型身份。 */
     producedModel?: string;
     /** 本次生成已提交、尚未成功落盘的模型身份。失败或改下拉都不改产出模型。 */

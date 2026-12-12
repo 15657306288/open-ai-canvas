@@ -1,3 +1,4 @@
+import { useNativeDropState } from "@/hooks/use-native-drop-state";
 import { useEffect, useState, useCallback, useRef, type ClipboardEvent, type DragEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { App, Button, Checkbox, Input, Tag, Image as AntImage, Segmented } from "antd";
@@ -86,7 +87,7 @@ export function FeedbackModal({ open, onClose, initialTab = "submit" }: Feedback
     const [includeEnv, setIncludeEnv] = useState(true);
     const [attachments, setAttachments] = useState<FeedbackAttachment[]>([]);
     const [uploading, setUploading] = useState(false);
-    const [dragging, setDragging] = useState(false);
+    const [dragging, setDragging] = useNativeDropState();
 
     // Video preview modal
     const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);

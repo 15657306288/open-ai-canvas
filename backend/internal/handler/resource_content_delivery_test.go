@@ -15,7 +15,7 @@ import (
 
 func TestNonMediaDeliveryAttachment(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	for _, mimeType := range []string{"text/html", "image/svg+xml", "application/pdf", "application/octet-stream", "image/png"} {
+	for _, mimeType := range []string{"text/html", "image/svg+xml", "application/pdf", "application/octet-stream", "image/vnd.adobe.photoshop", "image/png"} {
 		t.Run(mimeType, func(t *testing.T) {
 			router := gin.New()
 			router.GET("/file", func(c *gin.Context) {

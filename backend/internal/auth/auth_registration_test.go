@@ -50,7 +50,7 @@ func TestRegisterRequiresAcceptedTermsBeforeWriting(t *testing.T) {
 		}
 		_, err := svc.Register(req)
 		var authErr *AuthError
-		if !errors.As(err, &authErr) || authErr.Status != 400 || authErr.Message != "请先同意影策服务协议" {
+		if !errors.As(err, &authErr) || authErr.Status != 400 || authErr.Message != "请先同意MeiyeAI服务协议" {
 			t.Fatalf("Register() error = %v", err)
 		}
 		for _, entity := range []any{&model.User{}, &model.AuthSession{}} {
@@ -73,8 +73,9 @@ func TestRegisterAcceptedTermsCreatesFirstAdmin(t *testing.T) {
 	if result.User.Username != "new-user" || result.User.Role != model.UserRoleAdmin || result.Session == "" {
 		t.Fatalf("Register() result = %#v", result)
 	}
-	if len(bonusHost.userIDs) != 1 || bonusHost.userIDs[0] != result.User.ID {
-		t.Fatalf("signup bonus calls = %v, want [%s]", bonusHost.userIDs, result.User.ID)
+	// 魅夜不发注册赠送积分：注册流程不调用 EnsureSignupBonus。
+	if len(bonusHost.userIDs) != 0 {
+		t.Fatalf("signup bonus calls = %v, want none", bonusHost.userIDs)
 	}
 }
 
@@ -150,8 +151,8 @@ func TestLinuxDORegistrationAgreement(t *testing.T) {
 		wantError    string
 		wantBonus    int
 	}{
-		{name: "new user without agreement", registration: true, wantError: "请先同意影策服务协议"},
-		{name: "new user with agreement", accepted: true, registration: true, wantBonus: 1},
+		{name: "new user without agreement", registration: true, wantError: "请先同意MeiyeAI服务协议"},
+		{name: "new user with agreement", accepted: true, registration: true},
 		{name: "existing user without agreement", existing: true, registration: true},
 		{name: "existing user with registration closed", existing: true},
 		{name: "agreement does not bypass registration closure", accepted: true, wantError: "管理员未开放新用户注册"},

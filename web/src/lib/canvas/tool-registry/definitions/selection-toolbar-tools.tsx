@@ -11,17 +11,45 @@ import {
     AlignVerticalSpaceBetween,
     AtSign,
     Columns2,
+    Download,
     FolderTree,
+    Grid2X2,
     Grid3X3,
     LayoutTemplate,
     Link2,
     PanelTop,
+    Sparkles,
     Workflow,
 } from "lucide-react";
 
+import { translate } from "@/i18n";
 import { registerToolbarTools, type ToolDefinition } from "@/lib/canvas/tool-registry";
 
 export const selectionToolbarTools: ToolDefinition[] = [
+    {
+        id: "selection-generate",
+        toolbar: "selection",
+        category: "selection",
+        label: (ctx) => (ctx.canGenerateSelection ? "框选一键生成" : "框选一键生成：选中带提示词的空图片或视频节点"),
+        icon: <Sparkles />,
+        defaultVisible: true,
+        defaultOrder: 1,
+        applicable: (ctx) => Boolean(ctx.handlers.onGenerateSelection),
+        disabled: (ctx) => !ctx.canGenerateSelection,
+        run: (ctx) => ctx.handlers.onGenerateSelection?.(),
+    },
+    {
+        id: "selection-download",
+        toolbar: "selection",
+        category: "selection",
+        label: (ctx) => (ctx.canDownloadSelection ? "框选一键下载" : "框选一键下载：选中已有媒体的节点"),
+        icon: <Download />,
+        defaultVisible: true,
+        defaultOrder: 2,
+        applicable: (ctx) => Boolean(ctx.handlers.onDownloadSelection),
+        disabled: (ctx) => !ctx.canDownloadSelection,
+        run: (ctx) => ctx.handlers.onDownloadSelection?.(),
+    },
     { id: "selection-align-left", toolbar: "selection", category: "layout", label: "左对齐", icon: <AlignHorizontalJustifyStart />, defaultVisible: true, defaultOrder: 10, run: (ctx) => ctx.handlers.onAlign("left") },
     { id: "selection-align-center-x", toolbar: "selection", category: "layout", label: "水平居中", icon: <AlignHorizontalJustifyCenter />, defaultVisible: true, defaultOrder: 20, run: (ctx) => ctx.handlers.onAlign("centerX") },
     { id: "selection-align-right", toolbar: "selection", category: "layout", label: "右对齐", icon: <AlignHorizontalJustifyEnd />, defaultVisible: true, defaultOrder: 30, run: (ctx) => ctx.handlers.onAlign("right") },
@@ -52,7 +80,7 @@ export const selectionToolbarTools: ToolDefinition[] = [
     },
     { id: "selection-arrange-row", toolbar: "selection", category: "arrange", label: "横向排列", icon: <AlignHorizontalSpaceAround />, defaultVisible: false, defaultOrder: 90, run: (ctx) => ctx.handlers.onArrange("row") },
     { id: "selection-arrange-column", toolbar: "selection", category: "arrange", label: "纵向排列", icon: <AlignVerticalSpaceAround />, defaultVisible: false, defaultOrder: 100, run: (ctx) => ctx.handlers.onArrange("column") },
-    { id: "selection-arrange-grid", toolbar: "selection", category: "arrange", label: "宫格排列", icon: <Grid3X3 />, defaultVisible: false, defaultOrder: 110, run: (ctx) => ctx.handlers.onArrange("grid") },
+    { id: "selection-arrange-grid", toolbar: "selection", category: "arrange", label: "宫格排列", icon: <Grid3X3 />, defaultVisible: true, defaultOrder: 110, run: (ctx) => ctx.handlers.onArrange("grid") },
     { id: "selection-arrange-flow", toolbar: "selection", category: "arrange", label: "按连线整理", icon: <Workflow />, defaultVisible: false, defaultOrder: 120, run: (ctx) => ctx.handlers.onArrange("flow") },
     {
         id: "selection-create-storyboard",
@@ -109,6 +137,17 @@ export const selectionToolbarTools: ToolDefinition[] = [
         defaultOrder: 150,
         applicable: (ctx) => Boolean(ctx.handlers.onCompareImages),
         run: (ctx) => ctx.handlers.onCompareImages?.(),
+    },
+    {
+        id: "selection-create-image-collage",
+        toolbar: "selection",
+        category: "selection",
+        label: () => translate("canvasPage.imageCollage.title"),
+        icon: <Grid2X2 />,
+        defaultVisible: true,
+        defaultOrder: 155,
+        applicable: (ctx) => Boolean(ctx.handlers.onCreateImageCollage),
+        run: (ctx) => ctx.handlers.onCreateImageCollage?.(),
     },
 ];
 

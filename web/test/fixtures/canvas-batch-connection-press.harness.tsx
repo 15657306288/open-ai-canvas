@@ -597,6 +597,7 @@ async function mount() {
         controllerRef.current = controller;
         const selection = useCanvasSelectionController({
             containerRef,
+            nodes: nodesRef.current,
             nodesRef,
             viewportRef,
             selectedNodeIdsRef: selectedRef,

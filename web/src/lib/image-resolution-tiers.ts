@@ -45,7 +45,8 @@ export function imageSizeForResolution(options: ImageResolutionOption[], tier: I
 }
 
 export function imageRatioForSize(size: string) {
-    return parseImageResolutionOption(size)?.ratio || "";
+    const dimensions = parseImageDimensions(size);
+    return dimensions ? ratioForDimensions(dimensions.width, dimensions.height) : "";
 }
 
 export function formatImageResolutionSize(size: string, options: ImageResolutionOption[]) {
@@ -57,12 +58,19 @@ export function formatImageResolutionSize(size: string, options: ImageResolution
 // Seedream 5.0 官方 1.5K 尺寸；这些尺寸在 2.36M 像素附近，会被通用阈值误判成 2K。
 const seedream15kSizes = new Set(["1536x1536", "2048x1152", "1152x2048", "1792x1344", "1344x1792", "1872x1248", "1248x1872", "2352x1008"]);
 
-function parseImageResolutionOption(value: string): ImageResolutionOption | null {
-    const match = value.trim().toLowerCase().match(/^(\d+)x(\d+)$/);
+function parseImageDimensions(value: string) {
+    const match = value.trim().match(/^(\d+)x(\d+)$/i);
     if (!match) return null;
     const width = Number(match[1]);
     const height = Number(match[2]);
     if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) return null;
+    return { width, height };
+}
+
+function parseImageResolutionOption(value: string): ImageResolutionOption | null {
+    const dimensions = parseImageDimensions(value);
+    if (!dimensions) return null;
+    const { width, height } = dimensions;
     const pixels = width * height;
     const tier: ImageResolutionTier | null = seedream15kSizes.has(`${width}x${height}`)
         ? "1.5k"
@@ -74,10 +82,13 @@ function parseImageResolutionOption(value: string): ImageResolutionOption | null
               ? "4k"
               : null;
     if (!tier) return null;
+    return { size: `${width}x${height}`, tier, ratio: ratioForDimensions(width, height), width, height };
+}
+
+function ratioForDimensions(width: number, height: number) {
     let a = width, b = height;
     while (b) [a, b] = [b, a % b];
-    const ratio = closestRatio(width / height) || `${width / a}:${height / a}`;
-    return { size: `${width}x${height}`, tier, ratio, width, height };
+    return closestRatio(width / height) || `${width / a}:${height / a}`;
 }
 
 function closestRatio(value: number) {

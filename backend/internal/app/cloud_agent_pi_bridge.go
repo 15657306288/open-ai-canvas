@@ -460,6 +460,9 @@ func (s *Service) executeCloudAgentRuntimeTool(ctx context.Context, userID, runI
 		if run.Status == "waiting_approval" && state.Approval != nil {
 			return map[string]any{"pause": true, "approvalId": state.Approval.ID, "content": cloudAgentPiApprovalPauseText}, nil
 		}
+		if state.OmniPaused {
+			return map[string]any{"pause": true, "content": "项目已暂停，已提交任务保留。"}, nil
+		}
 		if run.Status == "waiting_user" && state.PendingPageObservation != nil {
 			return map[string]any{"pause": true, "reason": "awaiting_browser", "content": "等待浏览器页面回执"}, nil
 		}
@@ -474,6 +477,12 @@ func (s *Service) executeCloudAgentRuntimeTool(ctx context.Context, userID, runI
 			return map[string]any{"pause": true, "approvalId": batch.ID, "content": cloudAgentPiMediaBatchPauseText}, nil
 		}
 		if state.MediaTaskID == "" {
+			if cloudAgentOmniMediaAuthorized(&state) && state.AutoPreparedMedia != nil {
+				if err := s.advanceCloudAgentTool(run, &state); err != nil && !errors.Is(err, repository.ErrCreationConflict) {
+					return nil, err
+				}
+				continue
+			}
 			return nil, fmt.Errorf("tool %s produced no result", call.Function.Name)
 		}
 		if _, err := s.waitCloudAgentTask(ctx, state.MediaTaskID); err != nil && ctx.Err() != nil {

@@ -4,6 +4,8 @@ import type { ModelChannel } from "@/stores/use-config-store";
 export type ProviderCatalogTag = { id: string; label: string; tone: string };
 
 export type ProviderCatalogPriceTier = {
+    fixedSaleMicrocredits?: number;
+    costUnknown?: boolean;
     selector?: Record<string, string>;
     billingMode: "fixed_request" | "per_second" | "token";
     costUnitMicrocredits: number;

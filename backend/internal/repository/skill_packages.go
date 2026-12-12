@@ -6,7 +6,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func (r *Repository) CreateSkillWithPackage(skill *model.Skill, version *model.SkillVersion, files []model.SkillFile, ownerState *model.UserSkillState) error {
+func (r *Repository) CreateSkillWithPackage(skill *model.Skill, version *model.SkillVersion, files []model.SkillFile, ownerState *model.UserSkillState, rootID string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(skill).Error; err != nil {
 			return err
@@ -19,7 +19,13 @@ func (r *Repository) CreateSkillWithPackage(skill *model.Skill, version *model.S
 				return err
 			}
 		}
-		return tx.Create(ownerState).Error
+		if err := tx.Create(ownerState).Error; err != nil {
+			return err
+		}
+		if rootID != "" {
+			return tx.Create(&model.SkillCurationRootAssignment{SkillID: skill.ID, RootID: rootID}).Error
+		}
+		return nil
 	})
 }
 

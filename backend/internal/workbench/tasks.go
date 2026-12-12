@@ -3,7 +3,6 @@ package workbench
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 
 type TaskInput struct {
 	EcommerceProjectID string          `json:"ecommerceProjectId,omitempty"`
+	ClientSubmissionID string          `json:"clientSubmissionId,omitempty"`
 	Kind               string          `json:"kind"`
 	ToolID             string          `json:"toolId"`
 	PresetID           string          `json:"presetId,omitempty"`
@@ -26,9 +26,6 @@ type TaskInput struct {
 	Parameters         map[string]any  `json:"parameters,omitempty"`
 	References         []TaskReference `json:"references,omitempty"`
 	Batch              *TaskBatch      `json:"batch,omitempty"`
-	MaskResourceID     string          `json:"maskResourceId,omitempty"`
-	InteriorStage      string          `json:"interiorStage,omitempty"`
-	ParentTaskID       string          `json:"parentTaskId,omitempty"`
 
 	// ProviderOptions 只供后端内部调用方按协议命名空间附加厂商字段（例如原片编辑时 TopView 的 duration=-1），
 	// 不从浏览器 JSON 读取，避免用户绕过参数白名单。
@@ -146,7 +143,6 @@ func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, er
 	}
 	refs := make([]TaskReference, 0, len(req.References))
 	frameRoles := map[string]bool{}
-	imageOrdinal := 0
 	for _, ref := range req.References {
 		if strings.TrimSpace(ref.ResourceID) == "" || !validReferenceKind(ref.Kind) {
 			return nil, kernel.BadAuthRequest("参考素材无效")
@@ -164,12 +160,6 @@ func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, er
 		resource, err := s.repo.ResourceForUser(userID, strings.TrimSpace(ref.ResourceID))
 		if err != nil || resource.Status != model.ResourceStatusReady || resource.Kind != ref.Kind {
 			return nil, kernel.BadAuthRequest("参考素材不存在、未就绪或类型不匹配")
-		}
-		if resource.Kind == "image" {
-			imageOrdinal++
-			if req.Kind == KindVideo && imageBelowVideoReferenceMinimum(resource.Width, resource.Height) {
-				return nil, kernel.BadAuthRequest(fmt.Sprintf("第 %d 张参考图为 %d×%d 像素，视频模型要求宽高均不小于 %d 像素，请放大或补边后重新上传", imageOrdinal, resource.Width, resource.Height, videoReferenceImageMinEdge))
-			}
 		}
 		refs = append(refs, TaskReference{ResourceID: resource.ID, Kind: resource.Kind, Role: role, SlotKey: strings.TrimSpace(ref.SlotKey), durationMs: resource.DurationMs})
 	}
@@ -218,26 +208,6 @@ func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, er
 	}
 	metadata["workbench"] = workbenchSnapshot
 	input := map[string]any{"mode": req.Kind, "prompt": strings.TrimSpace(req.Prompt), "config": providerConfig, "metadata": metadata}
-	if req.MaskResourceID != "" {
-		if req.Kind != KindImage || len(refs) != 1 || refs[0].Kind != "image" {
-			return nil, kernel.BadAuthRequest("局部修改需要一张原图")
-		}
-		mask, err := s.repo.ResourceForUser(userID, req.MaskResourceID)
-		if err != nil || mask.Status != model.ResourceStatusReady || mask.Kind != "image" || mask.MimeType != "image/png" {
-			return nil, kernel.BadAuthRequest("请选择可用的 PNG 蒙版")
-		}
-		input["mask"] = map[string]any{"resourceId": mask.ID, "storageKey": "resource:" + mask.ID, "type": "image/png"}
-		workbenchSnapshot["maskResourceId"] = mask.ID
-	}
-	if req.InteriorStage != "" || req.ParentTaskID != "" {
-		if req.Kind != KindImage || len(refs) != 1 || refs[0].Kind != "image" || (req.InteriorStage != "clear" && req.InteriorStage != "render") || (req.InteriorStage == "render") != (req.ParentTaskID != "") || parameters["count"] != 1 {
-			return nil, kernel.BadAuthRequest("旧房装修每阶段需要一张空间图，效果图必须确认清空图")
-		}
-		workbenchSnapshot["interiorStage"] = req.InteriorStage
-		if req.ParentTaskID != "" {
-			workbenchSnapshot["parentTaskId"] = req.ParentTaskID
-		}
-	}
 	if len(refs) > 0 {
 		imageRefs, videoRefs, audioRefs := []map[string]any{}, []map[string]any{}, []map[string]any{}
 		for _, ref := range refs {
@@ -281,14 +251,6 @@ func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, er
 	return &TaskResolution{TaskType: map[string]string{KindImage: "canvas_image", KindVideo: "canvas_video"}[req.Kind], Operation: operation, Input: input, Parameters: parameters, Prompt: strings.TrimSpace(req.Prompt), Model: modelName, LogicalModelID: logicalModelID, ChannelID: channelID, Tool: tool, Preset: preset}, nil
 }
 
-// videoReferenceImageMinEdge 是视频模型对参考图宽高的共同下限；低于它的图片会被上游以
-// task_failed 拒绝，因此在准入阶段拦截。尺寸未知（旧素材为 0）时交给上游判断。
-const videoReferenceImageMinEdge = 300
-
-func imageBelowVideoReferenceMinimum(width, height int) bool {
-	return width > 0 && height > 0 && (width < videoReferenceImageMinEdge || height < videoReferenceImageMinEdge)
-}
-
 func videoOperation(refs []TaskReference) string {
 	hasFrame, hasAudio := false, false
 	for _, ref := range refs {
@@ -315,7 +277,8 @@ func videoOperation(refs []TaskReference) string {
 
 func normalizeTaskParameters(kind string, params map[string]any) (map[string]any, error) {
 	allowed := map[string]map[string]bool{
-		KindImage: {"size": true, "quality": true, "imageResolution": true, "count": true},
+		// canvasSize：成片画布。只保存在任务快照里供保存阶段延展画布，不转发给模型供应商。
+		KindImage: {"size": true, "quality": true, "imageResolution": true, "count": true, "canvasSize": true},
 		KindVideo: {"seconds": true, "ratio": true, "resolution": true, "generateAudio": true, "watermark": true},
 	}[kind]
 	if allowed == nil {
@@ -327,7 +290,7 @@ func normalizeTaskParameters(kind string, params map[string]any) (map[string]any
 			return nil, kernel.BadAuthRequest("生成参数包含不支持字段: " + key)
 		}
 		switch key {
-		case "size", "quality", "imageResolution", "ratio", "resolution":
+		case "size", "quality", "imageResolution", "ratio", "resolution", "canvasSize":
 			text, ok := value.(string)
 			text = strings.TrimSpace(text)
 			if !ok || len(text) > 64 || strings.Contains(text, "://") || strings.HasPrefix(strings.ToLower(text), "data:") {

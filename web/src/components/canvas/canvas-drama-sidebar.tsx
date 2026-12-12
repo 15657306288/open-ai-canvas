@@ -39,7 +39,7 @@ export const CanvasDramaSidebar = memo(function CanvasDramaSidebar({ summary, ca
                 <button type="button" className="grid size-7 place-items-center rounded-md text-foreground/55 hover:bg-surface-hover" title="展开短剧侧栏" aria-label="展开短剧侧栏" onClick={() => setCollapsed(false)}>
                     <ChevronRight className="size-4" />
                 </button>
-                <Link to={studioPath} className="canvas-project-sidebar-back-link mt-2 grid size-7 place-items-center rounded-md text-foreground/55 hover:bg-surface-hover" title="打开短剧制作台" aria-label="打开短剧制作台">
+                <Link to={studioPath} className="canvas-project-sidebar-back-link mt-2 grid size-7 place-items-center rounded-md text-foreground/55 hover:bg-surface-hover" title="打开短剧工作室" aria-label="打开短剧工作室">
                     <Clapperboard className="size-4" />
                 </Link>
             </aside>
@@ -49,7 +49,7 @@ export const CanvasDramaSidebar = memo(function CanvasDramaSidebar({ summary, ca
     return (
         <aside className="canvas-project-sidebar canvas-drama-sidebar relative z-[var(--z-panel)] hidden w-[var(--canvas-sidebar-width)] shrink-0 flex-col border-r border-border bg-background/94 backdrop-blur-xl lg:flex" aria-label="短剧侧栏">
             <header className="canvas-project-sidebar-header flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-2">
-                <Link to={studioPath} className="flex min-w-0 items-center gap-2 rounded-md px-1 py-1 text-xs font-semibold" title={`打开短剧制作台：${summary.project.name}`}>
+                <Link to={studioPath} className="flex min-w-0 items-center gap-2 rounded-md px-1 py-1 text-xs font-semibold" title={`打开短剧工作室：${summary.project.name}`}>
                     <Clapperboard className="size-3.5 shrink-0" />
                     <span className="min-w-0">
                         <span className="block truncate">{summary.project.name}</span>
@@ -147,7 +147,7 @@ export const CanvasDramaSidebar = memo(function CanvasDramaSidebar({ summary, ca
                 </div>
                 <Link to={studioPath} className="canvas-project-sidebar-assets-button flex h-9 w-full items-center gap-2 rounded-md border border-border/45 px-2 text-xs text-foreground/65">
                     <Clapperboard className="size-3.5 text-foreground/42" />
-                    <span className="flex-1 text-left">打开短剧制作台</span>
+                    <span className="flex-1 text-left">打开短剧工作室</span>
                     <ArrowUpRight className="size-3.5 text-foreground/42" />
                 </Link>
             </footer>

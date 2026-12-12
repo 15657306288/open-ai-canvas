@@ -22,11 +22,11 @@ func TestMigrateSchemaV80BackfillsPaymentOrderCharge(t *testing.T) {
 	if err := db.Exec(`INSERT INTO payment_orders (id, user_id, idempotency_key, merchant_order_no, amount_fen, currency, status) VALUES ('legacy', 'user', 'key', 'merchant', 1234, 'CNY', 'credited')`).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Where("version = ?", 80).Delete(&schemaMigration{}).Error; err != nil {
+	if err := db.Where("version = ?", 84).Delete(&schemaMigration{}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := MigrateSchema(db); err != nil {
-		t.Fatalf("upgrade from v79: %v", err)
+		t.Fatalf("upgrade from v83: %v", err)
 	}
 	var order model.PaymentOrder
 	if err := db.First(&order, "id = ?", "legacy").Error; err != nil {

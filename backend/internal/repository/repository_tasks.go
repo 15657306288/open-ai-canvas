@@ -41,7 +41,7 @@ func (r *Repository) TaskForUser(userID string, id string) (*model.Task, error) 
 
 func (r *Repository) ActiveTaskCountForUser(userID string) (int64, error) {
 	var count int64
-	err := r.db.Model(&model.Task{}).Where("user_id = ? AND status IN ?", userID, []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning}).Count(&count).Error
+	err := r.db.Model(&model.Task{}).Where("user_id = ? AND status IN ?", userID, []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning, model.TaskStatusReconciling}).Count(&count).Error
 	return count, err
 }
 
@@ -51,7 +51,7 @@ func (r *Repository) ActiveTaskCountForProjectIDs(userID string, projectIDs []st
 	}
 	var count int64
 	err := r.db.Model(&model.Task{}).
-		Where("user_id = ? AND project_id IN ? AND status IN ?", userID, projectIDs, []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning}).
+		Where("user_id = ? AND project_id IN ? AND status IN ?", userID, projectIDs, []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning, model.TaskStatusReconciling}).
 		Count(&count).Error
 	return count, err
 }
@@ -398,7 +398,11 @@ func (r *Repository) Tasks(userID string, limit int, projectID string, activeOnl
 	return r.TasksWithWorkbenchKind(userID, limit, projectID, activeOnly, "")
 }
 
-func (r *Repository) TasksWithWorkbenchKind(userID string, limit int, projectID string, activeOnly bool, workbenchKind string) ([]model.Task, error) {
+type TaskRecoveryFilter struct {
+	Cursor, ConversationID, MessageID string
+}
+
+func (r *Repository) TasksWithWorkbenchKind(userID string, limit int, projectID string, activeOnly bool, workbenchKind string, recovery ...TaskRecoveryFilter) ([]model.Task, error) {
 	var tasks []model.Task
 	if limit <= 0 || limit > 100 {
 		limit = 50
@@ -409,7 +413,27 @@ func (r *Repository) TasksWithWorkbenchKind(userID string, limit int, projectID 
 		query = query.Where("project_id = ?", strings.TrimSpace(projectID))
 	}
 	if activeOnly {
-		query = query.Where("status IN ?", []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning})
+		query = query.Where("status IN ?", []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning, model.TaskStatusReconciling})
+	}
+	if len(recovery) > 0 {
+		filter := recovery[0]
+		if filter.Cursor != "" {
+			var cursor model.Task
+			if err := r.db.Select("id", "created_at").Where("user_id = ? AND id = ?", userID, filter.Cursor).First(&cursor).Error; err != nil {
+				return nil, err
+			}
+			query = query.Where("created_at < ? OR (created_at = ? AND id < ?)", cursor.CreatedAt, cursor.CreatedAt, cursor.ID)
+		}
+		for field, value := range map[string]string{"conversationId": filter.ConversationID, "messageId": filter.MessageID} {
+			if value == "" {
+				continue
+			}
+			if r.db.Dialector.Name() == "postgres" {
+				query = query.Where("input_json::jsonb -> 'metadata' ->> ? = ?", field, value)
+			} else {
+				query = query.Where("json_extract(input_json, ?) = ?", "$.metadata."+field, value)
+			}
+		}
 	}
 	if workbenchKind != "" {
 		taskType := "canvas_" + workbenchKind
@@ -419,7 +443,7 @@ func (r *Repository) TasksWithWorkbenchKind(userID string, limit int, projectID 
 			query = query.Where("(workbench_kind = ? AND type = ?) OR (type = ? AND json_extract(input_json, '$.metadata.source') = ? AND json_extract(input_json, '$.metadata.workbenchKind') = ?)", workbenchKind, taskType, taskType, "workbench", workbenchKind)
 		}
 	}
-	err := query.Order("created_at desc").Limit(limit).Find(&tasks).Error
+	err := query.Order("created_at desc, id desc").Limit(limit).Find(&tasks).Error
 	return tasks, err
 }
 

@@ -57,7 +57,12 @@ type CreationDetail struct {
 	Run         CreationRunOutput          `json:"run"`
 	Submissions []CreationSubmissionOutput `json:"submissions"`
 }
-type creationTaskPreparation struct{ Order *model.BillingOrder }
+type creationTaskPreparation struct {
+	Order              *model.BillingOrder
+	ReferenceTextLayer *referenceTextContract
+	// Server-only preflight before the new ecommerce project exists.
+	Ecommerce bool
+}
 
 func creationConflict(message string) error {
 	return &AppError{Status: 409, Code: 409, Message: message}
@@ -337,7 +342,7 @@ func (s *Service) prepareCreationTask(userID string, req CreateTaskRequest) (*mo
 	}
 	// System selectors are the only authority; discard frontend sentinel credentials.
 	safeConfig := map[string]any{}
-	for _, key := range []string{"channelId", "channelModelKey", "model", "priceTierId", "apiFormat", "interfaceType", "size", "quality", "transparentBackground", "count", "videoSeconds", "vquality", "videoGenerateAudio", "videoWatermark", "videoArkPrivateAssetUpload", "systemPrompt"} {
+	for _, key := range []string{"channelId", "channelModelKey", "model", "priceTierId", "apiFormat", "interfaceType", "size", "quality", "imageResolution", "transparentBackground", "count", "videoSeconds", "vquality", "videoGenerateAudio", "videoWatermark", "videoArkPrivateAssetUpload", "systemPrompt"} {
 		if value, ok := config[key]; ok {
 			safeConfig[key] = value
 		}
@@ -421,9 +426,9 @@ func (s *Service) prepareCreationTask(userID string, req CreateTaskRequest) (*mo
 	var input map[string]any
 	_ = json.Unmarshal([]byte(task.InputJSON), &input)
 	resolved, _ := input["config"].(map[string]any)
-	for _, key := range []string{"size", "videoSeconds", "vquality", "quality", "count"} {
+	for _, key := range []string{"size", "imageResolution", "videoSeconds", "vquality", "quality", "count"} {
 		if requested := stringValue(config[key]); requested != "" && !strings.EqualFold(requested, stringValue(resolved[key])) {
-			return nil, nil, "", creationConflict("模型解析后的生成规格与请求不同，请调整方案后重新报价")
+			return nil, nil, "", creationConflict("模型解析后的生成规格与请求不同（" + key + "），请调整方案后重新报价")
 		}
 	}
 	channel, channelErr := s.repo.SystemChannel(stringValue(resolved["channelId"]))
@@ -464,7 +469,7 @@ func creationQuoteFor(task *model.Task, order *model.BillingOrder, signature str
 	_ = json.Unmarshal([]byte(task.InputJSON), &input)
 	config, _ := input["config"].(map[string]any)
 	quote.Options = map[string]any{}
-	for _, key := range []string{"size", "videoSeconds", "vquality", "quality", "maxTokens"} {
+	for _, key := range []string{"size", "imageResolution", "videoSeconds", "vquality", "quality", "maxTokens"} {
 		if value, ok := config[key]; ok {
 			quote.Options[key] = value
 		}
@@ -517,7 +522,7 @@ func validateCreationSubmissionScope(run *model.CreationRun, version int64, req 
 			return creationConflict("模型与已批准方案不同")
 		}
 		config, _ := req.Input["config"].(map[string]any)
-		for _, key := range []string{"size", "videoSeconds", "vquality", "quality"} {
+		for _, key := range []string{"size", "imageResolution", "videoSeconds", "vquality", "quality"} {
 			metadataKey := key
 			if key == "videoSeconds" {
 				metadataKey = "seconds"

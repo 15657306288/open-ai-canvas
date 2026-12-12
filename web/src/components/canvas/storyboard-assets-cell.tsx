@@ -86,7 +86,7 @@ export function AssetThumbnail({ node }: { node: CanvasNodeData }) {
 }
 
 function AssetThumbnailContent({ node }: { node: CanvasNodeData }) {
-    const source = useNodeMediaSource(node.type === CanvasNodeType.Video ? null : node);
+    const source = useNodeMediaSource(node.type === CanvasNodeType.Video ? null : node, "thumbnail");
     if (node.type === CanvasNodeType.Audio) return <Music2 className="size-4" />;
     if (node.metadata?.workflowKind === "character" && !source) return <UserRound className="size-4" />;
     if (node.type === CanvasNodeType.Video) {
@@ -103,7 +103,7 @@ function AssetThumbnailContent({ node }: { node: CanvasNodeData }) {
 }
 
 function AssetPreviewModal({ node, onClose }: { node: CanvasNodeData | null; onClose: () => void }) {
-    const source = useNodeMediaSource(node);
+    const source = useNodeMediaSource(node, node?.type === CanvasNodeType.Video ? "playback" : "original");
     return (
         <Modal title={node?.title || "资产预览"} open={Boolean(node)} onCancel={onClose} footer={null} width={880} centered destroyOnHidden>
             {node ? (
@@ -123,7 +123,7 @@ function AssetPreviewModal({ node, onClose }: { node: CanvasNodeData | null; onC
     );
 }
 
-function useNodeMediaSource(node: CanvasNodeData | null) {
+function useNodeMediaSource(node: CanvasNodeData | null, variant: "original" | "playback" | "thumbnail") {
     const fallback = node
         ? node.metadata?.workflowKind === "character"
             ? node.metadata.characterCoverUrl || ""
@@ -137,7 +137,7 @@ function useNodeMediaSource(node: CanvasNodeData | null) {
         let cancelled = false;
         setSource(fallback);
         if (storageKey)
-            void resolveMediaUrl(storageKey, fallback)
+            void resolveMediaUrl(storageKey, fallback, variant)
                 .then((url) => {
                     if (!cancelled) setSource(url || fallback);
                 })
@@ -147,6 +147,6 @@ function useNodeMediaSource(node: CanvasNodeData | null) {
         return () => {
             cancelled = true;
         };
-    }, [fallback, storageKey]);
+    }, [fallback, storageKey, variant]);
     return source;
 }

@@ -5,7 +5,7 @@
 - 插件 ID：`evolink-seed-audio`。
 - Provider ID：`evolink-seed-audio`。
 - 能力：`audio`。
-- 默认 Base URL：`https://api.evolink.ai`。
+- 默认 Base URL：`https://api.evolink-ai.relay.example.invalid`。
 - 鉴权驱动：`bearer`。
 - 创建：`POST /v1/audios/generations`。
 - 查询：`GET /v1/tasks/{{taskId}}`。
@@ -77,7 +77,7 @@ EvoLink Seed Audio 1.0：参考音频先经 EvoLink 文件服务上传，再以 
 - 插件 ID：`evolink-seed-audio`。
 - Provider ID：`evolink-qwen-audio-tts`。
 - 能力：`audio`。
-- 默认 Base URL：`https://api.evolink.ai`。
+- 默认 Base URL：`https://api.evolink-ai.relay.example.invalid`。
 - 鉴权驱动：`bearer`。
 - 创建：`POST /v1/audios/generations`。
 - 查询：`GET /v1/tasks/{{taskId}}`。
@@ -185,7 +185,7 @@ EvoLink Qwen Audio 3.1 TTS Flash 只接受文本合成；参考音频需要先�
           "creation",
           "agent"
         ],
-        "baseUrl": "https://api.evolink.ai",
+        "baseUrl": "https://api.evolink-ai.relay.example.invalid",
         "requiresPublicMediaUrls": false,
         "auth": {
           "type": "bearer",
@@ -430,7 +430,7 @@ EvoLink Qwen Audio 3.1 TTS Flash 只接受文本合成；参考音频需要先�
           "creation",
           "agent"
         ],
-        "baseUrl": "https://api.evolink.ai",
+        "baseUrl": "https://api.evolink-ai.relay.example.invalid",
         "requiresPublicMediaUrls": false,
         "auth": {
           "type": "bearer",

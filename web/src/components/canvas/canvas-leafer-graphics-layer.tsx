@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { Group, Leafer, Path, Rect } from "leafer-ui";
 
-import { canvasConnectionPath } from "@/components/canvas/canvas-connections";
+import { CANVAS_CONNECTION_ACTIVE_COLOR, CANVAS_CONNECTION_ACTIVE_OPACITY, CANVAS_CONNECTION_ACTIVE_WIDTH, CANVAS_CONNECTION_IDLE_OPACITY, CANVAS_CONNECTION_IDLE_WIDTH, activeConnectionPath, canvasConnectionPath } from "@/components/canvas/canvas-connections";
 import { CanvasConnectionDrafts } from "./canvas-connection-drafts";
 import { useCanvasNodeResizeMotion } from "./canvas-node-resize-motion";
 import type { CanvasNodeResizeMotion } from "@/lib/canvas/canvas-node-resize-motion";
@@ -311,13 +311,14 @@ function connectionSceneSignature(connection: CanvasDisplayConnection["connectio
 function syncConnectionPath(entry: ConnectionSceneEntry, props: CanvasLeaferGraphicsLayerProps, preview: CanvasNodeDragPreview | null, previewIds: ReadonlySet<string> | null = preview?.nodeIds || null) {
     const from = translatePreviewNode(entry.resizeMotion?.resolveNode(entry.from) || entry.from, previewIds, preview);
     const to = translatePreviewNode(entry.resizeMotion?.resolveNode(entry.to) || entry.to, previewIds, preview);
+    const emphasized = false;
     entry.path.set({
         path: canvasConnectionPath(entry.connection, from, to, props.scriptScrollTopById[entry.from.id] || 0, props.scriptScrollTopById[entry.to.id] || 0, props.batchScrollById?.[entry.from.id], props.batchScrollById?.[entry.to.id]).pathD,
-        stroke: props.theme.connection.stroke,
-        strokeWidth: CANVAS_CONNECTION_STROKE_WIDTH,
+        stroke: emphasized ? CANVAS_CONNECTION_ACTIVE_COLOR : props.theme.node.muted,
+        strokeWidth: emphasized ? CANVAS_CONNECTION_ACTIVE_WIDTH : CANVAS_CONNECTION_IDLE_WIDTH,
         strokeScaleFixed: true,
         strokeCap: "round",
-        opacity: 0.8,
+        opacity: emphasized ? CANVAS_CONNECTION_ACTIVE_OPACITY : CANVAS_CONNECTION_IDLE_OPACITY,
         hittable: false,
     });
 }
@@ -362,6 +363,7 @@ function syncOverlayContent(scene: OverlayScene, props: CanvasLeaferGraphicsLaye
         syncSelectionBounds(scene.selectionBounds, liveSelectedNodeBounds(bounds, scene.dragPreview), viewportScale);
         scene.selectionBounds.stroke = props.theme.node.label;
     }
+
 }
 
 function syncSelection(rect: Rect, selection: SelectionBox, theme: CanvasTheme) {

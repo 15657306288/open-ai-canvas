@@ -69,6 +69,26 @@ type MediaUploadAdapter interface {
 	ParseUpload(context.Context, []byte) (string, error)
 }
 
+// MediaUploadTransfer 是“申请上传地址 → 直传文件”式上传的直传目标：宿主把媒体原始字节
+// 发到 URL（只允许 HTTPS），不附带渠道鉴权；ID 是 create 引用的上游素材 ID。
+type MediaUploadTransfer struct {
+	ID      string
+	Method  string
+	URL     string
+	Headers map[string]string
+}
+
+// MediaTransferUploadAdapter 是 MediaUploadAdapter 的可选扩展。TransferUploadDeclared 为 true 时，
+// 宿主先读取媒体字节（BuildUpload 收到的 media 带探测到的 mimeType），执行申请请求，按
+// ParseUploadTransfer 的结果直传字节，再按需执行确认请求。
+type MediaTransferUploadAdapter interface {
+	MediaUploadAdapter
+	TransferUploadDeclared() bool
+	ParseUploadTransfer(context.Context, RequestContext, MediaReference, []byte) (MediaUploadTransfer, error)
+	BuildUploadConfirm(context.Context, RequestContext, MediaReference, string) (RequestSpec, bool, error)
+	ParseUploadConfirm(context.Context, RequestContext, MediaReference, string, []byte) error
+}
+
 type AgentRequestContext struct {
 	BaseURL string
 	Model   string

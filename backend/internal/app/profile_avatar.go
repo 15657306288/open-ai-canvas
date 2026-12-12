@@ -1,10 +1,20 @@
 package app
 
 import (
+	"context"
 	"mime/multipart"
 
+	"yingce/backend/internal/auth"
 	"yingce/backend/internal/model"
 )
+
+func (s *Service) SetProfileAvatarModerator(moderator func(context.Context, []byte) (auth.ProfileAvatarDecision, error)) {
+	if s == nil || moderator == nil {
+		return
+	}
+	s.profileAvatarModerator = moderator
+	s.auth.SetProfileAvatarModerator(moderator)
+}
 
 func (s *Service) UpdateProfileAvatar(actor *model.User, header *multipart.FileHeader) (*AuthUser, error) {
 	return s.authDomain().UpdateProfileAvatar(actor, header)

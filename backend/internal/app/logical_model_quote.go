@@ -38,6 +38,11 @@ func (s *Service) QuoteChannelModel(userID string, req ChannelModelQuoteRequest)
 	if strings.TrimSpace(req.ChannelID) == "" || strings.TrimSpace(req.ModelKey) == "" {
 		return nil, InvalidModelSelection("报价必须指定系统渠道和模型")
 	}
+	if testOnly, err := s.IsSmartRouterTestChannel(req.ChannelID); err != nil {
+		return nil, err
+	} else if testOnly {
+		return nil, InvalidModelSelection("测试渠道只允许通过授权智能路由组使用")
+	}
 	if err := validateQuoteIntent(req.Intent); err != nil {
 		return nil, err
 	}

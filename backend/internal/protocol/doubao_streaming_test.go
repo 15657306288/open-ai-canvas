@@ -156,6 +156,50 @@ func TestDoubaoSeedAudioCreateSendsReferenceAudioAndImage(t *testing.T) {
 	}
 }
 
+func TestDoubaoSeedAudioOfficialOptionsAndOriginalDuration(t *testing.T) {
+	manifest, err := os.ReadFile("../../../plugin-packages/doubao-streaming-tts/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := LoadManifest(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := GenerationRequest{
+		Capability: CapabilityAudio, Model: "seed-audio-1.0", Prompt: "你好",
+		Extra: map[string]any{"audioFormat": "mp3", "audioSpeed": "1.25"},
+		ProviderOptions: map[string]map[string]any{"doubao-streaming-tts": {
+			"sample_rate": 48000, "loudness_rate": -10, "pitch_rate": 5,
+			"enable_subtitle": true, "aigc_watermark": true,
+			"aigc_metadata": map[string]any{"enable": true, "content_producer": "MeiYeAI", "produce_id": "test"},
+		}},
+	}
+	spec, err := adapter.BuildCreate(context.Background(), RequestContext{Request: request})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := spec.Body.(map[string]any)
+	config := body["audio_config"].(map[string]any)
+	if config["format"] != "mp3" || manifestFloat(config["sample_rate"]) != 48000 || manifestFloat(config["speech_rate"]) != 25 || manifestFloat(config["loudness_rate"]) != -10 || manifestFloat(config["pitch_rate"]) != 5 || config["enable_subtitle"] != true {
+		t.Fatalf("audio_config = %#v", config)
+	}
+	watermark := body["watermark"].(map[string]any)
+	if watermark["aigc_watermark"] != true || watermark["aigc_metadata"].(map[string]any)["content_producer"] != "MeiYeAI" {
+		t.Fatalf("watermark = %#v", watermark)
+	}
+	parser, ok := adapter.(RequestAwareCreateParser)
+	if !ok {
+		t.Fatal("request-aware response parser missing")
+	}
+	parsed, err := parser.ParseCreateWithRequest(context.Background(), request, []byte(`{"code":0,"audio":"aGVsbG8=","original_duration":2.5,"duration":2.0,"subtitle":{"text":"你好"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Result == nil || len(parsed.Result.Audios) != 1 || manifestFloat(parsed.Result.Audios[0].Metadata["billingDurationMs"]) != 2500 {
+		t.Fatalf("original duration metadata = %#v", parsed.Result)
+	}
+}
+
 func TestDoubaoSeedAudioMapsModeAndReferenceCount(t *testing.T) {
 	manifest, err := os.ReadFile("../../../plugin-packages/doubao-streaming-tts/manifest.json")
 	if err != nil {

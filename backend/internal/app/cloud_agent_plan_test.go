@@ -26,6 +26,73 @@ func TestCloudAgentPlanUpdateAndPending(t *testing.T) {
 	}
 }
 
+func TestCloudAgentOmniPlanAdvancesOnVerifiedCanvasAndMediaResults(t *testing.T) {
+	state := &cloudAgentRuntime{Request: CloudAgentRequest{PermissionMode: cloudAgentOmniMode}, Events: []CloudAgentEvent{}, Plan: []cloudAgentPlanItem{
+		{ID: "read", Title: "读取画布状态", Status: "done"},
+		{ID: "copy", Title: "策划插画文案并落到 Markdown 节点", Status: "doing"},
+		{ID: "image", Title: "按文案生成插画并等待结果", Status: "pending"},
+		{ID: "review", Title: "核对生成结果并交付成品说明", Status: "pending"},
+	}}
+	write := cloudAgentCall{}
+	write.Function.Name = "canvas_apply_ops"
+	write.Function.Arguments = `{"ops":[{"type":"add_node","id":"copy-node","nodeType":"text","content":"小猫看书的插画文案"}]}`
+	cloudAgentAdvanceOmniPlan("run", state, write, map[string]any{"committed": true})
+	if state.Plan[1].Status != "done" || !state.Plan[1].Verified || state.Plan[2].Status != "doing" || len(state.Events) != 1 || state.Events[0].Type != "plan_updated" {
+		t.Fatalf("canvas content did not advance plan: %+v events=%+v", state.Plan, state.Events)
+	}
+	media := cloudAgentCall{}
+	media.Function.Name = "generate_media"
+	media.Function.Arguments = `{"mode":"image","nodeId":"image-node"}`
+	cloudAgentAdvanceOmniPlan("run", state, media, map[string]any{"phase": "submission", "status": model.TaskStatusRunning, "nodeId": "image-node"})
+	cloudAgentAdvanceOmniPlan("run", state, media, map[string]any{"phase": "completion", "status": model.TaskStatusSucceeded, "nodeId": "", "writebackError": "failed"})
+	if state.Plan[2].Status != "doing" || len(state.Events) != 1 {
+		t.Fatalf("submission or missing writeback advanced plan: %+v", state.Plan)
+	}
+	cloudAgentAdvanceOmniPlan("run", state, media, map[string]any{"phase": "completion", "status": model.TaskStatusSucceeded, "nodeId": "image-node"})
+	if state.Plan[2].Status != "done" || state.Plan[3].Status != "doing" || len(state.Events) != 2 {
+		t.Fatalf("verified image did not advance plan: %+v events=%+v", state.Plan, state.Events)
+	}
+	cloudAgentAdvanceOmniPlan("run", state, media, map[string]any{"phase": "completion", "status": model.TaskStatusSucceeded, "nodeId": "image-node"})
+	if state.Plan[3].Status != "doing" || len(state.Events) != 2 {
+		t.Fatal("result verification must not be completed by image writeback")
+	}
+	update := cloudAgentCall{}
+	update.Function.Arguments = `{"items":[{"id":"read","title":"读取画布状态","status":"done"},{"id":"copy","title":"策划插画文案并落到 Markdown 节点","status":"doing"},{"id":"image","title":"按文案生成插画并等待结果","status":"pending"},{"id":"review","title":"核对生成结果并交付成品说明","status":"doing"}]}`
+	if _, err := cloudAgentApplyPlanUpdate(state, update); err != nil {
+		t.Fatal(err)
+	}
+	if state.Plan[1].Status != "done" || state.Plan[2].Status != "done" {
+		t.Fatalf("delayed model update regressed verified progress: %+v", state.Plan)
+	}
+	state.Plan = []cloudAgentPlanItem{{ID: "rework", Title: "允许重做", Status: "done"}}
+	update.Function.Arguments = `{"items":[{"id":"rework","title":"允许重做","status":"doing"}]}`
+	if _, err := cloudAgentApplyPlanUpdate(state, update); err != nil || state.Plan[0].Status != "doing" {
+		t.Fatalf("unverified completion must remain revisable: %+v err=%v", state.Plan, err)
+	}
+}
+
+func TestCloudAgentLegacyPlanDoesNotAutoAdvance(t *testing.T) {
+	state := &cloudAgentRuntime{Request: CloudAgentRequest{PermissionMode: "auto"}, Plan: []cloudAgentPlanItem{{ID: "image", Title: "生成插画", Status: "doing"}}}
+	call := cloudAgentCall{}
+	call.Function.Name = "generate_media"
+	call.Function.Arguments = `{"mode":"image"}`
+	cloudAgentAdvanceOmniPlan("run", state, call, map[string]any{"phase": "completion", "status": model.TaskStatusSucceeded, "nodeId": "image-node"})
+	if state.Plan[0].Status != "doing" {
+		t.Fatal("legacy auto plan was changed")
+	}
+}
+
+func TestCloudAgentOmniPlanDoesNotCompleteMultiImageStepAfterOneImage(t *testing.T) {
+	state := &cloudAgentRuntime{Request: CloudAgentRequest{PermissionMode: cloudAgentOmniMode}, Plan: []cloudAgentPlanItem{{ID: "images", Title: "生成8张详情页图片", Status: "doing"}}}
+	call := cloudAgentCall{}
+	call.Function.Name = "generate_media"
+	call.Function.Arguments = `{"mode":"image"}`
+	cloudAgentAdvanceOmniPlan("run", state, call, map[string]any{"phase": "completion", "status": model.TaskStatusSucceeded, "nodeId": "image-1"})
+	if state.Plan[0].Status != "doing" || len(state.Events) != 0 {
+		t.Fatal("one image incorrectly completed a multi-image plan item")
+	}
+}
+
 func TestCloudAgentPlanRequiresFirstApprovalOnlyInRequestApproval(t *testing.T) {
 	call := cloudAgentCall{ID: "plan-1"}
 	call.Function.Name = "plan_update"

@@ -17,7 +17,10 @@ var dramaPresetRequestSchema = sync.OnceValues(func() (*jsonschema.Resolved, err
 		return nil, err
 	}
 	settings := request.Properties["settings"]
-	settings.Required = slices.DeleteFunc(settings.Required, func(key string) bool { return key == "novelDialogueMode" || key == "videoContinuity" })
+	// autoRetryScript 是线上新增的可选开关（缺省按开启处理），上游方案快照不带它。
+	settings.Required = slices.DeleteFunc(settings.Required, func(key string) bool {
+		return key == "novelDialogueMode" || key == "videoContinuity" || key == "autoRetryScript"
+	})
 	assets := settings.Properties["assets"]
 	assets.Required = slices.DeleteFunc(assets.Required, func(key string) bool { return key == "propPrompt" })
 	settings.Properties["models"].Required = []string{"text", "image", "video"}

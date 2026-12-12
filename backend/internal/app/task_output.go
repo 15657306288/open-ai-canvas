@@ -32,8 +32,8 @@ type TaskSummary struct {
 	ProviderCancelAttempts    int                        `json:"providerCancelAttempts,omitempty"`
 	ProviderCancelRequestedAt *time.Time                 `json:"providerCancelRequestedAt,omitempty"`
 	ProviderCancelledAt       *time.Time                 `json:"providerCancelledAt,omitempty"`
-	Error                     string                     `json:"error,omitempty"`
 	ErrorCode                 string                     `json:"errorCode,omitempty"`
+	Error                     string                     `json:"error,omitempty"`
 	PreviewURL                string                     `json:"previewUrl,omitempty"`
 	PreviewKind               string                     `json:"previewKind,omitempty"`
 	PreviewPosterURL          string                     `json:"previewPosterUrl,omitempty"`
@@ -122,15 +122,21 @@ func taskBillingTaskIDs(tasks []model.Task) []string {
 }
 
 func taskSummaryForOutput(task model.Task) TaskSummary {
-	errorText := ""
-	if task.Status == model.TaskStatusFailed && strings.TrimSpace(task.Error) != "" {
-		errorText = userFacingTaskError(task.Error)
-	}
 	errorCode := ""
+	errorMessage := ""
 	if isContentModerationFailure(task.Error) {
 		errorCode = contentModerationErrorCode
 	}
+	if task.Status == model.TaskStatusFailed {
+		errorMessage = redactDiagnosticText(userFacingTaskError(task.Error), 240)
+	}
 	previewURL, previewKind, previewPosterURL := taskMediaPreviewWithPoster(task.ResultJSON, task.Type)
+	if previewURL == "" {
+		previewURL = taskSavingImagePreview(task)
+		if previewURL != "" {
+			previewKind = "image"
+		}
+	}
 	return TaskSummary{
 		ID:                        task.ID,
 		ProjectID:                 task.ProjectID,
@@ -150,8 +156,8 @@ func taskSummaryForOutput(task model.Task) TaskSummary {
 		ProviderCancelAttempts:    task.ProviderCancelAttempts,
 		ProviderCancelRequestedAt: task.ProviderCancelRequestedAt,
 		ProviderCancelledAt:       task.ProviderCancelledAt,
-		Error:                     errorText,
 		ErrorCode:                 errorCode,
+		Error:                     errorMessage,
 		PreviewURL:                previewURL,
 		PreviewKind:               previewKind,
 		PreviewPosterURL:          previewPosterURL,
@@ -334,6 +340,7 @@ func truncateRunes(value string, limit int) string {
 }
 
 func taskForOutput(task model.Task) *model.Task {
+	task.PreviewURL = taskSavingImagePreview(task)
 	task.CanRecoverMedia = task.MediaRecoveryJSON != "" && task.Status == model.TaskStatusFailed
 	task.Diagnostic = taskExecutionDiagnostic(&task)
 	task.InputJSON = publicTaskInputJSON(task.InputJSON)
@@ -348,6 +355,13 @@ func taskForOutput(task model.Task) *model.Task {
 	task.RouteID = ""
 	task.ChannelModelID = ""
 	return &task
+}
+
+func taskSavingImagePreview(task model.Task) string {
+	if task.Type == "canvas_image" && task.MediaRecoveryJSON != "" && task.MediaStage != "completed" {
+		return "/api/tasks/" + task.ID + "/image-preview"
+	}
+	return ""
 }
 
 func publicTaskInputJSON(raw string) string {
@@ -368,11 +382,53 @@ func publicTaskInputJSON(raw string) string {
 	if len(public) == 0 {
 		return ""
 	}
-	if workbench := publicWorkbenchInput(input); workbench != nil {
+	workbench := publicWorkbenchInput(input)
+	if workbench != nil {
 		public["workbench"] = workbench
+	}
+	// Keep only local resource identities and bounded display parameters. The
+	// provider payload can contain signed URLs, data URIs and private keys.
+	if config, ok := input["config"].(map[string]any); ok && workbench == nil {
+		safe := map[string]any{}
+		for _, key := range []string{"size", "quality", "imageResolution", "vquality"} {
+			copyWorkbenchTextParameter(safe, key, config[key])
+		}
+		for _, key := range []string{"count", "videoSeconds"} {
+			if value, valid := workbenchInteger(config[key], 3600); valid {
+				safe[key] = value
+			}
+		}
+		for _, key := range []string{"videoGenerateAudio", "videoWatermark"} {
+			if value, valid := workbenchBoolean(config[key]); valid {
+				safe[key] = value
+			}
+		}
+		if len(safe) > 0 {
+			public["config"] = safe
+		}
+	}
+	for _, reference := range publicWorkbenchReferences(nil, input) {
+		key := "referenceImages"
+		switch reference["kind"] {
+		case "video":
+			key = "referenceVideos"
+		case "audio":
+			key = "referenceAudios"
+		}
+		public[key] = append(publicReferenceList(public[key]), reference)
+	}
+	if mask, ok := input["mask"].(map[string]any); ok {
+		if references := publicWorkbenchReferences(nil, map[string]any{"referenceImages": []any{mask}}); len(references) > 0 {
+			public["mask"] = references[0]
+		}
 	}
 	data, _ := json.Marshal(public)
 	return string(data)
+}
+
+func publicReferenceList(value any) []map[string]any {
+	items, _ := value.([]map[string]any)
+	return items
 }
 
 func publicWorkbenchInput(input map[string]any) map[string]any {
@@ -396,12 +452,6 @@ func publicWorkbenchInput(input map[string]any) map[string]any {
 		result["presetId"] = presetID
 	}
 	result["references"] = publicWorkbenchReferences(snapshot["references"], input)
-	if stage := stringValue(snapshot["interiorStage"]); stage == "clear" || stage == "render" {
-		result["interiorStage"] = stage
-	}
-	if mask := stringValue(snapshot["maskResourceId"]); mask != "" {
-		result["maskResourceId"] = mask
-	}
 	if batch, ok := snapshot["batch"].(map[string]any); ok {
 		id := strings.TrimSpace(stringValue(batch["id"]))
 		index, indexOK := workbenchBatchInteger(batch["index"])
@@ -550,7 +600,7 @@ func publicWorkbenchReferences(snapshotReferences any, input map[string]any) []m
 				resourceID = strings.TrimPrefix(storageKey, "resource:")
 			}
 		}
-		if resourceID == "" || strings.ContainsAny(resourceID, "/\\?#") {
+		if resourceID == "" || len(resourceID) > 128 || strings.ContainsAny(resourceID, "/\\?#:") {
 			return
 		}
 		kind := strings.TrimSpace(stringValue(value["kind"]))

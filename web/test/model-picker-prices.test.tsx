@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ModelLabel, ModelPicker } from "../src/components/model-picker";
 import { canvasThemes } from "../src/lib/canvas-theme";
 import { defaultModelCapabilityConfig } from "../src/lib/model-capabilities";
-import { requestCreditCost } from "../src/lib/model-pricing";
+import { modelQuoteRequest, requestCreditCost, systemModelQuoteRequest } from "../src/lib/model-pricing";
 import type { ModelRequirements } from "../src/lib/model-selection";
 import { createModelChannel, defaultConfig, normalizeConfigSnapshot } from "../src/stores/use-config-store";
 
@@ -172,6 +172,14 @@ test("video capability tag omits zero limits while preserving editable model tag
     expect(markup).toContain('data-color="blue">按次收费');
 });
 
+test("caller-provided exact quote replaces the model picker default-spec price", () => {
+    const config = fixture();
+    const markup = renderToStaticMarkup(<ModelPicker config={config} value={config.model} capability="video" requirements={requirements} selectedPrice={<span>约 0.34 积分</span>} onChange={() => {}} />);
+
+    expect(markup).toContain("约 0.34 积分");
+    expect(markup).not.toContain("当前规格无报价");
+});
+
 test("the selected model and request estimate still require an exact specification match", () => {
     const config = fixture();
     const render = (value: ModelRequirements) => renderToStaticMarkup(<ModelPicker config={config} value={config.model} capability="video" requirements={value} onChange={() => {}} />);
@@ -182,6 +190,69 @@ test("the selected model and request estimate still require an exact specificati
     expect(render(matching)).toContain("0.2 积分/秒");
     expect(render(matching)).not.toContain("当前规格无报价");
     expect(cost(matching)).toBeCloseTo(1.2);
+});
+
+test("selected image model uses its own 1K-4K tiers and supports a direct channel quote", () => {
+    const model = "system::gpt-image-2";
+    const config = normalizeConfigSnapshot({
+        config: {
+            ...defaultConfig,
+            model: "unrelated-text-model",
+            imageModel: model,
+            imageResolution: "auto",
+            channels: [
+                createModelChannel({
+                    id: "system",
+                    name: "系统渠道",
+                    scope: "system",
+                    models: ["gpt-image-2"],
+                    modelCosts: [
+                        {
+                            model: "gpt-image-2",
+                            capability: "image",
+                            pricePolicy: "channel",
+                            billingMode: "fixed_request",
+                            unitPriceMicrocredits: 80_000,
+                            capabilityConfig: {
+                                ...defaultModelCapabilityConfig(),
+                                image: {
+                                    ...defaultModelCapabilityConfig().image!,
+                                    parameters: [{ name: "imageResolution", label: "分辨率", type: "string", values: ["1k", "2k", "4k"], default: "1k", pricing: true }],
+                                },
+                            },
+                            logicalPriceTiers: [
+                                ["1k", 80_000],
+                                ["2k", 220_000],
+                                ["4k", 300_000],
+                            ].map(([resolution, price]) => ({
+                                selector: { imageResolution: String(resolution) },
+                                resolution: "*",
+                                videoSeconds: 0,
+                                billingMode: "fixed_request" as const,
+                                unitPriceMicrocredits: Number(price),
+                                inputTokenPriceMicrocredits: 0,
+                                outputTokenPriceMicrocredits: 0,
+                                cachedTokenPriceMicrocredits: 0,
+                            })),
+                        },
+                    ],
+                }),
+            ],
+        },
+    }).config;
+    for (const [resolution, price] of [
+        ["1k", 0.08],
+        ["2k", 0.22],
+        ["4k", 0.3],
+    ] as const) {
+        const requirements: ModelRequirements = { capability: "image", options: { imageResolution: resolution, size: "1:1" } };
+        const markup = renderToStaticMarkup(<ModelPicker config={config} value={model} capability="image" requirements={requirements} onChange={() => {}} />);
+        expect(markup).toContain(`${price} 积分`);
+        expect(markup).not.toContain("当前规格无报价");
+        expect(requestCreditCost({ channelMode: "remote", modelCosts: config.channels[0].modelCosts, model: "gpt-image-2", modelValue: model, capability: "image", config, requirements, count: 1 })).toBe(price);
+        expect(modelQuoteRequest(config, model, "image", requirements)).toBeUndefined();
+        expect(systemModelQuoteRequest(config, model, "image", requirements)).toMatchObject({ channelId: "system", modelKey: "gpt-image-2", intent: { options: { imageResolution: resolution } } });
+    }
 });
 
 function textFixture() {

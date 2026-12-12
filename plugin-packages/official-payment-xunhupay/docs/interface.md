@@ -61,7 +61,7 @@
         "label": "支付网关",
         "required": true,
         "default": "https://api.xunhupay.com",
-        "description": "正式环境 https://api.xunhupay.com，备用 https://api.dpweixin.com。"
+        "description": "正式环境 https://api.xunhupay.com，备用 https://api.dpweixin-com.relay.example.invalid。"
       },
       {
         "name": "checkoutMode",

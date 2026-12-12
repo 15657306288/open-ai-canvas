@@ -18,8 +18,7 @@ import (
 // 资源 ID 和访问链接不变；本地文件在切换后保留一段时间再删，避免打断正在进行的读取。
 const (
 	resourceOffloadInterval       = 30 * time.Second
-	resourceOffloadBatch          = 25
-	resourceOffloadDrainPause     = 200 * time.Millisecond
+	resourceOffloadBatch          = 10
 	resourceOffloadLease          = 15 * time.Minute
 	resourceOffloadUploadTimeout  = 10 * time.Minute
 	resourceOffloadLocalRetention = 15 * time.Minute
@@ -42,16 +41,8 @@ func (s *Service) startResourceOffloadWorker() {
 		ticker := time.NewTicker(resourceOffloadInterval)
 		defer ticker.Stop()
 		for {
-			drained := s.drainResourceOffloadJobs(ctx, resourceOffloadBatch)
+			s.drainResourceOffloadJobs(ctx, resourceOffloadBatch)
 			s.cleanupOffloadedLocalFiles()
-			if drained >= resourceOffloadBatch {
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(resourceOffloadDrainPause):
-					continue
-				}
-			}
 			select {
 			case <-ctx.Done():
 				return
@@ -61,27 +52,24 @@ func (s *Service) startResourceOffloadWorker() {
 	})
 }
 
-func (s *Service) drainResourceOffloadJobs(ctx context.Context, limit int) int {
+func (s *Service) drainResourceOffloadJobs(ctx context.Context, limit int) {
 	owner := s.workerID
 	if owner == "" {
 		owner = newID()
 	}
 	// 同一轮里某个存储位置写入失败后，不再对它发起新的上传，只顺延剩余任务。
 	blocked := map[string]bool{}
-	processed := 0
 	for index := 0; index < limit && ctx.Err() == nil; index++ {
 		job, err := s.repo.ClaimNextResourceOffloadJob(owner, resourceOffloadLease)
 		if err != nil {
 			slog.Warn("resource offload claim failed", "error", err)
-			return processed
+			return
 		}
 		if job == nil {
-			return processed
+			return
 		}
-		processed++
 		s.processResourceOffloadJob(ctx, job, owner, blocked)
 	}
-	return processed
 }
 
 func offloadTargetKey(job *model.ResourceOffloadJob) string {
@@ -139,8 +127,7 @@ func (s *Service) processResourceOffloadJob(ctx context.Context, job *model.Reso
 	}
 	started := time.Now()
 	uploadCtx, cancel := context.WithTimeout(ctx, resourceOffloadUploadTimeout)
-	runtimeSetting := s.storageSettingWithRuntimePolicy(setting)
-	etag, err := putOSSObjectContext(uploadCtx, runtimeSetting, job.TargetObjectKey, resource.MimeType, resource.Size, file)
+	etag, err := putOSSObjectContext(uploadCtx, s.storageSettingWithRuntimePolicy(setting), job.TargetObjectKey, resource.MimeType, resource.Size, file)
 	cancel()
 	_ = file.Close()
 	mediaStorageBreaker.record(key, err)

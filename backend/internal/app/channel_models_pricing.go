@@ -25,6 +25,18 @@ func validateChannelModelTierCapabilities(tiers []model.ChannelModelPriceTier, r
 				if err := validateImageParameterPriceSelector(image.Parameters, tier.Selector); err != nil {
 					return err
 				}
+				if resolution := strings.ToLower(strings.TrimSpace(tier.Selector["resolution"])); resolution != "" && resolution != "*" {
+					supported := false
+					for _, preset := range image.Size.Presets {
+						if strings.EqualFold(preset.Tier, resolution) {
+							supported = true
+							break
+						}
+					}
+					if !supported {
+						return BadAuthRequest("价格档分辨率不在该图片模型支持范围内：" + resolution)
+					}
+				}
 			}
 			return nil
 		}
@@ -256,6 +268,9 @@ func normalizeChannelModelTierSelector(capability string, input ChannelModelPric
 		selector := make(map[string]string, len(input.Selector))
 		for name, value := range input.Selector {
 			name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+			if name == "resolution" {
+				value = strings.ToLower(value)
+			}
 			if name == "" || value == "" || value == "*" {
 				continue
 			}
@@ -361,7 +376,7 @@ func normalizeChannelModelTierSelector(capability string, input ChannelModelPric
 	} else if input.VideoSeconds != 0 {
 		return nil, "", 0, BadAuthRequest("非视频模型不能使用视频时长价格档")
 	}
-	for _, key := range []string{"quality", "size"} {
+	for _, key := range []string{"quality", "size", "resolution"} {
 		if _, exists := selector[key]; exists && capability != "image" {
 			return nil, "", 0, BadAuthRequest("只有图片模型可以按 " + key + " 配置价格档")
 		}

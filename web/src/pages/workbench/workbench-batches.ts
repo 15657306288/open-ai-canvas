@@ -24,9 +24,9 @@ export function workbenchBatchLimit(kind: WorkbenchKind, maxOutputsPerTask: numb
  * 图片优先让单个任务一次出多张（少占账号并发、少一次上游往返），模型只支持单张时才拆成多个任务；
  * 视频固定一条一个任务。
  */
-export function planWorkbenchBatch(kind: WorkbenchKind, requested: number, maxOutputsPerTask: number, mode?: "fission" | "sku") {
+export function planWorkbenchBatch(kind: WorkbenchKind, requested: number, maxOutputsPerTask: number) {
     const total = Math.max(1, Math.floor(requested) || 1);
-    if (kind === "video" || mode === "fission" || mode === "sku") return Array.from({ length: total }, () => 1);
+    if (kind === "video") return Array.from({ length: total }, () => 1);
     const chunk = Math.max(1, Math.min(total, Math.floor(maxOutputsPerTask) || 1));
     const plan: number[] = [];
     for (let remaining = total; remaining > 0; remaining -= chunk) plan.push(Math.min(chunk, remaining));
@@ -34,12 +34,12 @@ export function planWorkbenchBatch(kind: WorkbenchKind, requested: number, maxOu
 }
 
 export function isActiveWorkbenchTask(task: Pick<GenerationTask, "status">) {
-    return task.status === "queued" || task.status === "running";
+    return task.status === "queued" || task.status === "running" || task.status === "reconciling";
 }
 
 export function workbenchTaskStateLabel(task: Pick<GenerationTask, "status" | "stage" | "error">) {
     if (task.status === "queued") return "排队中";
-    if (task.status === "running") return task.stage || "生成中";
+    if (task.status === "running" || task.status === "reconciling") return task.stage || (task.status === "reconciling" ? "正在确认任务状态" : "生成中");
     if (task.status === "succeeded") return "已完成";
     if (task.status === "cancelled") return "已取消";
     return task.error || task.stage || "生成失败";
@@ -239,8 +239,6 @@ export type WorkbenchTaskReferenceSnapshot = {
 };
 
 export type WorkbenchTaskSnapshot = {
-    interiorStage?: "clear" | "render";
-    maskResourceId?: string;
     kind: WorkbenchKind;
     toolId?: string;
     toolName?: string;
@@ -275,8 +273,6 @@ export function workbenchTaskSnapshot(task: GenerationTask): WorkbenchTaskSnapsh
     const presetName = typeof metadata.workbenchPresetName === "string" ? metadata.workbenchPresetName : undefined;
     return {
         kind,
-        ...(snapshot.interiorStage === "clear" || snapshot.interiorStage === "render" ? { interiorStage: snapshot.interiorStage } : {}),
-        ...(typeof snapshot.maskResourceId === "string" ? { maskResourceId: snapshot.maskResourceId } : {}),
         ...(typeof snapshot.toolId === "string" ? { toolId: snapshot.toolId } : typeof metadata.workbenchToolId === "string" ? { toolId: metadata.workbenchToolId } : {}),
         ...(toolName ? { toolName } : {}),
         ...(typeof snapshot.presetId === "string" ? { presetId: snapshot.presetId } : typeof metadata.workbenchPresetId === "string" ? { presetId: metadata.workbenchPresetId } : {}),

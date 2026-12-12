@@ -15,6 +15,13 @@ describe("替换模块的互操作合同", () => {
         const parts = splitMentionText("参考 @图片1 ，保留 @图片10", refs);
         expect(parts.filter((part) => part.type === "mention")).toHaveLength(1);
         expect(parts.at(-1)).toEqual({ type: "text", text: " ，保留 @图片10" });
+        const adjacent = splitMentionText("必须把@图片1作为商品外观依据", refs);
+        expect(adjacent.map((part) => part.type)).toEqual(["text", "mention", "text"]);
+        expect(adjacent[1]).toMatchObject({ type: "mention", token: "@图片1", reference: { id: refs[0].id } });
+        expect(adjacent[2]).toEqual({ type: "text", text: "作为商品外观依据" });
+        const afterUnknown = splitMentionText("保留@图片10，再把@图片1作为依据", refs);
+        expect(afterUnknown.filter((part) => part.type === "mention")).toHaveLength(1);
+        expect(afterUnknown[0]).toEqual({ type: "text", text: "保留@图片10，再把" });
     });
     test("预设替换活动斜线和当前选区，保留两侧正文", () => {
         expect(insertComposerPreset("前文 /镜头 后文", 6, 6, "推进")).toEqual({ text: "前文 推进  后文", caret: 6 });

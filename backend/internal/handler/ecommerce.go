@@ -13,6 +13,9 @@ import (
 )
 
 func RegisterEcommerceRoutes(r *gin.RouterGroup, svc *service.Service) {
+	RegisterShopClipRoutes(r, svc)
+	RegisterShopClipKnowledgeRoutes(r, svc)
+	RegisterShopClipPricingRoutes(r, svc)
 	skillAdmin := r.Group("", requireSkillAdministration(svc))
 	skillAdmin.POST("/admin/ecommerce/skills/install", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
@@ -171,6 +174,108 @@ func RegisterEcommerceRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"enabled": *req.Enabled})
 	})
+	r.POST("/ecommerce/executions/batch", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		policy, available := loadRuntimePolicy(c, svc)
+		if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
+		var req service.EcommerceBatchExecutionRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		project, err := svc.StartEcommerceBatchExecution(user.ID, req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, project)
+	})
+	createExecution := func(autoPackage bool) gin.HandlerFunc {
+		return func(c *gin.Context) {
+			user, err := currentUser(c, svc)
+			if err != nil {
+				failService(c, err)
+				return
+			}
+			policy, available := loadRuntimePolicy(c, svc)
+			if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
+				return
+			}
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
+			var req service.EcommerceExecutionRequest
+			if err := c.ShouldBindJSON(&req); err != nil {
+				fail(c, http.StatusBadRequest, err)
+				return
+			}
+			if (req.Draft.AutoPackage != nil) != autoPackage {
+				failService(c, service.BadAuthRequest("自动套餐请使用对应的生成入口"))
+				return
+			}
+			project, err := svc.StartEcommerceExecution(user.ID, req)
+			if err != nil {
+				failService(c, err)
+				return
+			}
+			ok(c, project)
+		}
+	}
+	r.POST("/ecommerce/executions", createExecution(false))
+	r.POST("/ecommerce/executions/auto-package", createExecution(true))
+	r.GET("/ecommerce/agent-setting", func(c *gin.Context) {
+		if _, err := currentUser(c, svc); err != nil {
+			failService(c, err)
+			return
+		}
+		setting, err := svc.EcommerceAgentSetting()
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, setting)
+	})
+	r.POST("/ecommerce/projects/:id/execution/confirm", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+		var req struct {
+			Decision string `json:"decision"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		project, err := svc.ConfirmEcommerceExecution(user.ID, c.Param("id"), req.Decision)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, project)
+	})
+	r.POST("/ecommerce/projects/:id/execution/retry", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		project, err := svc.RetryEcommerceExecution(user.ID, c.Param("id"), c.Query("taskId"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, project)
+	})
+	// Normal clients keep the established persisted-task admission endpoint.
+	// Managed ecommerce runs create their analysis task from the server worker.
 	r.POST("/ecommerce/projects/:id/tasks", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -194,18 +299,6 @@ func RegisterEcommerceRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		ok(c, task)
-	})
-	r.GET("/ecommerce/agent-setting", func(c *gin.Context) {
-		if _, err := currentUser(c, svc); err != nil {
-			failService(c, err)
-			return
-		}
-		setting, err := svc.EcommerceAgentSetting()
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, setting)
 	})
 	r.GET("/ecommerce/knowledge/orchestration", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
@@ -262,6 +355,31 @@ func RegisterEcommerceRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		ok(c, response)
+	})
+	// 批量换装：为 Agent 规划检索已审核的服饰、选角、摄影与平台知识。只读、不计费，前端失败时回退到内置知识。
+	r.POST("/ecommerce/tryon/knowledge", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<10)
+		var req service.EcommerceTryOnKnowledgeRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		if err := svc.RequireEcommerceTryOn(user.ID, req.Function); err != nil {
+			failService(c, err)
+			return
+		}
+		result, err := svc.EcommerceTryOnKnowledge(req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
+		ok(c, result)
 	})
 	r.POST("/ecommerce/creative-directions/:id/select", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
@@ -455,6 +573,27 @@ func RegisterEcommerceRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		ok(c, project)
+	})
+	r.DELETE("/ecommerce/projects/:id/current-batch", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+		var req struct {
+			Revision int64 `json:"revision"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		project, ids, err := svc.DeleteEcommerceBatch(user.ID, c.Param("id"), req.Revision)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"project": project, "assetIds": ids})
 	})
 	r.GET("/ecommerce/projects/:id/rounds", func(c *gin.Context) {
 		user, err := currentUser(c, svc)

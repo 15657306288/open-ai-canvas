@@ -9,6 +9,7 @@ const (
 	AppearanceAssetDarkLogo            = app.AppearanceAssetDarkLogo
 	AppearanceAssetLogo                = app.AppearanceAssetLogo
 	AppearanceAssetPoster              = app.AppearanceAssetPoster
+	AppearanceAssetSkillCover          = app.AppearanceAssetSkillCover
 	AppearanceAssetVideo               = app.AppearanceAssetVideo
 	AssetSourceCanvas                  = app.AssetSourceCanvas
 	AssetSourceUploaded                = app.AssetSourceUploaded
@@ -51,6 +52,7 @@ const (
 	FeatureVideoWorkbench              = app.FeatureVideoWorkbench
 	FeatureEcommerce                   = app.FeatureEcommerce
 	FeatureEcommerceVideo              = app.FeatureEcommerceVideo
+	FeatureSiteAssistant               = app.FeatureSiteAssistant
 	ModelCatalogSourceSystem           = app.ModelCatalogSourceSystem
 	PaymentPluginAlipayPage            = app.PaymentPluginAlipayPage
 	PaymentPluginWeChatNative          = app.PaymentPluginWeChatNative

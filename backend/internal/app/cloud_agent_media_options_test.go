@@ -361,3 +361,33 @@ func TestCloudAgentMediaCatalogOffersMinimalGenerationArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestCloudAgentAudioUsesNaturalSpeedUnlessExplicitlySet(t *testing.T) {
+	spoken := cloudAgentMediaArgs{Mode: "audio", ChannelID: "channel-a", ChannelModelKey: "seed-audio-1.0", Prompt: "贵州街头吆喝，台词只说一次"}
+	if got := cloudAgentMediaOptions(spoken).AudioSpeed; got != nil {
+		t.Fatalf("unspecified spoken audio speed = %v, want service default", *got)
+	}
+	spec, err := cloudAgentGenerationSpec(spoken, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := spec.Options.TaskConfig()["audioSpeed"]; exists {
+		t.Fatalf("unspecified audio speed was added to generation task config: %+v", spec.Options.TaskConfig())
+	}
+	spoken.AudioSpeed = "1"
+	if got := cloudAgentMediaOptions(spoken).AudioSpeed; got == nil || *got != "1" {
+		t.Fatalf("explicit audio speed was not preserved: %v", got)
+	}
+	spec, err = cloudAgentGenerationSpec(spoken, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := spec.Options.TaskConfig()["audioSpeed"]; got != "1" {
+		t.Fatalf("explicit audio speed did not reach generation task config: %v", got)
+	}
+	spoken.AudioSpeed = ""
+	spoken.Prompt = "纯器乐，轻快吉他和鼓点"
+	if got := cloudAgentMediaOptions(spoken).AudioSpeed; got != nil {
+		t.Fatalf("instrumental audio acquired speech speed: %v", *got)
+	}
+}

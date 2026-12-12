@@ -21,6 +21,9 @@ import { useUserStore } from "@/stores/use-user-store";
 import { useEffectiveConfig } from "@/stores/use-config-store";
 import { workflowProviderPluginEnabled } from "@/lib/plugins/builtin/workflows";
 import { usePluginStore } from "@/stores/use-plugin-store";
+import { MANAGED_MEDIA_NODE_PREFIX, managedMediaNode, managedMediaNodeEnabled } from "@/lib/media-conversion/managed-nodes";
+import { buildCanvasMediaToolboxPreset } from "@/lib/canvas/canvas-media-toolbox-preset";
+import type { ManagedMediaNodeId } from "@/lib/media-conversion/managed-nodes";
 
 type CanvasClipboard = {
     nodes: CanvasNodeData[];
@@ -134,6 +137,26 @@ export function useCanvasNodeOperations({
     }, [selectedNodeIdsRef, setSelectedConnectionId, setSelectedNodeIds]);
 
     const createNode = useCallback((type: CanvasNodeTypeId, position?: Position, workflowProvider?: "runninghub") => {
+        const managedId = String(type).startsWith(MANAGED_MEDIA_NODE_PREFIX) ? String(type).slice(MANAGED_MEDIA_NODE_PREFIX.length) : "";
+        const managed = managedId ? managedMediaNode(managedId) : undefined;
+        if (managedId && !managed) {
+            message.error("未知的画布工具节点");
+            return;
+        }
+        if (managed && !managedMediaNodeEnabled(managed.id, useUserStore.getState().features.canvasNodesEnabled)) {
+            message.error("该画布节点已由后台关闭");
+            return;
+        }
+        if (managed) {
+            const node = createCanvasNode(CanvasNodeType.MediaConversion, position || getCanvasCenter(), {
+                canvasNodeId: managed.id,
+                mediaConversion: { schemaVersion: 1, operation: managed.id, status: "idle" },
+            });
+            node.title = managed.label;
+            commitNodes([...nodesRef.current, node]);
+            selectNodes(new Set([node.id]));
+            return;
+        }
         if (type === CanvasNodeType.Drawing && !isDrawingEngineAvailable(defaultDrawingEngine, tldrawLicenseKey)) {
             message.error(translate("canvasPage.connection.tldrawLicenseMissing"));
             return;
@@ -156,8 +179,20 @@ export function useCanvasNodeOperations({
         commitNodes([...nodesRef.current, node]);
         selectNodes(new Set([node.id]));
         if (type === CanvasNodeType.Script) setDialogNodeId(null);
-        if (type !== CanvasNodeType.Text && type !== CanvasNodeType.Script && type !== CanvasNodeType.BatchTable && type !== CanvasNodeType.Audio && type !== CanvasNodeType.Frame && type !== CanvasNodeType.Drawing && type !== CanvasNodeType.MediaConversion) setDialogNodeId(node.id);
+        if (type !== CanvasNodeType.Text && type !== CanvasNodeType.Script && type !== CanvasNodeType.BatchTable && type !== CanvasNodeType.ProductDetail && type !== CanvasNodeType.ProductReplica && type !== CanvasNodeType.Audio && type !== CanvasNodeType.Frame && type !== CanvasNodeType.Drawing && type !== CanvasNodeType.MediaConversion) setDialogNodeId(node.id);
     }, [commitNodes, defaultDrawingEngine, effectiveConfig.runningHub.enabled, effectiveConfig.runningHub.workflows.length, getCanvasCenter, message, nodesRef, runtimeStatuses, selectNodes, setDialogNodeId, tldrawLicenseKey]);
+
+    const createToolboxPreset = useCallback((id: ManagedMediaNodeId) => {
+        if (!managedMediaNodeEnabled(id, useUserStore.getState().features.canvasNodesEnabled)) {
+            message.error("该工具已由后台关闭");
+            return;
+        }
+        const preset = buildCanvasMediaToolboxPreset(id, getCanvasCenter());
+        commitNodes([...nodesRef.current, ...preset.nodes]);
+        commitConnections([...connectionsRef.current, ...preset.connections]);
+        selectNodes(new Set([preset.frameId]));
+        message.success("工具组已添加到画布，上传素材后可在功能节点提交处理");
+    }, [commitConnections, commitNodes, connectionsRef, getCanvasCenter, message, nodesRef, selectNodes]);
 
     const createFolder = useCallback((position?: Position, linked?: { id: string; projectId: string; title: string; style: CanvasFolderStyle; theme: CanvasFolderTheme; createdAt: string }) => {
         const folder = createCanvasNode(CanvasNodeType.Frame, position || getCanvasCenter(), {
@@ -378,6 +413,10 @@ export function useCanvasNodeOperations({
         const previousNodes = nodesRef.current;
         const previousConnections = connectionsRef.current;
         const result = removeCanvasNodes(previousNodes, ids);
+        if (!result.removedIds.size) {
+            message.info("功能节点保留在工具组中；如需移除，请删除整组");
+            return;
+        }
         const removedNodes = previousNodes.filter((node) => result.removedIds.has(node.id));
         const nextConnections = previousConnections.filter((connection) => !result.removedIds.has(connection.fromNodeId) && !result.removedIds.has(connection.toNodeId));
         const nextNodes = applyCanvasConnectionPromptSync(previousNodes, previousConnections, result.nodes, nextConnections);
@@ -385,7 +424,7 @@ export function useCanvasNodeOperations({
         commitConnections(nextConnections);
         selectNodes(new Set());
         onNodesDeleted(result.removedIds, nextNodes, removedNodes);
-    }, [commitConnections, commitNodes, connectionsRef, nodesRef, onNodesDeleted, selectNodes]);
+    }, [commitConnections, commitNodes, connectionsRef, message, nodesRef, onNodesDeleted, selectNodes]);
 
     const deleteConnection = useCallback((connectionId: string) => {
         const previousNodes = nodesRef.current;
@@ -665,6 +704,7 @@ export function useCanvasNodeOperations({
         createFolder,
         createFrameAroundSelection,
         createNode,
+        createToolboxPreset,
         createReferenceGroup,
         createStoryboardGroup,
         deleteConnection,

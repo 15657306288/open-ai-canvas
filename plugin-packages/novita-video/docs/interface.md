@@ -5,7 +5,7 @@
 - 插件 ID：`novita-video`。
 - Provider ID：`novita-video`。
 - 能力：`video`。
-- 默认 Base URL：`https://api.novita.ai`。
+- 默认 Base URL：`https://api.novita-ai.relay.example.invalid`。
 - 鉴权驱动：`bearer`。
 - 创建：`POST /v3/video/create`。
 - 查询：`GET /v3/async/task-result`。
@@ -90,7 +90,7 @@
   "id": "novita-video",
   "name": "Novita Video",
   "version": "2.0.0",
-  "author": "Novita / 影策",
+  "author": "Novita / MeiyeAI",
   "description": "Novita Video 独立请求协议插件。",
   "documentation": "<当前插件的完整 documentation，由 README.md 与 docs/interface.md 拼接而成；为避免 JSON 递归，此处不重复展开正文。>",
   "permissions": [
@@ -122,7 +122,7 @@
           "creation",
           "agent"
         ],
-        "baseUrl": "https://api.novita.ai",
+        "baseUrl": "https://api.novita-ai.relay.example.invalid",
         "requiresPublicMediaUrls": true,
         "auth": {
           "type": "bearer",

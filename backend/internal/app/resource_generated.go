@@ -35,7 +35,7 @@ func (s *Service) persistLegacyGeneratedMediaResult(userID string, result map[st
 	return s.persistGeneratedMediaResultMode(userID, result, true, false)
 }
 
-func (s *Service) persistGeneratedMediaResultMode(userID string, result map[string]interface{}, skipInvalidDataURL bool, enforceQuota bool) (map[string]interface{}, error) {
+func (s *Service) persistGeneratedMediaResultMode(userID string, result map[string]interface{}, skipInvalidDataURL bool, enforceQuota bool, canvas ...string) (map[string]interface{}, error) {
 	if result == nil {
 		return map[string]interface{}{}, nil
 	}
@@ -47,7 +47,7 @@ func (s *Service) persistGeneratedMediaResultMode(userID string, result map[stri
 	if err := json.Unmarshal(encoded, &normalized); err != nil {
 		return nil, err
 	}
-	value, err := s.persistGeneratedMediaValueMode(userID, normalized, skipInvalidDataURL, enforceQuota)
+	value, err := s.persistGeneratedMediaValueMode(userID, normalized, skipInvalidDataURL, enforceQuota, canvas...)
 	if err != nil {
 		return nil, err
 	}
@@ -58,11 +58,11 @@ func (s *Service) persistGeneratedMediaValue(userID string, value interface{}) (
 	return s.persistGeneratedMediaValueMode(userID, value, false, true)
 }
 
-func (s *Service) persistGeneratedMediaValueMode(userID string, value interface{}, skipInvalidDataURL bool, enforceQuota bool) (interface{}, error) {
+func (s *Service) persistGeneratedMediaValueMode(userID string, value interface{}, skipInvalidDataURL bool, enforceQuota bool, canvas ...string) (interface{}, error) {
 	switch item := value.(type) {
 	case []interface{}:
 		for index, child := range item {
-			stored, err := s.persistGeneratedMediaValueMode(userID, child, skipInvalidDataURL, enforceQuota)
+			stored, err := s.persistGeneratedMediaValueMode(userID, child, skipInvalidDataURL, enforceQuota, canvas...)
 			if err != nil {
 				return nil, err
 			}
@@ -77,6 +77,13 @@ func (s *Service) persistGeneratedMediaValueMode(userID string, value interface{
 			}
 			if err == nil {
 				kind := normalizeResourceKind("", mimeType)
+				if kind == "image" && len(canvas) > 0 && canvas[0] != "" {
+					data, mimeType, err = fitGeneratedImageCanvas(data, mimeType, canvas[0])
+					if err != nil {
+						return nil, err
+					}
+					item["width"], item["height"] = imageDimensions(data)
+				}
 				width, height := intValue(item["width"]), intValue(item["height"])
 				if kind == "image" && (width <= 0 || height <= 0) {
 					width, height = imageDimensions(data)
@@ -125,7 +132,7 @@ func (s *Service) persistGeneratedMediaValueMode(userID string, value interface{
 			}
 		}
 		for key, child := range item {
-			stored, err := s.persistGeneratedMediaValueMode(userID, child, skipInvalidDataURL, enforceQuota)
+			stored, err := s.persistGeneratedMediaValueMode(userID, child, skipInvalidDataURL, enforceQuota, canvas...)
 			if err != nil {
 				return nil, err
 			}

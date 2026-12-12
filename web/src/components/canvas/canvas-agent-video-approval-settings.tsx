@@ -83,18 +83,7 @@ export function CanvasAgentVideoApprovalSettings({ initial, value, theme, disabl
                 <div className="text-xs" style={{ color: theme.node.muted }}>
                     {t("canvasA.approval.model")}
                 </div>
-                <ModelPicker
-                    config={config}
-                    capability="video"
-                    value={model}
-                    onChange={changeModel}
-                    requirements={requirements}
-                    variant="creation"
-                    fullWidth
-                    showOptionPrices
-                    placeholder={t("canvasA.approval.modelPlaceholder")}
-                    popoverClassName="agent-model-picker-popover"
-                />
+                <ModelPicker config={config} capability="video" value={model} onChange={changeModel} requirements={{ ...requirements, videoSeconds: undefined, options: { ...requirements.options, videoSeconds: undefined } }} variant="creation" fullWidth showOptionPrices placeholder="选择生成模型" popoverClassName="agent-model-picker-popover" />
             </div>
             {model ? (
                 <VideoSettingsPanel

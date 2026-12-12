@@ -74,6 +74,10 @@ func (s *Service) enrichAPICallLogFailureSummary(log *model.ApiCallLog, response
 
 func (s *Service) enrichAPICallLogPayload(log *model.ApiCallLog, payload map[string]any) {
 	nestedTaskID := ""
+	if log.Capability == "image" && log.RequestKind == "create" && strings.Contains(log.Path, "/images/generations") &&
+		providerUsesConfiguredHost(log.UpstreamURL, "CANVAS_APIMART_HOSTS") {
+		nestedTaskID = apimartExtTaskID(payload)
+	}
 	if data, ok := payload["data"].(map[string]any); ok {
 		if log.Capability == "video" && strings.Contains(log.Path, "/v1/video/generations") {
 			if extracted, err := firstJSONString(data, "task_id", "taskId"); err == nil {

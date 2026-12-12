@@ -303,6 +303,10 @@ func decodeLogicalDefaults(raw string, spec CapabilitySpec) (map[string]any, err
 }
 
 func MatchCapability(spec CapabilitySpec, intent ModelRequestIntent) CapabilityMatch {
+	// Creation exposes a ratio plus a resolution tier. Pixel-
+	// size providers must be checked against the declared preset for that pair,
+	// rather than rejecting the public ratio before the task router can encode it.
+	intent = normalizeImageSizeIntent(spec, intent)
 	reasons := make([]string, 0)
 	issues := make([]CapabilityIssue, 0)
 	addIssue := func(kind, name, reason string, allowed ...any) {
@@ -455,8 +459,7 @@ func normalizeImageSizeIntent(spec CapabilitySpec, intent ModelRequestIntent) Mo
 	if spec.ImageSize.Parameter == "size" {
 		options["size"] = strings.TrimSpace(preset.Size)
 	} else {
-		// Equivalent ratios may match, but providers validate declared enum text
-		// (for example 21:9, not its reduced numeric representation 7:3).
+		// 21:9 and 7:3 compare equally, but the upstream enum is the declared 21:9.
 		options["size"] = strings.TrimSpace(preset.Ratio)
 	}
 	intent.Options = options
@@ -497,7 +500,9 @@ func inactiveCapabilityOptionValue(name string, value any) bool {
 	case nil:
 		return true
 	case bool:
-		return !typed
+		// Video booleans may be fixed on by the provider. An explicit false is
+		// therefore a real selection and must be checked against the contract.
+		return !typed && name != "videoGenerateAudio" && name != "videoWatermark"
 	case string:
 		normalized := strings.TrimSpace(typed)
 		if normalized == "" {

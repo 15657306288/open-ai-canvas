@@ -1,7 +1,7 @@
-import { Button } from "antd";
+import { Button, Popover } from "antd";
 import { Check, ChevronDown, X } from "lucide-react";
 import { GlobeIcon } from "@/components/ui/ecommerce-icons";
-import { useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import { commercePlatformGroups, labelOf, languageVisuals, languages, platforms } from "./catalog";
 import { commerceKnowledgeFor, commercePlatformKnowledge } from "./platform-knowledge";
@@ -40,13 +40,78 @@ export function CommerceMarketPicker({
     onClose: () => void;
 }) {
     const [languageOpen, setLanguageOpen] = useState(false);
+    const dialogNodeRef = useRef<HTMLElement | null>(null);
+    const languageTriggerRef = useRef<HTMLButtonElement>(null);
+    const languageOptionsRef = useRef<HTMLDivElement>(null);
     const knowledge = commerceKnowledgeFor(platform);
+    const bindDialogAccessibility = (node: HTMLDivElement | null) => {
+        if (!node) {
+            if (dialogNodeRef.current) {
+                dialogNodeRef.current.removeAttribute("aria-labelledby");
+                dialogNodeRef.current.removeAttribute("aria-label");
+                dialogNodeRef.current = null;
+            }
+            return;
+        }
+        const dialogNode = node.closest<HTMLElement>('[role="dialog"]');
+        if (dialogNode) {
+            dialogNode.setAttribute("aria-labelledby", "commerce-market-title");
+            dialogNode.setAttribute("aria-label", "电商平台与语言");
+            dialogNodeRef.current = dialogNode;
+        }
+    };
+    useEffect(() => {
+        if (!languageOpen) return;
+        const container = languageOptionsRef.current;
+        if (!container) return;
+        container.scrollIntoView?.({ block: "nearest" });
+        const selected = container.querySelector<HTMLButtonElement>('[role="option"][aria-selected="true"]') ?? container.querySelector<HTMLButtonElement>('[role="option"]');
+        selected?.focus();
+    }, [languageOpen]);
+    const handleLanguageOptionsKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+        const keys = ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "Home", "End"];
+        if (!keys.includes(event.key)) return;
+        const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+        if (!options.length) return;
+        const currentIndex = Math.max(
+            0,
+            options.findIndex((item) => item === document.activeElement),
+        );
+        const firstTop = options[0].getBoundingClientRect?.().top ?? 0;
+        const cols = options.filter((item) => Math.abs((item.getBoundingClientRect?.().top ?? 0) - firstTop) <= 2).length;
+        const rowStep = cols > 1 && cols < options.length ? cols : 1;
+        let nextIndex = currentIndex;
+        if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % options.length;
+        else if (event.key === "ArrowLeft") nextIndex = (currentIndex - 1 + options.length) % options.length;
+        else if (event.key === "ArrowDown") nextIndex = currentIndex + rowStep < options.length ? currentIndex + rowStep : currentIndex % rowStep;
+        else if (event.key === "ArrowUp") {
+            if (currentIndex - rowStep >= 0) nextIndex = currentIndex - rowStep;
+            else {
+                const col = currentIndex % rowStep;
+                const lastRowStart = Math.floor((options.length - 1) / rowStep) * rowStep;
+                nextIndex = Math.min(options.length - 1, lastRowStart + col);
+            }
+        } else if (event.key === "Home") nextIndex = 0;
+        else if (event.key === "End") nextIndex = options.length - 1;
+        event.preventDefault();
+        options[nextIndex]?.focus();
+    };
     return (
         <AppModal open flush closable={false} footer={null} width="min(680px, calc(100vw - 32px))" onCancel={onClose} centered className="commerce-market-modal">
-            <section className="commerce-market" role="dialog" aria-label="电商平台与语言" data-canvas-no-zoom>
+            <div
+                ref={bindDialogAccessibility}
+                className="commerce-market"
+                data-canvas-no-zoom
+                onKeyDown={(event) => {
+                    if (!languageOpen || event.key !== "Escape") return;
+                    event.stopPropagation();
+                    setLanguageOpen(false);
+                    languageTriggerRef.current?.focus();
+                }}
+            >
                 <header className="commerce-market-head">
                     <div>
-                        <h2>投放平台与语言</h2>
+                        <h2 id="commerce-market-title">投放平台与语言</h2>
                         <p>平台决定图片规范与文案约束，语言决定图中文字。</p>
                     </div>
                     <button type="button" className="commerce-market-close" aria-label="关闭参数" onClick={onClose}>
@@ -72,37 +137,48 @@ export function CommerceMarketPicker({
                     <div className="commerce-market-fields">
                         <div className="commerce-market-field">
                             <h3>输出语言</h3>
-                            <button className="commerce-language-trigger" type="button" aria-expanded={languageOpen} aria-controls="commerce-language-options" onClick={() => setLanguageOpen((open) => !open)}>
-                                <LanguageFlag language={language} />
-                                <strong>{languageVisuals[language]?.label || labelOf(languages, language)}</strong>
-                                <ChevronDown size={14} className={languageOpen ? "is-open" : ""} />
-                            </button>
+                            {/* 语言列表挂到弹窗外层（Popover 浮层），不再塞进可滚动的 body 里被网格压扁。 */}
+                            <Popover
+                                open={languageOpen}
+                                onOpenChange={setLanguageOpen}
+                                trigger="click"
+                                placement="bottomLeft"
+                                arrow={false}
+                                destroyOnHidden
+                                classNames={{ root: "commerce-market-language-popover" }}
+                                content={
+                                    <div id="commerce-language-options" className="commerce-market-language-menu" role="listbox" aria-label="输出语言" data-canvas-no-zoom data-canvas-wheel-scroll>
+                                        {languages.map(([id, label]) => (
+                                            <button
+                                                type="button"
+                                                key={id}
+                                                role="option"
+                                                aria-selected={language === id}
+                                                onClick={() => {
+                                                    onLanguage(id);
+                                                    setLanguageOpen(false);
+                                                }}
+                                            >
+                                                <LanguageFlag language={id} />
+                                                <strong>{languageVisuals[id]?.label || label}</strong>
+                                                {language === id ? <Check size={14} /> : null}
+                                            </button>
+                                        ))}
+                                    </div>
+                                }
+                            >
+                                <button className="commerce-language-trigger" type="button" aria-expanded={languageOpen} aria-controls="commerce-language-options">
+                                    <LanguageFlag language={language} />
+                                    <strong>{languageVisuals[language]?.label || labelOf(languages, language)}</strong>
+                                    <ChevronDown size={14} className={languageOpen ? "is-open" : ""} />
+                                </button>
+                            </Popover>
                         </div>
                         <label className="commerce-market-field">
                             <h3>目标地区（可选）</h3>
                             <input aria-label="目标国家或地区" value={region} maxLength={80} placeholder="例如：美国、日本" onChange={(event) => onRegion(event.target.value)} />
                         </label>
                     </div>
-                    {languageOpen ? (
-                        <div id="commerce-language-options" className="commerce-language-options" role="listbox" aria-label="输出语言">
-                            {languages.map(([id, label]) => (
-                                <button
-                                    type="button"
-                                    key={id}
-                                    role="option"
-                                    aria-selected={language === id}
-                                    onClick={() => {
-                                        onLanguage(id);
-                                        setLanguageOpen(false);
-                                    }}
-                                >
-                                    <LanguageFlag language={id} />
-                                    <strong>{languageVisuals[id]?.label || label}</strong>
-                                    {language === id ? <Check size={14} /> : null}
-                                </button>
-                            ))}
-                        </div>
-                    ) : null}
                     {knowledge ? (
                         <details className="commerce-market-rules" aria-label="所选平台图片规则">
                             <summary>{labelOf(platforms, platform)} 的图片与内容要求</summary>
@@ -141,7 +217,7 @@ export function CommerceMarketPicker({
                         完成
                     </Button>
                 </footer>
-            </section>
+            </div>
         </AppModal>
     );
 }
