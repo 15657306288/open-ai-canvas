@@ -156,7 +156,8 @@ test("保存使用最新版本并保留其他窗口新改的图文元数据", as
     latest = { ...latest, revision: 9, planJson: JSON.stringify(plan) };
     await editDetailImage(config, source, "selected-output", "改标题", "submission-one");
     expect(save.mock.calls[0][0].revision).toBe(9);
-    expect(save.mock.calls[0][2]?.images[0]).toMatchObject({ copy: "另一个窗口确认的新文案", composition: "新排版", resourceId: "current-resource", taskId: task.id, manualPrompt: true });
+    expect(save.mock.calls[0][2]?.images[0]).toMatchObject({ copy: "另一个窗口确认的新文案", composition: "新排版", resourceId: "current-resource", taskId: task.id, prompt: "原提示词" });
+    expect(save.mock.calls[0][2]?.images[0]?.manualPrompt).toBeFalsy();
     expect(save.mock.calls[0][2]?.images[1]).toEqual(plan.images[1]);
 });
 
@@ -205,4 +206,26 @@ test("重新生成提交响应丢失，切账号不重放，切回后原编号�
     await resumeDetailImages("edit-owner", () => undefined);
     expect(create.mock.calls.map(([request]) => request.clientSubmissionId)).toEqual([originalId, originalId]);
     expect(save.mock.calls.at(-1)?.[2]?.images[0].taskId).toBe(task.id);
+});
+
+test("有商品原图时改图自动附带原商品图锚定外观，且不覆写原策划提示词", async () => {
+    const draft = ecommerce.emptyEcommerceDraft();
+    draft.geometryLock = "宽扁圆形磨砂盒，高宽比约 1:1.6";
+    draft.references = [
+        { resourceId: "product-main", role: "primary" },
+        { resourceId: "product-detail", role: "detail" },
+    ];
+    source.project.draftJson = JSON.stringify(draft);
+    latest.draftJson = source.project.draftJson;
+    await editDetailImage(config, source, "selected-output", "把背景换成暖木桌面", "submission-anchor");
+    const request = create.mock.calls[0][0];
+    // profile.image.references.maxImages === 2 => output + primary product photo
+    expect(request.references).toEqual([
+        { resourceId: "selected-output", kind: "image", role: "reference" },
+        { resourceId: "product-main", kind: "image", role: "reference" },
+    ]);
+    expect(request.prompt).toContain("输入图 1 是需要局部修改的当前成片");
+    expect(request.prompt).toContain("输入图 2 是商品原始实拍图");
+    expect(request.prompt).toContain("宽扁圆形磨砂盒");
+    expect(save.mock.calls[0][2]?.images[0].prompt).toBe("原提示词");
 });

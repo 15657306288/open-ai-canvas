@@ -15,6 +15,7 @@ type (
 	YoruSettings                           = app.YoruSettings
 	YoruChatRequest                        = app.YoruChatRequest
 	EcommerceRoundImageUpdateRequest       = app.EcommerceRoundImageUpdateRequest
+	EcommerceRegenerateImageRequest        = app.EcommerceRegenerateImageRequest
 	BindProjectAssetImageRequest           = app.BindProjectAssetImageRequest
 	PaymentOrderQuery                      = app.PaymentOrderQuery
 	PaymentReconciliationQuery             = app.PaymentReconciliationQuery

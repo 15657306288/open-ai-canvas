@@ -652,12 +652,18 @@ export function playbackVariantUrl(id: string) {
     return `${base}/resources/${encodeURIComponent(id)}/file?variant=playback`;
 }
 
-export async function getResourceBlob(storageKey: string, purpose: "browser-process" | "psd-layer" | "ecommerce-export" = "browser-process") {
+export async function getResourceBlob(
+    storageKey: string,
+    purpose: "browser-process" | "psd-layer" | "ecommerce-export" = "browser-process",
+    variant: ResourceAccessVariant = "original",
+    options: { timeoutMs?: number } = {},
+) {
     const id = resourceIdFromStorageKey(storageKey);
     if (!id) return null;
     const generation = accessGeneration;
     const scope = getActiveUserScope();
-    let access = await getResourceAccess(storageKey, purpose);
+    const timeoutMs = Math.max(5_000, options.timeoutMs ?? 60_000);
+    let access = await getResourceAccess(storageKey, purpose, variant);
     for (let attempt = 0; ; attempt++) {
         assertResourceRequestCurrent(generation, scope);
         try {
@@ -669,7 +675,7 @@ export async function getResourceBlob(storageKey: string, purpose: "browser-proc
             // 同一签名地址可能已被 <img> 缓存为无 CORS 头的响应，读取原图时跳过 HTTP 缓存；
             // 平台公开签名地址固定返回 ACAO:* 且不带 Vary:Origin，可以复用浏览器缓存。
             const cacheMode: RequestCache = isPublicSigned ? "default" : "no-store";
-            const response = await fetch(resolveResourceAccessURL(access.url), { credentials, mode: "cors", cache: cacheMode, signal: AbortSignal.timeout(60_000) });
+            const response = await fetch(resolveResourceAccessURL(access.url), { credentials, mode: "cors", cache: cacheMode, signal: AbortSignal.timeout(timeoutMs) });
             assertResourceRequestCurrent(generation, scope);
             if (!response.ok) {
                 const message =
@@ -693,7 +699,7 @@ export async function getResourceBlob(storageKey: string, purpose: "browser-proc
             if (attempt === 0 && (networkFailure || (error instanceof ApiError && error.retryable))) {
                 // Retry bytes only after reauthorization; never change purpose,
                 // bypass an ownership refusal, or repeat uploads/model tasks.
-                access = await getResourceAccess(storageKey, purpose, "original", "", { forceRefresh: true });
+                access = await getResourceAccess(storageKey, purpose, variant, "", { forceRefresh: true });
                 continue;
             }
             if (networkFailure) throw new ApiError("图片或文件读取失败，请检查网络后重试", { reason: "resource_read_failed", retryable: true, cause: error });

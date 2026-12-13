@@ -252,14 +252,15 @@ func buildThumbnail(data []byte, sourceMime string) ([]byte, string, int, int, e
 }
 
 func buildThumbnailAtSize(data []byte, sourceMime string, maxWidth, maxHeight int) ([]byte, string, int, int, error) {
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	rotated := exifOrientation(data) > 1
+	config, _, err := decodeImageConfigWithEXIF(data)
 	if err != nil {
 		return nil, "", 0, 0, errThumbnailUnsupported
 	}
 	if config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > thumbnailMaxSourcePixels {
 		return nil, "", 0, 0, errThumbnailUnsupported
 	}
-	source, _, err := image.Decode(bytes.NewReader(data))
+	source, _, err := decodeImageWithEXIF(data)
 	if err != nil {
 		return nil, "", 0, 0, err
 	}
@@ -284,7 +285,7 @@ func buildThumbnailAtSize(data []byte, sourceMime string, maxWidth, maxHeight in
 	if err != nil {
 		return nil, "", 0, 0, err
 	}
-	if scale >= 1 && len(data) <= out.Len() {
+	if !rotated && scale >= 1 && len(data) <= out.Len() {
 		original := strings.ToLower(strings.TrimSpace(sourceMime))
 		if original == "image/jpg" {
 			original = "image/jpeg"

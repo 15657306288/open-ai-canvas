@@ -29,7 +29,9 @@ Mye 是面向商品运营、内容团队和独立卖家的开源电商工作台�
 
 ### 页面设计与视频制作
 
-**图 5 · 商品主图与详情图** — 支持主图、详情图和自动套餐。按平台、屏数、画幅和语言设置整页，统一商品与画面风格。
+**图 5 · 商品主图与详情图** — 支持主图、详情图和自动套餐。按平台、屏数、画幅和语言规划整页，也可以单独修改其中一屏。
+
+**[V10.2 详情页升级](CHANGELOG.md)** · 开启「电商联网」后可多选平台，参考同类商品的卖点与分屏结构。生成和改图时优先保留原商品的比例、包装与文字。支持买家分享拼图、跨屏背景过渡，以及 ZIP 和 JPEG 长图导出。
 
 ![图 5　商品详情图工作台](docs/screenshots/05-product-detail.png)
 
@@ -58,6 +60,8 @@ docker compose up -d --build
 2. 在 [渠道与模型](http://localhost:3000/admin/channels) 添加自己的服务地址和密钥，按需启用文本、图片和视频模型。
 3. 在 [电商 Agent 配置](http://localhost:3000/admin/ecommerce/agent) 与 [电商视频 Agent](http://localhost:3000/admin/video-agent/overview) 选择各阶段的模型，随后打开 [电商工作台](http://localhost:3000/shop)。
 4. 需要调整功能范围时，可以在 [电商功能管理](http://localhost:3000/admin/ecommerce/features) 和 [功能开放](http://localhost:3000/admin/settings/features) 保存本实例的设置。
+
+可选的「电商联网」使用火山引擎 Web 搜索。在项目根目录的本地 `.env` 中填写自己的 `VOLC_WEB_SEARCH_API_KEY`，执行 `docker compose up -d backend` 让配置生效。留空时可继续使用本地商品资料策划详情页。
 
 首次启动使用独立 SQLite 数据卷。可按需要接入 PostgreSQL、Redis、对象存储与支付插件。模型服务、素材许可和商户资料由部署者自行配置。配置项见 [环境变量示例](.env.example)。
 
