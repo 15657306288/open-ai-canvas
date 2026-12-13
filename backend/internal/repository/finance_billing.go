@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mattn/go-sqlite3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"yingce/backend/internal/imagebilling"
@@ -381,8 +380,7 @@ func (r *Repository) SettleBillingOrder(id string, providerRequestID string) err
 	// is idempotent, so a bounded retry does not create another charge.
 	for attempt := 0; ; attempt++ {
 		err := r.settleBillingOrder(id, providerRequestID, nil)
-		var sqliteErr sqlite3.Error
-		if r.Dialect() != "sqlite" || !errors.As(err, &sqliteErr) || (sqliteErr.Code != sqlite3.ErrBusy && sqliteErr.Code != sqlite3.ErrLocked) || attempt >= 5 {
+		if r.Dialect() != "sqlite" || !isSQLiteBusyOrLockedError(err) || attempt >= 5 {
 			return err
 		}
 		time.Sleep(time.Duration(20*(1<<attempt)) * time.Millisecond)
