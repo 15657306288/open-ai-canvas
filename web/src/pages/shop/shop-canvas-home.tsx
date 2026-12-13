@@ -12,6 +12,13 @@ import { ShopWorkflowSubmit } from "./shop-workflow-submit";
 import { ShopCanvasProjectCard } from "./shop-canvas-project-card";
 import "./shop-canvas-home.css";
 
+function WorkflowCardCover({ workflow }: { workflow: ShopWorkflow }) {
+    const [failed, setFailed] = useState(false);
+    const src = workflow.coverThumbnail || workflow.cover;
+    if (!src || failed) return <ShopWorkflowGraph workflow={workflow} />;
+    return <img className={workflow.coverThumbnail ? "sp-workflow-sample-cover" : undefined} src={src} alt={workflow.name} loading="lazy" onError={() => setFailed(true)} />;
+}
+
 export default function ShopCanvasHome() {
     const navigate = useNavigate();
     const { message } = App.useApp();
@@ -116,7 +123,7 @@ export default function ShopCanvasHome() {
                         {visibleWorkflows.map((workflow) => (
                             <button key={workflow.id} className="sp-workflow-card" onClick={() => setPreview(workflow)}>
                                 <div>
-                                    {workflow.cover ? <img className={workflow.coverThumbnail ? "sp-workflow-sample-cover" : undefined} src={workflow.coverThumbnail || workflow.cover} alt={workflow.name} loading="lazy" /> : <ShopWorkflowGraph workflow={workflow} />}
+                                    <WorkflowCardCover workflow={workflow} />
                                     <span>
                                         查看制作链路 <ShopCanvasGlyph name="arrow-up-right" size={17} />
                                     </span>

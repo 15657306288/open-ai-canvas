@@ -12,6 +12,7 @@ type WorkflowMediaUrl = (id: string, variant: ResourceAccessVariant) => string;
 const ownMediaUrl: WorkflowMediaUrl = (id, variant) => resolveResourceVariantUrl(resourceStorageKey(id), variant);
 
 export function ShopWorkflowGraph({ workflow, onSelect, mediaUrl = ownMediaUrl }: { workflow: ShopWorkflow; onSelect?: (node: CanvasLayer) => void; mediaUrl?: WorkflowMediaUrl }) {
+    const [failedImages, setFailedImages] = useState<Record<string, true>>({});
     const bounds = useMemo(() => {
         const nodes = workflow.nodes;
         const left = Math.min(0, ...nodes.map((n) => n.x)) - 30,
@@ -50,8 +51,16 @@ export function ShopWorkflowGraph({ workflow, onSelect, mediaUrl = ownMediaUrl }
                         {node.prompt ? `：${node.prompt}` : ""}
                     </title>
                     <rect width={240} height={180} rx={14} fill="var(--ms-surface)" stroke="var(--ms-border)" />
-                    {(node.resourceId && node.type !== "video") || node.sampleUrl ? (
-                        <image href={node.resourceId ? mediaUrl(node.resourceId, onSelect ? "original" : "thumbnail") : node.sampleUrl} x={8} y={8} width={224} height={130} preserveAspectRatio="xMidYMid meet" />
+                    {((node.resourceId && node.type !== "video") || node.sampleUrl) && !failedImages[node.id] ? (
+                        <image
+                            href={node.resourceId ? mediaUrl(node.resourceId, onSelect ? "original" : "thumbnail") : node.sampleUrl}
+                            x={8}
+                            y={8}
+                            width={224}
+                            height={130}
+                            preserveAspectRatio="xMidYMid meet"
+                            onError={() => setFailedImages((current) => (current[node.id] ? current : { ...current, [node.id]: true }))}
+                        />
                     ) : (
                         <>
                             <circle cx={120} cy={65} r={22} fill="var(--ms-accent-soft)" />

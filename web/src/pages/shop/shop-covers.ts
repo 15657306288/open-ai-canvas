@@ -1,5 +1,5 @@
 /** 视频复刻 / 剧本创作左侧功能卡的封面：用站内已有的真实示例照片，一眼看出这个功能做什么。 */
-const I = (name: string) => `/inspiration-thumbs/haohaoxue/${name}.webp`;
+const I = (name: string) => `/inspiration-thumbs/haohaoxue/${name}.webp?v=2`;
 
 export const VIDEO_KIND_COVERS: Record<string, string> = {
     model: "/images/video-guides/model.jpg",
