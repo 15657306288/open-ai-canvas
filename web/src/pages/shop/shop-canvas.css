@@ -296,10 +296,10 @@
     padding: 9px;
     border: 1px solid var(--ms-border);
     border-radius: 10px;
-    background: color-mix(in srgb, var(--ms-surface) 92%, transparent);
+    background: var(--ms-surface);
     box-shadow: var(--ms-shadow-soft);
-    backdrop-filter: blur(12px);
     pointer-events: auto;
+    contain: layout style;
 }
 .sp-canvas-minimap-head {
     display: flex;

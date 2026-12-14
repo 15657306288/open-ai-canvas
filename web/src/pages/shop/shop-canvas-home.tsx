@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Input } from "antd";
 import { ShopCanvasGlyph } from "./shop-canvas-glyph";
 import { useNavigate } from "react-router";
@@ -7,17 +7,48 @@ import { useUserStore } from "@/stores/use-user-store";
 import { readShopCanvasProjects, saveShopCanvasProjects } from "./shop-canvas-projects";
 import { useShopScope } from "./shop-context";
 import { copyWorkflowProject, readShopWorkflows, SYSTEM_WORKFLOWS, type ShopWorkflow } from "./shop-canvas-workflows";
-import { ShopWorkflowGraph, ShopWorkflowPreview } from "./shop-workflow-preview";
+import { markWorkflowAssetMissing, ShopWorkflowGraph, ShopWorkflowPreview, useMissingWorkflowAsset } from "./shop-workflow-preview";
 import { ShopWorkflowSubmit } from "./shop-workflow-submit";
 import { ShopCanvasProjectCard } from "./shop-canvas-project-card";
 import "./shop-canvas-home.css";
 
-function WorkflowCardCover({ workflow }: { workflow: ShopWorkflow }) {
-    const [failed, setFailed] = useState(false);
+const WORKFLOW_PAGE_SIZE = 24;
+
+const WorkflowCardCover = memo(function WorkflowCardCover({ workflow, probeCover }: { workflow: ShopWorkflow; probeCover: boolean }) {
     const src = workflow.coverThumbnail || workflow.cover;
-    if (!src || failed) return <ShopWorkflowGraph workflow={workflow} />;
-    return <img className={workflow.coverThumbnail ? "sp-workflow-sample-cover" : undefined} src={src} alt={workflow.name} loading="lazy" onError={() => setFailed(true)} />;
-}
+    const missing = useMissingWorkflowAsset(src);
+    const [failed, setFailed] = useState(false);
+    if (!src || failed || missing || !probeCover) return <ShopWorkflowGraph workflow={workflow} />;
+    return (
+        <img
+            className={workflow.coverThumbnail ? "sp-workflow-sample-cover" : undefined}
+            src={src}
+            alt={workflow.name}
+            loading="lazy"
+            decoding="async"
+            onError={() => {
+                markWorkflowAssetMissing(src);
+                setFailed(true);
+            }}
+        />
+    );
+});
+
+const WorkflowCard = memo(function WorkflowCard({ workflow, probeCover, onSelect }: { workflow: ShopWorkflow; probeCover: boolean; onSelect: (workflow: ShopWorkflow) => void }) {
+    return (
+        <button type="button" className="sp-workflow-card" onClick={() => onSelect(workflow)}>
+            <div>
+                <WorkflowCardCover workflow={workflow} probeCover={probeCover} />
+                <span>
+                    查看制作链路 <ShopCanvasGlyph name="arrow-up-right" size={17} />
+                </span>
+            </div>
+            <strong>{workflow.name}</strong>
+            <small>{workflow.description}</small>
+            {workflow.limitation ? <small className="sp-workflow-limit">{workflow.limitation}</small> : null}
+        </button>
+    );
+});
 
 export default function ShopCanvasHome() {
     const navigate = useNavigate();
@@ -33,6 +64,31 @@ export default function ShopCanvasHome() {
     const [templates, setTemplates] = useState<ShopWorkflow[]>([]);
     const [preview, setPreview] = useState<ShopWorkflow | null>(null);
     const [copying, setCopying] = useState(false);
+    const [visibleCount, setVisibleCount] = useState(WORKFLOW_PAGE_SIZE);
+    const loadMoreRef = useRef<HTMLDivElement>(null);
+    // Probe only the first workflow cover before allowing the rest to request images,
+    // so missing /commerce-workflows/images/* assets trigger at most 1 request instead of 480.
+    const [coverAssetState, setCoverAssetState] = useState<"unknown" | "ok" | "missing">("unknown");
+    useEffect(() => {
+        const sampleSrc = SYSTEM_WORKFLOWS[0]?.coverThumbnail || SYSTEM_WORKFLOWS[0]?.cover;
+        if (!sampleSrc) {
+            setCoverAssetState("missing");
+            return;
+        }
+        let alive = true;
+        const img = new Image();
+        img.onload = () => {
+            if (alive) setCoverAssetState("ok");
+        };
+        img.onerror = () => {
+            markWorkflowAssetMissing(sampleSrc);
+            if (alive) setCoverAssetState("missing");
+        };
+        img.src = sampleSrc;
+        return () => {
+            alive = false;
+        };
+    }, []);
     useEffect(() => {
         let alive = true;
         setProjects(readShopCanvasProjects(userId));
@@ -58,7 +114,29 @@ export default function ShopCanvasHome() {
         }
     };
     const visible = useMemo(() => [...projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [projects]);
-    const visibleWorkflows = SYSTEM_WORKFLOWS.filter((workflow) => (category === "全部" || workflow.category === category) && `${workflow.name} ${workflow.description}`.toLowerCase().includes(query.trim().toLowerCase()));
+    const visibleWorkflows = useMemo(() => {
+        const needle = query.trim().toLowerCase();
+        return SYSTEM_WORKFLOWS.filter((workflow) => (category === "全部" || workflow.category === category) && (!needle || `${workflow.name} ${workflow.description}`.toLowerCase().includes(needle)));
+    }, [category, query]);
+    useEffect(() => {
+        setVisibleCount(WORKFLOW_PAGE_SIZE);
+    }, [category, query]);
+    const displayedWorkflows = useMemo(() => visibleWorkflows.slice(0, visibleCount), [visibleWorkflows, visibleCount]);
+    const hasMoreWorkflows = displayedWorkflows.length < visibleWorkflows.length;
+    useEffect(() => {
+        if (!hasMoreWorkflows || typeof IntersectionObserver === "undefined" || !loadMoreRef.current) return;
+        const observer = new IntersectionObserver(
+            (entries) => {
+                if (entries.some((entry) => entry.isIntersecting)) {
+                    setVisibleCount((count) => Math.min(visibleWorkflows.length, count + WORKFLOW_PAGE_SIZE));
+                }
+            },
+            { rootMargin: "320px" },
+        );
+        observer.observe(loadMoreRef.current);
+        return () => observer.disconnect();
+    }, [hasMoreWorkflows, visibleWorkflows.length]);
+    const handleSelectWorkflow = useCallback((workflow: ShopWorkflow) => setPreview(workflow), []);
     const create = () => {
         const project = { id: crypto.randomUUID(), name: draft.trim() || "未命名画布", updatedAt: new Date().toISOString() };
         try {
@@ -120,20 +198,17 @@ export default function ShopCanvasHome() {
                         ))}
                     </div>
                     <div className="sp-workflow-cards">
-                        {visibleWorkflows.map((workflow) => (
-                            <button key={workflow.id} className="sp-workflow-card" onClick={() => setPreview(workflow)}>
-                                <div>
-                                    <WorkflowCardCover workflow={workflow} />
-                                    <span>
-                                        查看制作链路 <ShopCanvasGlyph name="arrow-up-right" size={17} />
-                                    </span>
-                                </div>
-                                <strong>{workflow.name}</strong>
-                                <small>{workflow.description}</small>
-                                {workflow.limitation ? <small className="sp-workflow-limit">{workflow.limitation}</small> : null}
-                            </button>
+                        {displayedWorkflows.map((workflow) => (
+                            <WorkflowCard key={workflow.id} workflow={workflow} probeCover={coverAssetState === "ok"} onSelect={handleSelectWorkflow} />
                         ))}
                     </div>
+                    {hasMoreWorkflows ? (
+                        <div ref={loadMoreRef} className="sp-workflow-load-more">
+                            <button type="button" onClick={() => setVisibleCount((count) => Math.min(visibleWorkflows.length, count + WORKFLOW_PAGE_SIZE))}>
+                                加载更多工作流（已显示 {displayedWorkflows.length} / {visibleWorkflows.length}）
+                            </button>
+                        </div>
+                    ) : null}
                     {!visibleWorkflows.length ? <p className="sp-canvas-workflow-empty">没有匹配的工作流，试试其他关键词或分类。</p> : null}
                     {templates.length ? (
                         <>

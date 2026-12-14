@@ -311,6 +311,26 @@
     background: var(--ms-surface);
     color: var(--ms-text);
     cursor: pointer;
+    content-visibility: auto;
+    contain-intrinsic-size: 320px 260px;
+}
+.sp-workflow-load-more {
+    width: 100%;
+    display: flex;
+    justify-content: center;
+    margin: -12px 0 28px;
+}
+.sp-workflow-load-more button {
+    border: 1px solid var(--ms-border);
+    border-radius: 10px;
+    background: var(--ms-surface);
+    color: var(--ms-text);
+    padding: 9px 18px;
+    font-size: 13px;
+    cursor: pointer;
+}
+.sp-workflow-load-more button:hover {
+    background: var(--ms-hover);
 }
 .sp-workflow-card > div {
     position: relative;

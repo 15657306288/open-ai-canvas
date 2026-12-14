@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ShopCanvasGlyph } from "./shop-canvas-glyph";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { resourceStorageKey, resolveResourceVariantUrl, type ResourceAccessVariant } from "@/services/api/resources";
@@ -11,72 +11,138 @@ import "./shop-workflow-preview.css";
 type WorkflowMediaUrl = (id: string, variant: ResourceAccessVariant) => string;
 const ownMediaUrl: WorkflowMediaUrl = (id, variant) => resolveResourceVariantUrl(resourceStorageKey(id), variant);
 
-export function ShopWorkflowGraph({ workflow, onSelect, mediaUrl = ownMediaUrl }: { workflow: ShopWorkflow; onSelect?: (node: CanvasLayer) => void; mediaUrl?: WorkflowMediaUrl }) {
+const WORKFLOW_ASSET_PREFIXES = ["/commerce-workflows/images/", "/commerce-workflows/"];
+const missingWorkflowUrls = new Set<string>();
+const missingWorkflowPrefixes = new Set<string>();
+const missingAssetListeners = new Set<() => void>();
+
+export function isMissingWorkflowAsset(url?: string): boolean {
+    if (!url) return true;
+    if (missingWorkflowUrls.has(url)) return true;
+    for (const prefix of missingWorkflowPrefixes) {
+        if (url.startsWith(prefix)) return true;
+    }
+    return false;
+}
+
+export function markWorkflowAssetMissing(url?: string): void {
+    if (!url) return;
+    let changed = false;
+    if (!missingWorkflowUrls.has(url)) {
+        missingWorkflowUrls.add(url);
+        changed = true;
+    }
+    for (const prefix of WORKFLOW_ASSET_PREFIXES) {
+        if (url.startsWith(prefix) && !missingWorkflowPrefixes.has(prefix)) {
+            missingWorkflowPrefixes.add(prefix);
+            changed = true;
+            break;
+        }
+    }
+    if (changed) {
+        for (const listener of missingAssetListeners) listener();
+    }
+}
+
+export function useMissingWorkflowAsset(url?: string): boolean {
+    const [missing, setMissing] = useState(() => isMissingWorkflowAsset(url));
+    useEffect(() => {
+        const check = () => setMissing(isMissingWorkflowAsset(url));
+        check();
+        missingAssetListeners.add(check);
+        return () => {
+            missingAssetListeners.delete(check);
+        };
+    }, [url]);
+    return missing;
+}
+
+export const ShopWorkflowGraph = memo(function ShopWorkflowGraph({ workflow, onSelect, mediaUrl = ownMediaUrl }: { workflow: ShopWorkflow; onSelect?: (node: CanvasLayer) => void; mediaUrl?: WorkflowMediaUrl }) {
     const [failedImages, setFailedImages] = useState<Record<string, true>>({});
-    const bounds = useMemo(() => {
+    const [, setMissingTick] = useState(0);
+    useEffect(() => {
+        const listener = () => setMissingTick((tick) => tick + 1);
+        missingAssetListeners.add(listener);
+        return () => {
+            missingAssetListeners.delete(listener);
+        };
+    }, []);
+    const { bounds, nodeById } = useMemo(() => {
         const nodes = workflow.nodes;
         const left = Math.min(0, ...nodes.map((n) => n.x)) - 30,
             top = Math.min(0, ...nodes.map((n) => n.y)) - 30;
-        return { left, top, width: Math.max(700, ...nodes.map((n) => n.x + 290)) - left, height: Math.max(340, ...nodes.map((n) => n.y + 260)) - top };
+        return {
+            bounds: { left, top, width: Math.max(700, ...nodes.map((n) => n.x + 290)) - left, height: Math.max(340, ...nodes.map((n) => n.y + 260)) - top },
+            nodeById: new Map(nodes.map((node) => [node.id, node])),
+        };
     }, [workflow]);
     return (
         <svg className="sp-workflow-graph" viewBox={`${bounds.left} ${bounds.top} ${bounds.width} ${bounds.height}`} aria-label={`${workflow.name} 制作链路`}>
             {workflow.nodes.flatMap((node) =>
                 (node.inputs || []).map((id) => {
-                    const source = workflow.nodes.find((n) => n.id === id);
+                    const source = nodeById.get(id);
                     return source ? <path key={`${id}-${node.id}`} d={commerceConnectionPath({ x: source.x + 240, y: source.y + 90 }, { x: node.x, y: node.y + 90 })} fill="none" stroke="var(--ms-accent-strong)" strokeWidth={2} /> : null;
                 }),
             )}
-            {workflow.nodes.map((node) => (
-                <g
-                    key={node.id}
-                    transform={`translate(${node.x},${node.y})`}
-                    role={onSelect ? "button" : undefined}
-                    tabIndex={onSelect ? 0 : undefined}
-                    aria-label={onSelect ? `查看节点：${node.text || "素材"}` : undefined}
-                    onClick={onSelect ? () => onSelect(node) : undefined}
-                    onKeyDown={
-                        onSelect
-                            ? (e) => {
-                                  if (e.key === "Enter" || e.key === " ") {
-                                      e.preventDefault();
-                                      onSelect(node);
+            {workflow.nodes.map((node) => {
+                const imageHref = node.resourceId && node.type !== "video" ? mediaUrl(node.resourceId, onSelect ? "original" : "thumbnail") : node.sampleUrl;
+                const canRenderImage = Boolean(imageHref) && !failedImages[node.id] && (!node.sampleUrl || Boolean(node.resourceId) || !isMissingWorkflowAsset(node.sampleUrl));
+                return (
+                    <g
+                        key={node.id}
+                        transform={`translate(${node.x},${node.y})`}
+                        role={onSelect ? "button" : undefined}
+                        tabIndex={onSelect ? 0 : undefined}
+                        aria-label={onSelect ? `查看节点：${node.text || "素材"}` : undefined}
+                        onClick={onSelect ? () => onSelect(node) : undefined}
+                        onKeyDown={
+                            onSelect
+                                ? (e) => {
+                                      if (e.key === "Enter" || e.key === " ") {
+                                          e.preventDefault();
+                                          onSelect(node);
+                                      }
                                   }
-                              }
-                            : undefined
-                    }
-                >
-                    <title>
-                        {node.text || "素材"}
-                        {node.prompt ? `：${node.prompt}` : ""}
-                    </title>
-                    <rect width={240} height={180} rx={14} fill="var(--ms-surface)" stroke="var(--ms-border)" />
-                    {((node.resourceId && node.type !== "video") || node.sampleUrl) && !failedImages[node.id] ? (
-                        <image
-                            href={node.resourceId ? mediaUrl(node.resourceId, onSelect ? "original" : "thumbnail") : node.sampleUrl}
-                            x={8}
-                            y={8}
-                            width={224}
-                            height={130}
-                            preserveAspectRatio="xMidYMid meet"
-                            onError={() => setFailedImages((current) => (current[node.id] ? current : { ...current, [node.id]: true }))}
-                        />
-                    ) : (
-                        <>
-                            <circle cx={120} cy={65} r={22} fill="var(--ms-accent-soft)" />
-                            <g transform="translate(108 53)" color="var(--ms-accent-strong)">
-                                <ShopCanvasGlyph name={node.draftKind || node.type} size={24} />
-                            </g>
-                        </>
-                    )}
-                    <text x={120} y={155} textAnchor="middle" fontSize={14} fill="var(--ms-text)">
-                        {(node.text || (node.type === "video" ? "视频素材" : "图片素材")).split("\n")[0].slice(0, 18)}
-                    </text>
-                </g>
-            ))}
+                                : undefined
+                        }
+                    >
+                        {onSelect ? (
+                            <title>
+                                {node.text || "素材"}
+                                {node.prompt ? `：${node.prompt}` : ""}
+                            </title>
+                        ) : null}
+                        <rect width={240} height={180} rx={14} fill="var(--ms-surface)" stroke="var(--ms-border)" />
+                        {canRenderImage ? (
+                            <image
+                                href={imageHref}
+                                x={8}
+                                y={8}
+                                width={224}
+                                height={130}
+                                preserveAspectRatio="xMidYMid meet"
+                                onError={() => {
+                                    if (!node.resourceId && node.sampleUrl) markWorkflowAssetMissing(node.sampleUrl);
+                                    setFailedImages((current) => (current[node.id] ? current : { ...current, [node.id]: true }));
+                                }}
+                            />
+                        ) : (
+                            <>
+                                <circle cx={120} cy={65} r={22} fill="var(--ms-accent-soft)" />
+                                <g transform="translate(108 53)" color="var(--ms-accent-strong)">
+                                    <ShopCanvasGlyph name={node.draftKind || node.type} size={24} />
+                                </g>
+                            </>
+                        )}
+                        <text x={120} y={155} textAnchor="middle" fontSize={14} fill="var(--ms-text)">
+                            {(node.text || (node.type === "video" ? "视频素材" : "图片素材")).split("\n")[0].slice(0, 18)}
+                        </text>
+                    </g>
+                );
+            })}
         </svg>
     );
-}
+});
 
 const MIN_PREVIEW_ZOOM = 0.5;
 const MAX_PREVIEW_ZOOM = 5;

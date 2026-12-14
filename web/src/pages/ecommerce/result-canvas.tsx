@@ -18,8 +18,10 @@ import { subscribeGenerationTasks } from "@/services/api/task-center";
 import { materializeGenerationTaskAssets } from "@/services/project-asset-sync";
 import { motion, useReducedMotion } from "motion/react";
 import { Check, Eye, Pencil, Video } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { CanvasViewport } from "@/components/canvas/canvas-viewport";
+import { applyCanvasLiveViewport, setCanvasGestureActive } from "@/lib/canvas/canvas-live-viewport";
+import { isMissingWorkflowAsset, markWorkflowAssetMissing } from "@/pages/shop/shop-workflow-preview";
 import { HandIcon, ImagePlusIcon, LayersIcon, PointerIcon, RedoIcon, TextToolIcon, UndoIcon } from "@/components/ui/ecommerce-icons";
 import { resolveCanvasSelectionStrategy } from "@/lib/canvas/canvas-selection";
 import { canvasNodePanelBounds } from "@/lib/canvas/canvas-overlay-layout";
@@ -262,7 +264,27 @@ export function EcommerceResultCanvas({
     const uploadInput = useRef<HTMLInputElement>(null);
     const toolbarRef = useRef<HTMLDivElement>(null);
     const layerToggleRef = useRef<HTMLDivElement>(null);
-    const drag = useRef<{ id: string; groupId?: string; pointerId: number; startX: number; startY: number; layerX: number; layerY: number; before: CanvasLayer[]; snap: SnapScene | null; moved?: boolean } | null>(null);
+    const drag = useRef<{
+        id: string;
+        groupId?: string;
+        pointerId: number;
+        startX: number;
+        startY: number;
+        layerX: number;
+        layerY: number;
+        before: CanvasLayer[];
+        snap: SnapScene | null;
+        moved?: boolean;
+        dx: number;
+        dy: number;
+        movingIds: Set<string>;
+        movingNodes: HTMLElement[];
+        groupEl: HTMLElement | null;
+        edges: Array<{ sourceId: string; targetId: string; source: CanvasLayer; target: CanvasLayer; paths: SVGPathElement[] }>;
+    } | null>(null);
+    const resizing = useRef(false);
+    const upgradedImageIds = useRef(new Set<string>());
+    const [failedSampleUrls, setFailedSampleUrls] = useState<Record<string, true>>({});
     const guideLayer = useRef<HTMLDivElement>(null);
     const layout = commerceCanvasLayout(count, ratio);
     const [viewport, setViewport] = useState<ViewportTransform>({ x: 450, y: 160, k: 0.8 });
@@ -418,7 +440,7 @@ export function EcommerceResultCanvas({
         });
     }, [graphEnabled, graphNodeIds, reducedMotion, storageReady]);
     useEffect(() => {
-        if (storageReady && !drag.current) onSnapshotChange?.(history.present);
+        if (storageReady && !drag.current && !resizing.current) onSnapshotChange?.(history.present);
     }, [history.present, history.past, onSnapshotChange, storageReady]);
     const workflowNonce = useRef<number | undefined>(undefined);
     useEffect(() => {
@@ -614,6 +636,7 @@ export function EcommerceResultCanvas({
         onSelectLayers?.(Array.from(valid));
     }, [history.present, onSelectLayers, selectLayersRequest]);
     useEffect(() => {
+        if (drag.current || resizing.current) return;
         onCanvasItemsChange?.(
             history.present
                 .filter((layer) => layer.type !== "result")
@@ -798,7 +821,7 @@ export function EcommerceResultCanvas({
         if (!storageReady) return;
         // Pointer moves are previews. Serialize and save the completed gesture,
         // including its final frame, rather than the whole graph on every move.
-        if (drag.current) return;
+        if (drag.current || resizing.current) return;
         if (persistenceScope) {
             const value = JSON.stringify(history.present);
             const persist = () => {
@@ -821,7 +844,7 @@ export function EcommerceResultCanvas({
             return () => {
                 clearTimeout(timer);
                 window.removeEventListener("pagehide", persist);
-                if (!drag.current) persist();
+                if (!drag.current && !resizing.current) persist();
             };
         }
         try {
@@ -1071,24 +1094,42 @@ export function EcommerceResultCanvas({
         const start = { x: event.clientX, y: event.clientY, pointerId: event.pointerId, zoom: viewport.k };
         const before = history.present;
         let changed = false;
+        let pendingNext: ReturnType<typeof resizeShopImage> | null = null;
+        let resizeFrame: number | null = null;
+        resizing.current = true;
+        const flushResize = () => {
+            resizeFrame = null;
+            const next = pendingNext;
+            pendingNext = null;
+            if (!next) return;
+            setHistory((current) => ({ ...current, present: current.present.map((item) => (item.id === layer.id ? { ...item, ...next } : item)) }));
+        };
         const move = (pointer: globalThis.PointerEvent) => {
             if (pointer.pointerId !== start.pointerId) return;
             const dx = (pointer.clientX - start.x) / start.zoom;
             const dy = (pointer.clientY - start.y) / start.zoom;
             if (!changed && Math.hypot(dx, dy) * start.zoom < 2) return;
             changed = true;
-            const next = resizeShopImage(box, visibleHandle, dx, dy);
-            setHistory((current) => ({ ...current, present: current.present.map((item) => (item.id === layer.id ? { ...item, ...next } : item)) }));
+            pendingNext = resizeShopImage(box, visibleHandle, dx, dy);
+            if (resizeFrame === null) resizeFrame = requestAnimationFrame(flushResize);
         };
         const finish = (save: boolean) => {
+            if (resizeFrame !== null) {
+                cancelAnimationFrame(resizeFrame);
+                resizeFrame = null;
+            }
+            const finalNext = pendingNext;
+            pendingNext = null;
+            resizing.current = false;
             selectionCleanup.current?.();
             selectionCleanup.current = null;
             if (!changed) return;
-            setHistory((current) =>
-                save
-                    ? { past: [...current.past.slice(-39), before], present: current.present, future: [] }
-                    : { ...current, present: current.present.map((item) => (item.id === layer.id ? { ...item, x: layer.x, y: layer.y, width: layer.width, height: layer.height } : item)) },
-            );
+            setHistory((current) => {
+                const present = finalNext && save ? current.present.map((item) => (item.id === layer.id ? { ...item, ...finalNext } : item)) : current.present;
+                return save
+                    ? { past: [...current.past.slice(-39), before], present, future: [] }
+                    : { ...current, present: current.present.map((item) => (item.id === layer.id ? { ...item, x: layer.x, y: layer.y, width: layer.width, height: layer.height } : item)) };
+            });
         };
         const end = (pointer: globalThis.PointerEvent) => {
             if (pointer.pointerId === start.pointerId) finish(pointer.type === "pointerup");
@@ -1106,6 +1147,11 @@ export function EcommerceResultCanvas({
         window.addEventListener("pointercancel", end);
         window.addEventListener("keydown", cancel, true);
         selectionCleanup.current = () => {
+            if (resizeFrame !== null) {
+                cancelAnimationFrame(resizeFrame);
+                resizeFrame = null;
+            }
+            resizing.current = false;
             window.removeEventListener("pointermove", move);
             window.removeEventListener("pointerup", end);
             window.removeEventListener("pointercancel", end);
@@ -1119,8 +1165,23 @@ export function EcommerceResultCanvas({
         root.current?.focus({ preventScroll: true });
         event.currentTarget.setPointerCapture(event.pointerId);
         const group = graphEnabled && groupId ? history.present.filter((node) => node.groupId === groupId).map((node) => node.id) : [layer.id];
-        const moving = groupId && content.current ? Array.from(content.current.querySelectorAll<HTMLElement>("[data-node-id]")).filter((node) => group.includes(node.dataset.nodeId!)) : [event.currentTarget];
-        // 按下时记录其他元素的位置，拖动中据此吸附对齐。
+        const movingIds = new Set(group);
+        const moving = groupId && content.current ? Array.from(content.current.querySelectorAll<HTMLElement>("[data-node-id]")).filter((node) => movingIds.has(node.dataset.nodeId!)) : [event.currentTarget];
+        const groupEl = graphEnabled && groupId ? content.current?.querySelector<HTMLElement>(`[data-group-id="${CSS.escape(groupId)}"]`) || null : null;
+        const byId = new Map(history.present.map((node) => [node.id, node]));
+        const edges: Array<{ sourceId: string; targetId: string; source: CanvasLayer; target: CanvasLayer; paths: SVGPathElement[] }> = [];
+        if (graphEnabled && content.current) {
+            content.current.querySelectorAll<SVGGElement>("g[data-edge-source][data-edge-target]").forEach((edgeEl) => {
+                const sourceId = edgeEl.dataset.edgeSource;
+                const targetId = edgeEl.dataset.edgeTarget;
+                if (!sourceId || !targetId || (!movingIds.has(sourceId) && !movingIds.has(targetId))) return;
+                const source = byId.get(sourceId);
+                const target = byId.get(targetId);
+                if (!source || !target) return;
+                edges.push({ sourceId, targetId, source, target, paths: Array.from(edgeEl.querySelectorAll<SVGPathElement>("path")) });
+            });
+        }
+        // 按下时记录其他元素的位置，拖动中据此吸附对齐；拖动期间走合成层 translate，不触发 React 重绘。
         drag.current = {
             id: layer.id,
             groupId: graphEnabled ? groupId : undefined,
@@ -1131,6 +1192,12 @@ export function EcommerceResultCanvas({
             layerY: layer.y,
             before: history.present,
             snap: gridSnap && content.current ? measureCommerceSnapScene(content.current, moving, viewport.k) : null,
+            dx: 0,
+            dy: 0,
+            movingIds,
+            movingNodes: moving,
+            groupEl,
+            edges,
         };
         setSelectedId(group.length === 1 ? layer.id : null);
         setSelectedLayerIds(new Set(group));
@@ -1147,19 +1214,21 @@ export function EcommerceResultCanvas({
         const { dx, dy, bypassSnap } = position;
         const snapped = gridSnap && current.snap?.moving && !bypassSnap ? snapCommerceMove(current.snap.moving, dx, dy, current.snap.targets, COMMERCE_SNAP_THRESHOLD / viewport.k) : { dx, dy, guides: [] };
         if (gridSnap) paintCommerceSnapGuides(guideLayer.current, snapped.guides, viewport.k);
-        const x = current.layerX + snapped.dx;
-        const y = current.layerY + snapped.dy;
-        setHistory((state) => ({
-            ...state,
-            present: state.present.map((item) => {
-                if (item.id === current.id) return { ...item, x, y };
-                if (current.groupId && item.groupId === current.groupId) {
-                    const before = current.before.find((n) => n.id === item.id);
-                    if (before) return { ...item, x: before.x + x - current.layerX, y: before.y + y - current.layerY };
-                }
-                return item;
-            }),
-        }));
+        current.dx = snapped.dx;
+        current.dy = snapped.dy;
+        const translate = `${snapped.dx}px ${snapped.dy}px`;
+        for (const node of current.movingNodes) node.style.translate = translate;
+        if (current.groupEl) current.groupEl.style.translate = translate;
+        for (const edge of current.edges) {
+            const sourceSize = graphSizes.current.get(edge.sourceId);
+            const targetSize = graphSizes.current.get(edge.targetId);
+            const sx = edge.source.x + (current.movingIds.has(edge.sourceId) ? snapped.dx : 0);
+            const sy = edge.source.y + (current.movingIds.has(edge.sourceId) ? snapped.dy : 0);
+            const tx = edge.target.x + (current.movingIds.has(edge.targetId) ? snapped.dx : 0);
+            const ty = edge.target.y + (current.movingIds.has(edge.targetId) ? snapped.dy : 0);
+            const path = commerceConnectionPath({ x: sx + (sourceSize?.width || 240), y: sy + (sourceSize?.height || 240) / 2 }, { x: tx, y: ty + (targetSize?.height || 240) / 2 });
+            for (const element of edge.paths) element.setAttribute("d", path);
+        }
     };
     useEffect(
         () => () => {
@@ -1173,7 +1242,10 @@ export function EcommerceResultCanvas({
         const dx = (event.clientX - current.startX) / viewport.k;
         const dy = (event.clientY - current.startY) / viewport.k;
         if (!current.moved && Math.hypot(dx, dy) * viewport.k < 4) return;
-        current.moved = true;
+        if (!current.moved) {
+            current.moved = true;
+            setCanvasGestureActive(container.current, "canvasNodeDragging", true);
+        }
         // 按住 Ctrl/⌘ 拖动时暂时关闭吸附。
         pendingDragPosition.current = { dx, dy, bypassSnap: event.ctrlKey || event.metaKey };
         if (dragFrame.current === null)
@@ -1188,6 +1260,9 @@ export function EcommerceResultCanvas({
         if (dragFrame.current !== null) cancelAnimationFrame(dragFrame.current);
         dragFrame.current = null;
         flushDrag();
+        for (const node of current.movingNodes) node.style.removeProperty("translate");
+        current.groupEl?.style.removeProperty("translate");
+        setCanvasGestureActive(container.current, "canvasNodeDragging", false);
         drag.current = null;
         if (graphEnabled && event.type === "pointerup" && !current.moved && !current.groupId && Math.hypot(event.clientX - current.startX, event.clientY - current.startY) < 4) {
             const node = history.present.find((n) => n.id === current.id);
@@ -1197,7 +1272,22 @@ export function EcommerceResultCanvas({
             if (node) openNode(node);
         }
         paintCommerceSnapGuides(guideLayer.current, [], viewport.k);
-        setHistory((state) => (state.present.some((item) => item.id === current.id && (item.x !== current.layerX || item.y !== current.layerY)) ? { past: [...state.past.slice(-39), current.before], present: state.present, future: [] } : state));
+        if (current.moved && (current.dx !== 0 || current.dy !== 0)) {
+            const dx = current.dx;
+            const dy = current.dy;
+            setHistory((state) => ({
+                past: [...state.past.slice(-39), current.before],
+                present: state.present.map((item) => {
+                    if (item.id === current.id) return { ...item, x: current.layerX + dx, y: current.layerY + dy };
+                    if (current.groupId && item.groupId === current.groupId) {
+                        const before = current.before.find((n) => n.id === item.id);
+                        if (before) return { ...item, x: before.x + dx, y: before.y + dy };
+                    }
+                    return item;
+                }),
+                future: [],
+            }));
+        }
     };
     const finishEdit = () => {
         if (!editingId) return;
@@ -1237,19 +1327,23 @@ export function EcommerceResultCanvas({
     const flight = useRef<number | null>(null);
     useEffect(
         () => () => {
-            if (flight.current !== null) cancelAnimationFrame(flight.current);
+            if (flight.current !== null) {
+                cancelAnimationFrame(flight.current);
+                setCanvasGestureActive(container.current, "canvasViewportInteracting", false);
+            }
         },
         [],
     );
     /**
      * 平滑飞行到目标视口：位置与缩放同步插值，缩放在对数空间插值（视觉上匀速），
-     * 远距离时先略微拉远再推近，路径连贯不跳帧。用户中途拖动/缩放会立即接管。
+     * 远距离时先略微拉远再推近，路径连贯不跳帧。中间帧直接走合成层 transform，结束时提交 React 视口。
      */
     const flyTo = useCallback(
         (target: ViewportTransform, quick = false) => {
             if (flight.current !== null) cancelAnimationFrame(flight.current);
             const from = viewportRef.current;
             if (reducedMotion) {
+                setCanvasGestureActive(container.current, "canvasViewportInteracting", false);
                 setViewport(target);
                 return;
             }
@@ -1260,6 +1354,7 @@ export function EcommerceResultCanvas({
             const duration = quick ? 240 : Math.min(820, 460 + span * 260);
             const start = performance.now();
             const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+            setCanvasGestureActive(container.current, "canvasViewportInteracting", true);
             const step = (now: number) => {
                 const t = Math.min(1, (now - start) / duration);
                 const e = ease(t);
@@ -1273,8 +1368,16 @@ export function EcommerceResultCanvas({
                     wy1 = (cy - target.y) / target.k;
                 const wx = wx0 + (wx1 - wx0) * e,
                     wy = wy0 + (wy1 - wy0) * e;
-                setViewport(t >= 1 ? target : { k, x: cx - wx * k, y: cy - wy * k });
-                flight.current = t < 1 ? requestAnimationFrame(step) : null;
+                if (t >= 1) {
+                    flight.current = null;
+                    setCanvasGestureActive(container.current, "canvasViewportInteracting", false);
+                    setViewport(target);
+                    return;
+                }
+                const next = { k, x: cx - wx * k, y: cy - wy * k };
+                viewportRef.current = next;
+                applyCanvasLiveViewport(container.current, next, true);
+                flight.current = requestAnimationFrame(step);
             };
             flight.current = requestAnimationFrame(step);
         },
@@ -1285,6 +1388,7 @@ export function EcommerceResultCanvas({
             if (flight.current !== null) {
                 cancelAnimationFrame(flight.current);
                 flight.current = null;
+                setCanvasGestureActive(container.current, "canvasViewportInteracting", false);
             }
             navigateViewport(next);
         },
@@ -1598,6 +1702,12 @@ export function EcommerceResultCanvas({
             document.removeEventListener("keydown", escape);
         };
     }, [connecting, history.present, viewport]);
+    const layerById = useMemo(() => new Map(history.present.map((node) => [node.id, node])), [history.present]);
+    const generationByKey = useMemo(() => new Map(generations.map((item) => [item.key, item])), [generations]);
+    const resolveCanvasImageVariant = (resourceId: string) => {
+        if (viewport.k >= 1.1) upgradedImageIds.current.add(resourceId);
+        return upgradedImageIds.current.has(resourceId) ? "original" : "thumbnail";
+    };
     const groupIds = graphEnabled ? [...new Set(history.present.map((n) => n.groupId).filter(Boolean))] : [];
     const noVisibleNodes = mapNodes.length > 0 && mapNodes.every((item) => item.x + 280 < visibleWorld.left || item.x - 80 > visibleWorld.right || item.y + 200 < visibleWorld.top || item.y - 60 > visibleWorld.bottom);
     return (
@@ -1627,7 +1737,7 @@ export function EcommerceResultCanvas({
                                 const right = Math.max(...nodes.map((n) => n.x + (graphSizes.current.get(n.id)?.width || 240))) + 24,
                                     bottom = Math.max(...nodes.map((n) => n.y + (graphSizes.current.get(n.id)?.height || 260))) + 24;
                                 return (
-                                    <div key={id} className="sp-node-group" style={{ left, top, width: right - left, height: bottom - top }}>
+                                    <div key={id} data-group-id={id} className="sp-node-group" style={{ left, top, width: right - left, height: bottom - top }}>
                                         <button
                                             type="button"
                                             className="sp-node-group-handle"
@@ -1657,12 +1767,12 @@ export function EcommerceResultCanvas({
                             <svg className="sp-node-connections" aria-label="节点连接">
                                 {history.present.flatMap((target) =>
                                     (target.inputs || []).map((sourceId) => {
-                                        const source = history.present.find((n) => n.id === sourceId);
+                                        const source = layerById.get(sourceId);
                                         if (!source) return null;
                                         const path = commerceConnectionPath(connectionEndpoint(source, "output"), connectionEndpoint(target, "input"));
-                                        const running = source.type === "generation" && generations.some((g) => g.key === source.generationKey && g.status === "running");
+                                        const running = source.type === "generation" && Boolean(source.generationKey) && generationByKey.get(source.generationKey!)?.status === "running";
                                         return (
-                                            <g key={sourceId + target.id} className={running ? "is-running" : ""} data-selected={(selectedEdge?.source === sourceId && selectedEdge.target === target.id) || undefined}>
+                                            <g key={sourceId + target.id} data-edge-source={sourceId} data-edge-target={target.id} className={running ? "is-running" : ""} data-selected={(selectedEdge?.source === sourceId && selectedEdge.target === target.id) || undefined}>
                                                 <path className="sp-connection-line" d={path} />
                                                 <path className="sp-connection-shimmer" d={path} />
                                                 <path
@@ -1779,48 +1889,46 @@ export function EcommerceResultCanvas({
                                                 {layer.text?.slice(0, 32) || (layer.type === "video" ? "视频素材" : layer.type === "audio" ? "音频素材" : "图片素材")}
                                             </span>
                                         ) : null}
-                                        <Tooltip title={connecting ? "连接到此节点：带入上游素材和文案" : "输入端口：接收参考素材"}>
-                                            <button
-                                                className="sp-node-port is-input"
-                                                data-shop-input={layer.id}
-                                                aria-label="节点输入端口"
-                                                onPointerDown={(e) => {
-                                                    e.stopPropagation();
-                                                    e.preventDefault();
-                                                    if (connecting && connectionSide.current === "output") {
-                                                        attachConnection(connecting, layer.id);
-                                                        return;
-                                                    }
-                                                    connectionSide.current = "input";
-                                                    connectionStart.current = { x: e.clientX, y: e.clientY };
-                                                    setConnecting(layer.id);
-                                                    setSelectedEdge(null);
-                                                }}
-                                            >
-                                                <ShopCanvasGlyph name="plus" size={17} />
-                                            </button>
-                                        </Tooltip>
-                                        <Tooltip title="拖动到另一节点的输入端口，或点击后选择目标">
-                                            <button
-                                                className="sp-node-port is-output"
-                                                data-shop-output={layer.id}
-                                                aria-label="节点输出端口"
-                                                onPointerDown={(e) => {
-                                                    e.stopPropagation();
-                                                    e.preventDefault();
-                                                    if (connecting && connectionSide.current === "input") {
-                                                        attachConnection(layer.id, connecting);
-                                                        return;
-                                                    }
-                                                    connectionSide.current = "output";
-                                                    connectionStart.current = { x: e.clientX, y: e.clientY };
-                                                    setConnecting(layer.id);
-                                                    setSelectedEdge(null);
-                                                }}
-                                            >
-                                                <ShopCanvasGlyph name="plus" size={17} />
-                                            </button>
-                                        </Tooltip>
+                                        <button
+                                            className="sp-node-port is-input"
+                                            data-shop-input={layer.id}
+                                            aria-label="节点输入端口"
+                                            title={connecting ? "连接到此节点：带入上游素材和文案" : "输入端口：接收参考素材"}
+                                            onPointerDown={(e) => {
+                                                e.stopPropagation();
+                                                e.preventDefault();
+                                                if (connecting && connectionSide.current === "output") {
+                                                    attachConnection(connecting, layer.id);
+                                                    return;
+                                                }
+                                                connectionSide.current = "input";
+                                                connectionStart.current = { x: e.clientX, y: e.clientY };
+                                                setConnecting(layer.id);
+                                                setSelectedEdge(null);
+                                            }}
+                                        >
+                                            <ShopCanvasGlyph name="plus" size={17} />
+                                        </button>
+                                        <button
+                                            className="sp-node-port is-output"
+                                            data-shop-output={layer.id}
+                                            aria-label="节点输出端口"
+                                            title="拖动到另一节点的输入端口，或点击后选择目标"
+                                            onPointerDown={(e) => {
+                                                e.stopPropagation();
+                                                e.preventDefault();
+                                                if (connecting && connectionSide.current === "input") {
+                                                    attachConnection(layer.id, connecting);
+                                                    return;
+                                                }
+                                                connectionSide.current = "output";
+                                                connectionStart.current = { x: e.clientX, y: e.clientY };
+                                                setConnecting(layer.id);
+                                                setSelectedEdge(null);
+                                            }}
+                                        >
+                                            <ShopCanvasGlyph name="plus" size={17} />
+                                        </button>
                                     </>
                                 ) : null}
                                 {layer.type === "draft" && (layer.videoProjectId || layer.videoTaskId) && !layer.videoFailed && !layer.videoResultUnavailable ? (
@@ -1828,55 +1936,72 @@ export function EcommerceResultCanvas({
                                         <ShopCreating label="视频创作中" stage={layer.videoStage || "正在生成视频"} />
                                     </div>
                                 ) : layer.type === "draft" ? (
-                                    <div className="commerce-canvas-generation" role={layer.videoFailed ? "alert" : undefined}>
-                                        {graphEnabled && !layer.sampleUrl ? (
-                                            <span className="sp-node-symbol">
-                                                <ShopCanvasGlyph name={layer.draftKind || "spark"} size={27} />
-                                            </span>
-                                        ) : null}
-                                        {layer.sampleUrl ? <img src={layer.sampleUrl} alt={`${layer.text} · 风格示例`} draggable={false} style={{ width: "100%", height: 180, objectFit: "contain" }} /> : null}
-                                        <strong>{layer.text}</strong>
-                                        {layer.sampleUrl ? <small>风格示例 · 替换商品后生成</small> : null}
-                                        {layer.draftKind === "upload-card" ? (
-                                            <label className="sp-upload-node" data-canvas-no-zoom onPointerDown={(e) => e.stopPropagation()}>
-                                                {layer.sampleUrl ? "替换商品图片" : "选择图片或视频"}
-                                                <input
-                                                    type="file"
-                                                    accept={layer.sampleUrl ? "image/*" : "image/*,video/*"}
-                                                    aria-label="上传节点素材"
-                                                    onChange={(e) => {
-                                                        void uploadToNode(layer.id, e.target.files?.[0]);
-                                                        e.target.value = "";
-                                                    }}
-                                                />
-                                            </label>
-                                        ) : null}
-                                        <span>
-                                            {layer.videoProjectId || layer.videoTaskId
-                                                ? layer.videoStage || "正在生成视频…"
-                                                : graphEnabled
-                                                  ? SHOP_CANVAS_TOOLS.find((item) => item.id === layer.draftKind)?.description || "连接素材，选择模型并描述创作需求"
-                                                  : "双击配置模型和素材"}
-                                        </span>
-                                        {!graphEnabled ? (
-                                            <button
-                                                type="button"
-                                                onPointerDown={(event) => event.stopPropagation()}
-                                                onClick={(event) => {
-                                                    event.stopPropagation();
-                                                    openNode(layer);
-                                                }}
-                                            >
-                                                配置生成
-                                            </button>
-                                        ) : null}
-                                    </div>
+                                    (() => {
+                                        const showSampleImage = Boolean(layer.sampleUrl) && !failedSampleUrls[layer.sampleUrl!] && !isMissingWorkflowAsset(layer.sampleUrl);
+                                        return (
+                                            <div className="commerce-canvas-generation" role={layer.videoFailed ? "alert" : undefined}>
+                                                {graphEnabled && !showSampleImage ? (
+                                                    <span className="sp-node-symbol">
+                                                        <ShopCanvasGlyph name={layer.draftKind || "spark"} size={27} />
+                                                    </span>
+                                                ) : null}
+                                                {showSampleImage ? (
+                                                    <img
+                                                        src={layer.sampleUrl}
+                                                        alt={`${layer.text} · 风格示例`}
+                                                        draggable={false}
+                                                        decoding="async"
+                                                        style={{ width: "100%", height: 180, objectFit: "contain" }}
+                                                        onError={() => {
+                                                            markWorkflowAssetMissing(layer.sampleUrl);
+                                                            setFailedSampleUrls((current) => (current[layer.sampleUrl!] ? current : { ...current, [layer.sampleUrl!]: true }));
+                                                        }}
+                                                    />
+                                                ) : null}
+                                                <strong>{layer.text}</strong>
+                                                {layer.sampleUrl ? <small>风格示例 · 替换商品后生成</small> : null}
+                                                {layer.draftKind === "upload-card" ? (
+                                                    <label className="sp-upload-node" data-canvas-no-zoom onPointerDown={(e) => e.stopPropagation()}>
+                                                        {layer.sampleUrl ? "替换商品图片" : "选择图片或视频"}
+                                                        <input
+                                                            type="file"
+                                                            accept={layer.sampleUrl ? "image/*" : "image/*,video/*"}
+                                                            aria-label="上传节点素材"
+                                                            onChange={(e) => {
+                                                                void uploadToNode(layer.id, e.target.files?.[0]);
+                                                                e.target.value = "";
+                                                            }}
+                                                        />
+                                                    </label>
+                                                ) : null}
+                                                <span>
+                                                    {layer.videoProjectId || layer.videoTaskId
+                                                        ? layer.videoStage || "正在生成视频…"
+                                                        : graphEnabled
+                                                          ? SHOP_CANVAS_TOOLS.find((item) => item.id === layer.draftKind)?.description || "连接素材，选择模型并描述创作需求"
+                                                          : "双击配置模型和素材"}
+                                                </span>
+                                                {!graphEnabled ? (
+                                                    <button
+                                                        type="button"
+                                                        onPointerDown={(event) => event.stopPropagation()}
+                                                        onClick={(event) => {
+                                                            event.stopPropagation();
+                                                            openNode(layer);
+                                                        }}
+                                                    >
+                                                        配置生成
+                                                    </button>
+                                                ) : null}
+                                            </div>
+                                        );
+                                    })()
                                 ) : layer.type === "generation" ? (
                                     (() => {
-                                        const generated = generations.find((item) => item.key === layer.generationKey);
+                                        const generated = layer.generationKey ? generationByKey.get(layer.generationKey) : undefined;
                                         const resourceId = generated?.resourceId || layer.resourceId;
                                         return resourceId ? (
-                                            <img src={resolveResourceVariantUrl(resourceStorageKey(resourceId), viewport.k >= 1 ? "original" : "thumbnail")} alt={generated?.label || "生成图片"} draggable={false} />
+                                            <img src={resolveResourceVariantUrl(resourceStorageKey(resourceId), resolveCanvasImageVariant(resourceId))} alt={generated?.label || "生成图片"} draggable={false} decoding="async" />
                                         ) : generated?.status === "running" ? (
                                             <div className="commerce-canvas-generation is-creating">
                                                 <ShopCreating label="图片创作中" stage={generated.stage} progress={generated.progress} since={generated.createdAt} />
@@ -1890,9 +2015,10 @@ export function EcommerceResultCanvas({
                                     })()
                                 ) : layer.type === "image" ? (
                                     <img
-                                        src={resolveResourceVariantUrl(resourceStorageKey(layer.resourceId!), viewport.k >= 1 ? "original" : "thumbnail")}
+                                        src={resolveResourceVariantUrl(resourceStorageKey(layer.resourceId!), resolveCanvasImageVariant(layer.resourceId!))}
                                         alt={layer.text || "画布上传图片"}
                                         draggable={false}
+                                        decoding="async"
                                         loading={layer.generatedReference ? "lazy" : undefined}
                                     />
                                 ) : layer.type === "video" ? (
@@ -2138,18 +2264,39 @@ export function EcommerceResultCanvas({
                                     event.stopPropagation();
                                     const rect = event.currentTarget.getBoundingClientRect();
                                     const bounds = { ...mapBounds };
-                                    const move = (e: globalThis.PointerEvent | typeof event) => {
+                                    let pending: ViewportTransform | null = null;
+                                    let frame: number | null = null;
+                                    const compute = (e: globalThis.PointerEvent | typeof event): ViewportTransform => {
                                         const x = bounds.left + ((e.clientX - rect.left) / rect.width) * (bounds.right - bounds.left);
                                         const y = bounds.top + ((e.clientY - rect.top) / rect.height) * (bounds.bottom - bounds.top);
-                                        navigateViewport({ ...viewport, x: frameWidth / 2 - x * viewport.k, y: frameHeight / 2 - y * viewport.k });
+                                        return { ...viewportRef.current, x: frameWidth / 2 - x * viewportRef.current.k, y: frameHeight / 2 - y * viewportRef.current.k };
+                                    };
+                                    const flush = () => {
+                                        frame = null;
+                                        if (!pending) return;
+                                        viewportRef.current = pending;
+                                        applyCanvasLiveViewport(container.current, pending, true);
+                                    };
+                                    const move = (e: globalThis.PointerEvent | typeof event) => {
+                                        pending = compute(e);
+                                        if (frame === null) frame = requestAnimationFrame(flush);
                                     };
                                     const end = () => {
+                                        if (frame !== null) {
+                                            cancelAnimationFrame(frame);
+                                            frame = null;
+                                        }
+                                        const finalViewport = pending;
+                                        pending = null;
+                                        setCanvasGestureActive(container.current, "canvasViewportInteracting", false);
+                                        if (finalViewport) navigateViewport(finalViewport);
                                         window.removeEventListener("pointermove", move);
                                         window.removeEventListener("pointerup", end);
                                         window.removeEventListener("pointercancel", end);
                                     };
                                     selectionCleanup.current?.();
                                     selectionCleanup.current = end;
+                                    setCanvasGestureActive(container.current, "canvasViewportInteracting", true);
                                     move(event);
                                     window.addEventListener("pointermove", move);
                                     window.addEventListener("pointerup", end);
